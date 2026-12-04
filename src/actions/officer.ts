@@ -1413,40 +1413,6 @@ export async function updateOfficerName(name: string, designation?: string) {
   return updateOfficerProfileDetails(name, designation);
 }
 
-export async function _legacyUpdateOfficerName(name: string) {
-  try {
-    const { officerId, institutionId, role } = await getOfficerContext();
-
-    if (!name || !name.trim()) {
-      return { success: false, error: "Officer name cannot be empty." };
-    }
-
-    const trimmedName = name.trim();
-
-    await User.findByIdAndUpdate(officerId, {
-      $set: { name: trimmedName },
-    });
-
-    await AuditLog.create({
-      institutionId,
-      actorId: new mongoose.Types.ObjectId(officerId),
-      actorRole: role,
-      action: "OFFICER_NAME_UPDATED",
-      resource: "User",
-      resourceId: officerId,
-      details: { name: trimmedName, timestamp: new Date() },
-      timestamp: new Date(),
-    });
-
-    revalidatePath("/officer");
-    revalidatePath("/officer/profile");
-
-    return { success: true, message: "Officer name updated successfully." };
-  } catch (error) {
-    console.error("Failed to update officer name:", error);
-    return { success: false, error: error instanceof Error ? error.message : "Error updating name." };
-  }
-}
 
 export async function updateOfficerAvatar(avatarUrl: string) {
   try {

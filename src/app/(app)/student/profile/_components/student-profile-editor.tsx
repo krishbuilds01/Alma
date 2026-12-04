@@ -14,7 +14,6 @@ import {
   Check,
   X,
   Loader2,
-  ShieldCheck,
   Building,
   Calendar,
   Layers,
