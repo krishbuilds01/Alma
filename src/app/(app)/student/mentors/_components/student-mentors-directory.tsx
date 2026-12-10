@@ -429,9 +429,9 @@ export function StudentMentorsDirectory({
             {/* Score Filters */}
             {[
               { label: "All Scores", value: 0 },
-              { label: "0.80+ Score", value: 0.8 },
-              { label: "0.70+ Score", value: 0.7 },
-              { label: "0.60+ Score", value: 0.6 },
+              { label: "80%+ Score", value: 0.8 },
+              { label: "70%+ Score", value: 0.7 },
+              { label: "60%+ Score", value: 0.6 },
             ].map((scoreOpt) => {
               const active = minMatchScore === scoreOpt.value;
               return (
@@ -548,7 +548,7 @@ export function StudentMentorsDirectory({
 
             {minMatchScore > 0 && (
               <span className="inline-flex items-center gap-1 rounded-full border border-primary-200 bg-primary-50 px-2.5 py-1 text-[11px] font-medium text-primary-600">
-                <span>Min: {minMatchScore.toFixed(2)}+ Score</span>
+                <span>Min: {Math.round(minMatchScore <= 1 ? minMatchScore * 100 : minMatchScore)}%+ Score</span>
                 <button
                   type="button"
                   onClick={() => setMinMatchScore(0)}
