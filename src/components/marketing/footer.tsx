@@ -96,7 +96,7 @@ export function MarketingFooter() {
                 </Link>
               </li>
               <li>
-                <Link href="/analytics" className="hover:text-white transition-colors inline-flex items-center gap-1">
+                <Link href="/measure" className="hover:text-white transition-colors inline-flex items-center gap-1">
                   <span>Accredited Analytics</span>
                   <ArrowUpRight className="w-3.5 h-3.5 text-primary-300" />
                 </Link>

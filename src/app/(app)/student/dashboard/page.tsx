@@ -1,12 +1,22 @@
 import React from "react";
-import { cookies } from "next/headers";
-import { verifyAccess } from "@/lib/app-tokens";
+import mongoose from "mongoose";
+import { redirect } from "next/navigation";
 import { connectDB } from "@/lib/db";
 import { Session } from "@/lib/models/Mentorship";
 import { MentorSession } from "@/lib/models/MentorSession";
+import { MentorProfile } from "@/lib/models/User";
 import { Goal, Action } from "@/lib/models/Tasks";
 import { serializeSession } from "@/lib/session-service";
-import { getCachedUser, getCachedStudentProfile, getCachedActiveMentorships } from "@/lib/dal";
+import { calculateSessionInterval } from "@/lib/utils/scheduling";
+import {
+  getCachedUser,
+  getCachedStudentProfile,
+  getCachedActiveMentorships,
+  verifySessionUser,
+} from "@/lib/dal";
+import { isStudentRole } from "@/lib/token-verify";
+import { getOfficerBroadcastsForRecipient } from "@/actions/governance";
+import { OfficerAnnouncementPopup } from "@/components/shared/officer-announcements-strip";
 import {
   StudentDashboardView,
   UpcomingSessionData,
@@ -21,11 +31,16 @@ export const metadata = {
 };
 
 export default async function StudentDashboardPage() {
+  const session = await verifySessionUser();
+  if (!session || !isStudentRole(session.role)) {
+    redirect("/api/v1/auth/clear-session?next=%2Fstudent%2Fdashboard");
+  }
+
   await connectDB();
 
   let studentName = "Student";
   let totalPoints = 0;
-  let upcomingSession: UpcomingSessionData | null = null;
+  let upcomingSessions: UpcomingSessionData[] = [];
   let goalsData: GoalProgressData = {
     totalGoals: 0,
     completedGoals: 0,
@@ -36,23 +51,22 @@ export default async function StudentDashboardPage() {
   let tasks: DashboardTaskItem[] = [];
 
   try {
-    const cookieStore = await cookies();
-    const token = cookieStore.get("access_token")?.value;
-    if (token) {
-      const payload = await verifyAccess(token);
-      if (payload?.sub) {
-        const studentId = payload.sub;
+    const studentId = session.userId;
+    {
+      {
         const now = new Date();
+        const nowMs = now.getTime();
+        const lookbackWindow = new Date(nowMs - 24 * 60 * 60 * 1000);
 
         // 1. Fetch active mentorships using request-scoped cache
         const studentMentorships = await getCachedActiveMentorships(studentId);
         const activeMentorIds = studentMentorships.map((m) => m.mentorId);
 
         // 2. Parallel Fetching with Request-Scoped Cache (Promise.all)
-        const [user, sp, nextSessionDoc, nextMentorSessionDoc, dbGoals, dbActions] = await Promise.all([
+        const [user, sp, sessionDocs, mentorSessionDocs, dbGoals, dbActions] = await Promise.all([
           getCachedUser(studentId),
           getCachedStudentProfile(studentId),
-          Session.findOne({
+          Session.find({
             $or: [
               { menteeId: studentId },
               {
@@ -60,19 +74,19 @@ export default async function StudentDashboardPage() {
                 $or: [{ isAllMentees: true }, { menteeId: null }],
               },
             ],
-            date: { $gte: now },
+            date: { $gte: lookbackWindow },
             status: "scheduled",
             isDeleted: { $ne: true },
           })
             .sort({ date: 1 })
             .populate("mentorId", "name studentProfile mentorProfile")
             .lean(),
-          MentorSession.findOne({
+          MentorSession.find({
             $or: [
               { menteeIds: studentId },
               { mentorId: { $in: activeMentorIds } },
             ],
-            startTime: { $gte: now },
+            endTime: { $gte: now },
             status: "scheduled",
           })
             .sort({ startTime: 1 })
@@ -100,6 +114,7 @@ export default async function StudentDashboardPage() {
           if (studentActions.length === 0) {
             const starterTasks = [
               {
+                _id: new mongoose.Types.ObjectId(),
                 studentId: user._id,
                 title: "Explore verified alumni mentors in your focus industries",
                 dueDate: new Date(Date.now() + 86400000 * 2),
@@ -109,6 +124,7 @@ export default async function StudentDashboardPage() {
                 status: "active" as const,
               },
               {
+                _id: new mongoose.Types.ObjectId(),
                 studentId: user._id,
                 title: "Review career goals and update your student skills profile",
                 dueDate: new Date(Date.now() + 86400000 * 4),
@@ -118,6 +134,7 @@ export default async function StudentDashboardPage() {
                 status: "active" as const,
               },
               {
+                _id: new mongoose.Types.ObjectId(),
                 studentId: user._id,
                 title: "Draft questions and schedule your first 1-on-1 mentorship consultation",
                 dueDate: new Date(Date.now() + 86400000 * 6),
@@ -127,67 +144,139 @@ export default async function StudentDashboardPage() {
                 status: "active" as const,
               },
             ];
-            // Non-blocking background persistence
+            // Non-blocking background persistence with concrete _id already assigned
             Action.insertMany(starterTasks).catch(() => {});
             studentActions = starterTasks as unknown as typeof dbActions;
           }
 
-          let chosenSource: "mentorSession" | "session" | null = null;
-          if (nextMentorSessionDoc && nextSessionDoc) {
-            const tMentor = new Date(nextMentorSessionDoc.startTime).getTime();
-            const tSession = new Date(nextSessionDoc.date).getTime();
-            chosenSource = tMentor <= tSession ? "mentorSession" : "session";
-          } else if (nextMentorSessionDoc) {
-            chosenSource = "mentorSession";
-          } else if (nextSessionDoc) {
-            chosenSource = "session";
+          // Batch-load standalone MentorProfiles for accurate avatars, companies, and titles
+          const docMentorIds = Array.from(
+            new Set(
+              [...sessionDocs, ...mentorSessionDocs]
+                .map((d) => {
+                  const m = d.mentorId as unknown as { _id?: unknown } | string | null;
+                  if (m && typeof m === "object" && "_id" in m) return String(m._id);
+                  return m ? String(m) : null;
+                })
+                .filter((id): id is string => Boolean(id))
+            )
+          );
+
+          const standaloneMentorProfiles =
+            docMentorIds.length > 0
+              ? await MentorProfile.find({ userId: { $in: docMentorIds } })
+                  .select("userId avatarUrl company jobTitle")
+                  .lean()
+              : [];
+          const mentorProfileMap = new Map(
+            standaloneMentorProfiles.map((mp) => [String(mp.userId), mp])
+          );
+
+          interface SortableUpcomingSession extends UpcomingSessionData {
+            _sortStartMs: number;
           }
 
-          if (chosenSource === "mentorSession" && nextMentorSessionDoc) {
-            const serialized = serializeSession(nextMentorSessionDoc, studentId, "student");
-            const mentorObj = nextMentorSessionDoc.mentorId as unknown as Record<string, unknown> | null;
-            const mentorProfile = (mentorObj?.mentorProfile || {}) as Record<string, unknown>;
-            const isCohort = (nextMentorSessionDoc.menteeIds?.length || 0) > 1 || !nextMentorSessionDoc.menteeIds?.some((m: unknown) => String(m) === studentId);
+          const collectedSessions: SortableUpcomingSession[] = [];
+          const seenIds = new Set<string>();
+          const seenLinkDateKeys = new Set<string>();
 
-            upcomingSession = {
-              id: String(nextMentorSessionDoc._id),
-              title: nextMentorSessionDoc.topic || (isCohort ? "Cohort Mentoring Session" : "1:1 Mentoring Consultation"),
-              date: nextMentorSessionDoc.startTime.toISOString(),
-              time: nextMentorSessionDoc.startTime.toLocaleTimeString("en-US", {
+          // Collect validated MentorSession records first
+          for (const msDoc of mentorSessionDocs) {
+            const serialized = serializeSession(msDoc, studentId, "student");
+            if (!serialized) continue;
+
+            const startDateObj = new Date(msDoc.startTime);
+            const startMs = startDateObj.getTime();
+            if (isNaN(startMs)) continue;
+
+            const mentorObj = msDoc.mentorId as unknown as Record<string, unknown> | null;
+            const mentorUserId = mentorObj?._id ? String(mentorObj._id) : serialized.mentorId;
+            const standaloneMp = mentorProfileMap.get(mentorUserId);
+            const embeddedMp = (mentorObj?.mentorProfile || {}) as Record<string, unknown>;
+            const isCohort =
+              (msDoc.menteeIds?.length || 0) > 1 ||
+              !msDoc.menteeIds?.some((m: unknown) => String(m) === studentId);
+
+            const idStr = String(msDoc._id);
+            seenIds.add(idStr);
+            if (msDoc.meetingLink) {
+              seenLinkDateKeys.add(`${msDoc.meetingLink}::${startDateObj.toISOString().slice(0, 10)}`);
+            }
+
+            collectedSessions.push({
+              _sortStartMs: startMs,
+              id: idStr,
+              title: msDoc.topic || (isCohort ? "Cohort Mentoring Session" : "1:1 Mentoring Consultation"),
+              date: startDateObj.toISOString(),
+              time: startDateObj.toLocaleTimeString("en-US", {
                 hour: "numeric",
                 minute: "2-digit",
                 hour12: true,
               }),
-              durationMinutes: nextMentorSessionDoc.durationMinutes || 45,
+              durationMinutes: msDoc.durationMinutes || 45,
               isCohort,
-              location: serialized?.meetingLink,
-              linkNotice: serialized?.linkNotice,
+              location: serialized.meetingLink,
+              linkNotice: serialized.linkNotice,
               mentorName: (mentorObj?.name as string) || "Alumni Mentor",
-              mentorAvatarUrl: mentorProfile?.avatarUrl as string | undefined,
-              mentorCompany: (mentorProfile?.company as string) || "Independent",
-              mentorJobTitle: (mentorProfile?.jobTitle as string) || "Mentor",
+              mentorAvatarUrl: standaloneMp?.avatarUrl || (embeddedMp?.avatarUrl as string | undefined),
+              mentorCompany: standaloneMp?.company || (embeddedMp?.company as string) || "Independent",
+              mentorJobTitle: standaloneMp?.jobTitle || (embeddedMp?.jobTitle as string) || "Mentor",
               prerequisites: ["Review mutual goals", "Prepare session discussion items"],
-            };
-          } else if (chosenSource === "session" && nextSessionDoc) {
-            const mentorObj = nextSessionDoc.mentorId as unknown as Record<string, unknown> | null;
-            const mentorProfile = (mentorObj?.mentorProfile || {}) as Record<string, unknown>;
-            const isCohort = Boolean(nextSessionDoc.isAllMentees || !nextSessionDoc.menteeId);
-
-            upcomingSession = {
-              id: String(nextSessionDoc._id),
-              title: nextSessionDoc.title,
-              date: nextSessionDoc.date.toISOString(),
-              time: nextSessionDoc.time,
-              durationMinutes: nextSessionDoc.durationMinutes || 45,
-              isCohort,
-              location: nextSessionDoc.location,
-              mentorName: (mentorObj?.name as string) || "Alumni Mentor",
-              mentorAvatarUrl: mentorProfile?.avatarUrl as string | undefined,
-              mentorCompany: (mentorProfile?.company as string) || "Independent",
-              mentorJobTitle: (mentorProfile?.jobTitle as string) || "Mentor",
-              prerequisites: nextSessionDoc.prerequisites || [],
-            };
+            });
           }
+
+          // Merge Session records (deduplicated against MentorSession)
+          for (const sDoc of sessionDocs) {
+            const idStr = String(sDoc._id);
+            if (seenIds.has(idStr)) continue;
+
+            const interval = calculateSessionInterval(
+              sDoc.date,
+              sDoc.time || "12:00 PM",
+              sDoc.durationMinutes || 45
+            );
+            const startMs = interval.start.getTime();
+            const endMs = interval.end.getTime();
+
+            // Exclude sessions that have already ended
+            if (isNaN(endMs) || endMs < nowMs) continue;
+
+            const dayKey = `${sDoc.location || ""}::${interval.start.toISOString().slice(0, 10)}`;
+            if (sDoc.location && seenLinkDateKeys.has(dayKey)) continue;
+
+            const isLinkAvailable = nowMs >= startMs - 15 * 60 * 1000;
+            const mentorObj = sDoc.mentorId as unknown as Record<string, unknown> | null;
+            const mentorUserId = mentorObj?._id ? String(mentorObj._id) : String(sDoc.mentorId || "");
+            const standaloneMp = mentorProfileMap.get(mentorUserId);
+            const embeddedMp = (mentorObj?.mentorProfile || {}) as Record<string, unknown>;
+            const isCohort = Boolean(sDoc.isAllMentees || !sDoc.menteeId);
+
+            seenIds.add(idStr);
+            if (sDoc.location) seenLinkDateKeys.add(dayKey);
+
+            collectedSessions.push({
+              _sortStartMs: startMs,
+              id: idStr,
+              title: sDoc.title,
+              date: sDoc.date.toISOString(),
+              time: sDoc.time,
+              durationMinutes: sDoc.durationMinutes || 45,
+              isCohort,
+              location: isLinkAvailable ? sDoc.location : null,
+              linkNotice: isLinkAvailable ? undefined : "Link available 15 minutes before session",
+              mentorName: (mentorObj?.name as string) || "Alumni Mentor",
+              mentorAvatarUrl: standaloneMp?.avatarUrl || (embeddedMp?.avatarUrl as string | undefined),
+              mentorCompany: standaloneMp?.company || (embeddedMp?.company as string) || "Independent",
+              mentorJobTitle: standaloneMp?.jobTitle || (embeddedMp?.jobTitle as string) || "Mentor",
+              prerequisites: sDoc.prerequisites || [],
+            });
+          }
+
+          collectedSessions.sort((a, b) => a._sortStartMs - b._sortStartMs);
+          upcomingSessions = collectedSessions.map(({ _sortStartMs: _ignored, ...rest }) => {
+            void _ignored;
+            return rest;
+          });
 
           const completedActions = studentActions.filter((a) => a.completed).length;
           const totalActions = studentActions.length;
@@ -229,12 +318,20 @@ export default async function StudentDashboardPage() {
     console.error("Error loading student dashboard:", err);
   }
 
+  const officerBroadcastsRes = await getOfficerBroadcastsForRecipient({
+    unreadOnly: true,
+  });
+
   return (
     <div className="min-h-screen bg-stone-50 pb-16">
+      <OfficerAnnouncementPopup
+        recipientId={session.userId}
+        initialUnreadBroadcasts={officerBroadcastsRes.broadcasts}
+      />
       <StudentDashboardView
         studentName={studentName}
         totalPoints={totalPoints}
-        upcomingSession={upcomingSession}
+        upcomingSessions={upcomingSessions}
         goalsData={goalsData}
         initialTasks={tasks}
       />

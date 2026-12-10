@@ -134,10 +134,9 @@ export function AlmaDropdown<T extends string = string>({
           ref={listRef}
           role="listbox"
           tabIndex={-1}
-          className={`absolute z-50 mt-1.5 max-h-72 w-full min-w-[220px] overflow-y-auto rounded-2xl border border-stone-200/90 bg-white p-1.5 shadow-xl shadow-stone-900/10 backdrop-blur-md transition-all animate-in fade-in zoom-in-95 duration-100 ${
+          className={`absolute z-50 mt-1.5 max-h-72 w-full min-w-[220px] overflow-y-auto scrollbar-none rounded-2xl border border-stone-200/90 bg-white p-1.5 shadow-xl shadow-stone-900/10 backdrop-blur-md transition-all animate-in fade-in zoom-in-95 duration-100 ${
             align === "right" ? "right-0" : "left-0"
           } ${menuClassName}`}
-          style={{ scrollbarWidth: "thin" }}
         >
           {options.map((opt) => {
             const isSelected = opt.value === value;

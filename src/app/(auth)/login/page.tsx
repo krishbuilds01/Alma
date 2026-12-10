@@ -73,8 +73,14 @@ function FormInput({
 export default function LoginPage() {
   const router = useRouter();
 
-  // Top-level view mode: "login" or "forgot-password"
-  const [view, setView] = useState<"login" | "forgot-password">("login");
+  // Top-level view mode: "login", "forgot-password", or "admin-2fa"
+  const [view, setView] = useState<"login" | "forgot-password" | "admin-2fa">("login");
+
+  // Admin mandatory 2FA challenge state
+  const [admin2faMethod, setAdmin2faMethod] = useState<"totp" | "email_otp">("email_otp");
+  const [admin2faEmail, setAdmin2faEmail] = useState("");
+  const [admin2faCode, setAdmin2faCode] = useState("");
+  const [admin2faNotice, setAdmin2faNotice] = useState("");
 
   // Login method tab: "password" or "otp"
   const [loginMethod, setLoginMethod] = useState<"password" | "otp">("password");
@@ -126,6 +132,48 @@ export default function LoginPage() {
     setSuccessMessage("");
   };
 
+  const applyAuthSuccessNavigation = (
+    data: {
+      requiresAdmin2fa?: boolean;
+      method?: string;
+      email?: string;
+      devNotice?: string;
+      user?: { role?: string; terminationPending?: boolean };
+    },
+    fallbackEmail: string
+  ) => {
+    if (data.requiresAdmin2fa) {
+      setAdmin2faMethod(data.method === "totp" ? "totp" : "email_otp");
+      setAdmin2faEmail(data.email || fallbackEmail.toLowerCase());
+      setAdmin2faCode("");
+      setAdmin2faNotice(
+        data.devNotice ||
+          (data.method === "totp"
+            ? "Enter the 6-digit code from your authenticator app."
+            : `We sent a 6-digit security verification code to ${data.email || fallbackEmail}.`)
+      );
+      setView("admin-2fa");
+      setIsLoading(false);
+      return;
+    }
+
+    if (data.user?.terminationPending) {
+      router.push("/account-notice");
+      return;
+    }
+
+    const role = String(data.user?.role || "").toLowerCase();
+    if (role === "administrator" || role === "admin") {
+      router.push("/admin");
+    } else if (role === "alumni" || role === "mentor" || role === "alumni_mentor") {
+      router.push("/mentor/dashboard");
+    } else if (role === "alumni_relations_officer" || role === "placement_officer") {
+      router.push("/officer");
+    } else {
+      router.push("/student/dashboard");
+    }
+  };
+
   // =========================================================================
   // 1. PASSWORD LOGIN HANDLER
   // =========================================================================
@@ -152,7 +200,7 @@ export default function LoginPage() {
         }),
       });
 
-      const data = await response.json();
+      const data = await response.json().catch(() => ({}));
 
       if (!response.ok) {
         setErrorMessage(data.error || "Unable to sign in. Please verify your credentials.");
@@ -160,15 +208,7 @@ export default function LoginPage() {
         return;
       }
 
-      if (data.user?.role === "alumni" || data.user?.role === "mentor" || data.user?.role === "alumni_mentor") {
-        router.push("/mentor/dashboard");
-      } else if (data.user?.role === "alumni_relations_officer") {
-        router.push("/officer");
-      } else if (data.user?.role === "administrator" || data.user?.role === "admin" || data.user?.role === "placement_officer") {
-        router.push("/analytics");
-      } else {
-        router.push("/student/dashboard");
-      }
+      applyAuthSuccessNavigation(data, email.trim());
     } catch (err) {
       console.error("Login submission error:", err);
       setErrorMessage("Network error. Please try again.");
@@ -203,7 +243,7 @@ export default function LoginPage() {
         }),
       });
 
-      const data = await response.json();
+      const data = await response.json().catch(() => ({}));
 
       if (!response.ok) {
         setErrorMessage(data.error || "Unable to send sign-in code.");
@@ -244,7 +284,7 @@ export default function LoginPage() {
         }),
       });
 
-      const data = await response.json();
+      const data = await response.json().catch(() => ({}));
 
       if (!response.ok) {
         setErrorMessage(data.error || "Invalid verification code.");
@@ -252,15 +292,7 @@ export default function LoginPage() {
         return;
       }
 
-      if (data.user?.role === "alumni" || data.user?.role === "mentor" || data.user?.role === "alumni_mentor") {
-        router.push("/mentor/dashboard");
-      } else if (data.user?.role === "alumni_relations_officer") {
-        router.push("/officer");
-      } else if (data.user?.role === "administrator" || data.user?.role === "admin" || data.user?.role === "placement_officer") {
-        router.push("/analytics");
-      } else {
-        router.push("/student/dashboard");
-      }
+      applyAuthSuccessNavigation(data, email.trim());
     } catch {
       setErrorMessage("Network error while signing in with code.");
       setIsLoading(false);
@@ -284,11 +316,64 @@ export default function LoginPage() {
         setResendNotification(true);
         setTimeout(() => setResendNotification(false), 5000);
       } else {
-        const data = await response.json();
+        const data = await response.json().catch(() => ({}));
         setErrorMessage(data.error || "Could not resend code.");
       }
     } catch {
       setErrorMessage("Network error. Please try again.");
+    }
+  };
+
+  const handleVerifyAdmin2fa = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMessage("");
+    setSuccessMessage("");
+
+    const cleanCode = admin2faCode.trim();
+    if (!/^\d{6}$/.test(cleanCode)) {
+      setErrorMessage("Please enter the 6-digit Administrator verification code.");
+      return;
+    }
+
+    setIsLoading(true);
+    try {
+      const response = await fetch("/api/v1/auth/admin-verify-2fa", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "verify", code: cleanCode }),
+      });
+
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        setErrorMessage(data.error || "Invalid verification code.");
+        setIsLoading(false);
+        return;
+      }
+
+      router.push("/admin");
+    } catch {
+      setErrorMessage("Network error during 2FA verification.");
+      setIsLoading(false);
+    }
+  };
+
+  const handleResendAdmin2fa = async () => {
+    setErrorMessage("");
+    setSuccessMessage("");
+    try {
+      const response = await fetch("/api/v1/auth/admin-verify-2fa", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "resend" }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        setErrorMessage(data.error || "Unable to resend verification code.");
+        return;
+      }
+      setSuccessMessage(data.devNotice || "A fresh 6-digit security code was sent to your email.");
+    } catch {
+      setErrorMessage("Network error resending verification code.");
     }
   };
 
@@ -319,7 +404,7 @@ export default function LoginPage() {
         }),
       });
 
-      const data = await response.json();
+      const data = await response.json().catch(() => ({}));
 
       if (!response.ok) {
         setErrorMessage(data.error || "Unable to send password reset code.");
@@ -371,7 +456,7 @@ export default function LoginPage() {
         }),
       });
 
-      const data = await response.json();
+      const data = await response.json().catch(() => ({}));
 
       if (!response.ok) {
         setErrorMessage(data.error || "Unable to reset password.");
@@ -421,9 +506,83 @@ export default function LoginPage() {
       )}
 
       {/* =================================================================== */}
-      {/* VIEW A: FORGOT PASSWORD FLOW                                       */}
+      {/* VIEW A: MANDATORY ADMIN 2FA CHALLENGE                              */}
       {/* =================================================================== */}
-      {view === "forgot-password" ? (
+      {view === "admin-2fa" ? (
+        <div className="flex flex-col">
+          <span className="uppercase tracking-widest text-[10px] font-semibold text-primary-600">
+            SYSTEM ADMINISTRATION 2FA
+          </span>
+          <h1 className="text-xl sm:text-2xl font-bold text-stone-900 mt-1 mb-1 font-serif tracking-tight">
+            Verify your identity.
+          </h1>
+          <p className="text-xs sm:text-sm text-stone-500 mb-5 leading-relaxed">
+            {admin2faNotice ||
+              (admin2faMethod === "totp"
+                ? "Enter the 6-digit code from your authenticator app."
+                : `Enter the 6-digit verification code sent to ${admin2faEmail}.`)}
+          </p>
+
+          <form onSubmit={handleVerifyAdmin2fa} className="flex flex-col gap-3.5">
+            <FormInput
+              label={
+                admin2faMethod === "totp"
+                  ? "6-Digit Authenticator Code"
+                  : "6-Digit Email Security Code"
+              }
+              type="text"
+              placeholder="1 2 3 4 5 6"
+              maxLength={6}
+              value={admin2faCode}
+              onChange={(e) => setAdmin2faCode(e.target.value.replace(/\D/g, ""))}
+              icon={<ShieldCheck className="w-4 h-4" />}
+              className="tracking-widest font-mono text-center text-base"
+              autoFocus
+              required
+            />
+
+            <button
+              type="submit"
+              disabled={isLoading}
+              className="w-full bg-primary-600 hover:bg-primary-700 active:scale-[0.99] text-white rounded-lg py-3 mt-1 flex justify-center items-center gap-2 transition-all font-medium text-sm shadow-xs cursor-pointer disabled:opacity-60"
+            >
+              {isLoading ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>Verifying...</span>
+                </>
+              ) : (
+                <>
+                  <span>Enter Admin Portal</span>
+                  <ArrowRight className="w-4 h-4" />
+                </>
+              )}
+            </button>
+
+            <div className="flex items-center justify-between text-xs text-stone-500 pt-2">
+              {admin2faMethod === "email_otp" ? (
+                <button
+                  type="button"
+                  onClick={handleResendAdmin2fa}
+                  className="hover:text-stone-900 transition-colors cursor-pointer"
+                >
+                  Resend email code
+                </button>
+              ) : (
+                <span className="text-[11px] text-stone-400">Authenticator TOTP active</span>
+              )}
+              <button
+                type="button"
+                onClick={handleBackToLogin}
+                className="hover:text-stone-900 transition-colors inline-flex items-center gap-1 cursor-pointer"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>Back to sign in</span>
+              </button>
+            </div>
+          </form>
+        </div>
+      ) : view === "forgot-password" ? (
         <div className="flex flex-col">
           <span className="uppercase tracking-widest text-[10px] font-semibold text-stone-400">
             ACCOUNT RECOVERY

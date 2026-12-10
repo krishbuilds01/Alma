@@ -1,15 +1,23 @@
 import React from "react";
-import { cookies } from "next/headers";
-import { verifyAccess } from "@/lib/app-tokens";
+import { redirect } from "next/navigation";
 import { connectDB } from "@/lib/db";
 import { Session, Mentorship, MentorCapacity } from "@/lib/models/Mentorship";
 import { MentorSession } from "@/lib/models/MentorSession";
 import { MentorTask } from "@/lib/models/Tasks";
-import { getCachedUser, getCachedMentorProfile, getCachedPendingRequestsCount } from "@/lib/dal";
+import {
+  getCachedUser,
+  getCachedMentorProfile,
+  getCachedPendingRequestsCount,
+  verifySessionUser,
+} from "@/lib/dal";
+import { isMentorRole } from "@/lib/token-verify";
+import { getOfficerBroadcastsForRecipient } from "@/actions/governance";
+import { OfficerAnnouncementPopup } from "@/components/shared/officer-announcements-strip";
 import {
   MentorDashboardView,
   MentorUpcomingSession,
   MentorAdminTask,
+  OfficerIntakeLockInfo,
 } from "./_components/mentor-dashboard-view";
 
 
@@ -19,25 +27,27 @@ export const metadata = {
 };
 
 export default async function MentorDashboardPage() {
+  const session = await verifySessionUser();
+  if (!session || !isMentorRole(session.role)) {
+    redirect("/api/v1/auth/clear-session?next=%2Fmentor%2Fdashboard");
+  }
+
   await connectDB();
 
   let mentorName = "Mentor";
   let mentorHeadline = "Alumni Mentor";
-  let mentorId = "";
+  const mentorId = session.userId;
   let activeMenteesCount = 0;
   let maxMenteesLimit = Number(process.env.MAX_MENTEES_PER_MENTOR || 5);
   let pendingRequestsCount = 0;
   let upcomingSession: MentorUpcomingSession | null = null;
   let tasks: MentorAdminTask[] = [];
+  let intakeLock: OfficerIntakeLockInfo | undefined;
   const activeMentees: Array<{ id: string; name: string; major: string; avatarUrl?: string }> = [];
 
   try {
-    const cookieStore = await cookies();
-    const token = cookieStore.get("access_token")?.value;
-    if (token) {
-      const payload = await verifyAccess(token);
-      if (payload?.sub) {
-        mentorId = payload.sub;
+    {
+      {
         const now = new Date();
 
         // Parallel Fetching Optimization with Request-Scoped Cache (Promise.all)
@@ -106,6 +116,19 @@ export default async function MentorDashboardPage() {
           }
           activeMenteesCount = capacity?.activeMentees ?? activeCount;
           pendingRequestsCount = pendingCount;
+
+          if (
+            capacity &&
+            capacity.pauseSource === "officer" &&
+            (capacity.acceptingRequests === false || capacity.status === "paused")
+          ) {
+            intakeLock = {
+              stoppedByOfficer: true,
+              reason: capacity.pauseReason || undefined,
+              stoppedByName: capacity.pausedByName || undefined,
+              stoppedAt: capacity.pausedAt ? new Date(capacity.pausedAt).toISOString() : undefined,
+            };
+          }
 
           if (nextMentorSessionDoc) {
             const firstMentee =
@@ -202,17 +225,28 @@ export default async function MentorDashboardPage() {
     console.error("Error loading mentor dashboard:", err);
   }
 
+  const officerBroadcastsRes = await getOfficerBroadcastsForRecipient({
+    unreadOnly: true,
+  });
+
   return (
-    <MentorDashboardView
-      mentorName={mentorName}
-      mentorHeadline={mentorHeadline}
-      activeMenteesCount={activeMenteesCount}
-      maxMenteesLimit={maxMenteesLimit}
-      pendingRequestsCount={pendingRequestsCount}
-      upcomingSession={upcomingSession}
-      initialTasks={tasks}
-      mentorId={mentorId}
-      activeMentees={activeMentees}
-    />
+    <>
+      <OfficerAnnouncementPopup
+        recipientId={mentorId}
+        initialUnreadBroadcasts={officerBroadcastsRes.broadcasts}
+      />
+      <MentorDashboardView
+        mentorName={mentorName}
+        mentorHeadline={mentorHeadline}
+        activeMenteesCount={activeMenteesCount}
+        maxMenteesLimit={maxMenteesLimit}
+        pendingRequestsCount={pendingRequestsCount}
+        upcomingSession={upcomingSession}
+        initialTasks={tasks}
+        mentorId={mentorId}
+        activeMentees={activeMentees}
+        intakeLock={intakeLock}
+      />
+    </>
   );
 }

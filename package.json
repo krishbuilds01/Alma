@@ -3,10 +3,13 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "dev": "next dev",
+    "dev": "node scripts/dev.mjs",
+    "dev:next": "next dev",
+    "dev:ml": "node scripts/dev.mjs --ml-only",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "loadtest": "node scripts/loadtest.mjs"
   },
   "dependencies": {
     "@better-auth/mongo-adapter": "^1.7.14",

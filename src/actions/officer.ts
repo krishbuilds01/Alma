@@ -1,15 +1,14 @@
 "use server";
 
-import { cookies } from "next/headers";
 import { revalidatePath } from "next/cache";
 import mongoose from "mongoose";
 import bcrypt from "bcryptjs";
-import { Resend } from "resend";
-import { connectDB } from "@/lib/db";
+import { toPlainDatabaseError } from "@/lib/db";
 import {
   User,
   AlumniProfile,
   MentorProfile,
+  StudentProfile,
 } from "@/lib/models/User";
 import {
   VerificationRequest,
@@ -25,41 +24,40 @@ import {
 } from "@/lib/models/Analytics";
 import { Feedback } from "@/lib/models/Feedback";
 import { Institution } from "@/lib/models/Institution";
-import { verifyAccess } from "@/lib/app-tokens";
+import { isMentorRole, isStudentRole } from "@/lib/token-verify";
+import {
+  classifyOfficerError,
+  getOfficerContext,
+  getTenantInstitutionIds,
+  getTenantUserFilter,
+  type OfficerActionErrorCode,
+} from "@/lib/officer-context";
+import {
+  generateStrongTemporaryPassword,
+  validatePasswordStrength,
+} from "@/lib/admin-context";
+import { writeSystemLog } from "@/lib/models/SystemLog";
+import { getMentorImpactStats } from "@/lib/utils/mentor-stats";
+import {
+  mapMentorProfileViewData,
+  mapStudentProfileViewData,
+  type MentorPublicProfileViewData,
+  type StudentCareerProfileViewData,
+} from "@/lib/utils/profile-view";
 import { getCached, setCached, invalidateCache } from "@/lib/redis";
-import { REDIS_OFFICER_DASHBOARD_CACHE_TTL_SECONDS } from "@/lib/config";
-import { MENTORS_DIRECTORY_CACHE_KEY } from "@/lib/dal";
-
-// Multi-tenant officer session validator
-async function getOfficerContext() {
-  const cookieStore = await cookies();
-  const token = cookieStore.get("access_token")?.value;
-  if (!token) {
-    throw new Error("Unauthorized: No session token found.");
-  }
-
-  const payload = await verifyAccess(token);
-  if (!payload || !payload.sub) {
-    throw new Error("Unauthorized: Invalid session.");
-  }
-
-  await connectDB();
-  const user = await User.findById(payload.sub).lean();
-  if (!user) {
-    throw new Error("User record not found.");
-  }
-
-  if (user.role !== "alumni_relations_officer" && user.role !== "administrator") {
-    throw new Error("Forbidden: Access restricted to Alumni Relations Officers.");
-  }
-
-  return {
-    officerId: String(user._id),
-    officerName: user.name || "Alumni Relations Officer",
-    role: user.role,
-    institutionId: user.institutionId || "INST-001",
-  };
-}
+import {
+  DEFAULT_INSTITUTION_DOMAIN,
+  DEFAULT_INSTITUTION_NAME,
+  REDIS_OFFICER_DASHBOARD_CACHE_TTL_SECONDS,
+} from "@/lib/config";
+import {
+  buildAlmaEmailHtml,
+  buildEmailUrl,
+  escapeHtml,
+  sendAlmaEmail,
+} from "@/lib/email";
+import { invalidateMentorDirectoryCache } from "@/lib/dal";
+import { syncMentorProfileToMlService } from "@/lib/recommendation/sync";
 
 // ----------------------------------------------------------------------------
 // 1. DASHBOARD OVERVIEW DATA
@@ -105,7 +103,9 @@ export type OfficerDashboardSuccess = {
   }>;
   recentPairings: Array<{
     id: string;
+    studentId: string;
     studentName: string;
+    mentorId: string;
     mentorName: string;
     daysInactive: number;
     health: "healthy" | "at_risk" | "stalled";
@@ -126,6 +126,7 @@ export type OfficerDashboardSuccess = {
 export type OfficerDashboardError = {
   success: false;
   error: string;
+  errorCode?: OfficerActionErrorCode;
 };
 
 export type OfficerDashboardResult = OfficerDashboardSuccess | OfficerDashboardError;
@@ -137,7 +138,12 @@ export async function getOfficerDashboardData(): Promise<OfficerDashboardResult>
     // 0. Upstash Redis Cache Check
     const cacheKey = `officer:dashboard:${institutionId}`;
     const cachedData = await getCached<OfficerDashboardSuccess>(cacheKey);
-    if (cachedData && cachedData.metrics) {
+    if (
+      cachedData &&
+      cachedData.metrics &&
+      Array.isArray(cachedData.recentPairings) &&
+      cachedData.recentPairings.every((p) => Boolean(p.studentId && p.mentorId))
+    ) {
       return {
         ...cachedData,
         success: true,
@@ -146,25 +152,20 @@ export async function getOfficerDashboardData(): Promise<OfficerDashboardResult>
           name: officerName,
           role: role as "administrator" | "alumni_relations_officer",
           institutionId,
-          institutionName: cachedData.officer?.institutionName || "Apex Institute of Technology",
+          institutionName: cachedData.officer?.institutionName || DEFAULT_INSTITUTION_NAME,
         },
       };
     }
 
     // 1. Fetch institution metadata & scoped user IDs
+    const tenantIds = getTenantInstitutionIds(institutionId);
     const [institution, scopedUsers] = await Promise.all([
       Institution.findOne({ code: institutionId }).lean(),
-      User.find({
-        $or: [
-          { institutionId: { $in: [institutionId, "INST-001", "Lovely Professional University"] } },
-          { institutionId: { $exists: false } },
-          { institutionId: null },
-        ],
-      })
+      User.find(getTenantUserFilter(institutionId))
         .select("_id")
         .lean(),
     ]);
-    const institutionName = institution?.name || "Apex Institute of Technology";
+    const institutionName = institution?.name || DEFAULT_INSTITUTION_NAME;
     const scopedUserIds = scopedUsers.map((u) => u._id);
 
     // 2. Metrics aggregation
@@ -180,12 +181,12 @@ export async function getOfficerDashboardData(): Promise<OfficerDashboardResult>
     ] = await Promise.all([
       // Count pending verifications
       VerificationRequest.countDocuments({
-        institutionId: { $in: [institutionId, "INST-001", "Lovely Professional University"] },
+        institutionId: { $in: tenantIds },
         status: "pending",
       }),
       // Count verified alumni
       VerificationRequest.countDocuments({
-        institutionId: { $in: [institutionId, "INST-001", "Lovely Professional University"] },
+        institutionId: { $in: tenantIds },
         status: "verified",
       }),
       // Count active mentorship pairings
@@ -197,7 +198,7 @@ export async function getOfficerDashboardData(): Promise<OfficerDashboardResult>
       MentorCapacity.find({ mentorId: { $in: scopedUserIds } }).lean(),
       // Get 5 most recent pending verification requests
       VerificationRequest.find({
-        institutionId: { $in: [institutionId, "INST-001", "Lovely Professional University"] },
+        institutionId: { $in: tenantIds },
         status: "pending",
       })
         .sort({ submittedAt: -1 })
@@ -221,7 +222,7 @@ export async function getOfficerDashboardData(): Promise<OfficerDashboardResult>
       Feedback.aggregate<{ _id: null; avgRating: number; count: number }>([
         {
           $match: {
-            institutionId: { $in: [institutionId, "INST-001", "Lovely Professional University"] },
+            institutionId: { $in: tenantIds },
             submittedByRole: "student",
           },
         },
@@ -301,7 +302,9 @@ export async function getOfficerDashboardData(): Promise<OfficerDashboardResult>
 
         return {
           id: String(m._id),
+          studentId: String(student?._id || m.studentId),
           studentName: student?.name || "Student",
+          mentorId: String(mentor?._id || m.mentorId),
           mentorName: mentor?.name || "Mentor",
           daysInactive,
           health,
@@ -367,7 +370,7 @@ export async function getOfficerDashboardData(): Promise<OfficerDashboardResult>
     for (const cap of capacities) {
       const active = cap.activeMentees || 0;
       const max = cap.maxMentees || 1;
-      const isPaused = cap.acceptingRequests === false;
+      const isPaused = cap.acceptingRequests === false || cap.status === "paused";
       const isAtLimit = active >= max;
 
       if (isPaused) {
@@ -471,10 +474,12 @@ export async function getOfficerDashboardData(): Promise<OfficerDashboardResult>
     if (error && typeof error === "object" && "digest" in error) {
       throw error;
     }
-    console.error("Failed to load officer dashboard data:", error);
+    const plainError = toPlainDatabaseError(error);
+    console.error("Failed to load officer dashboard data:", plainError);
     return {
       success: false,
-      error: error instanceof Error ? error.message : "Internal error loading dashboard",
+      errorCode: classifyOfficerError(plainError),
+      error: plainError.message || "Internal error loading dashboard",
     };
   }
 }
@@ -489,7 +494,7 @@ export async function getVerificationRequests(
     const { institutionId } = await getOfficerContext();
 
     const query: Record<string, unknown> = {
-      institutionId: { $in: [institutionId, "INST-001", "Lovely Professional University"] },
+      institutionId: { $in: getTenantInstitutionIds(institutionId) },
     };
     if (filter !== "all") {
       query.status = filter;
@@ -543,8 +548,13 @@ export async function getVerificationRequests(
     if (error && typeof error === "object" && "digest" in error) {
       throw error;
     }
-    console.error("Failed to fetch verification requests:", error);
-    return { success: false, error: error instanceof Error ? error.message : "Error fetching verifications" };
+    const plainError = toPlainDatabaseError(error);
+    console.error("Failed to fetch verification requests:", plainError);
+    return {
+      success: false,
+      errorCode: classifyOfficerError(plainError),
+      error: plainError.message || "Error fetching verifications",
+    };
   }
 }
 
@@ -556,7 +566,7 @@ export async function decideVerification(
   try {
     const { officerId, officerName, role, institutionId } = await getOfficerContext();
 
-    if (!requestId || !["verified", "rejected"].includes(decision)) {
+    if (!requestId || !mongoose.Types.ObjectId.isValid(requestId) || !["verified", "rejected"].includes(decision)) {
       return { success: false, error: "Invalid verification decision parameters." };
     }
 
@@ -564,27 +574,37 @@ export async function decideVerification(
       return { success: false, error: "A rejection reason is mandatory when declining a verification request." };
     }
 
-    const verificationReq = await VerificationRequest.findOne({
-      _id: requestId,
-      institutionId: { $in: [institutionId, "INST-001", "Lovely Professional University"] },
-    });
+    const updateFields: Record<string, unknown> = {
+      status: decision,
+      decidedAt: new Date(),
+      decidedBy: new mongoose.Types.ObjectId(officerId),
+    };
+    if (decision === "rejected") {
+      updateFields.rejectionReason = rejectionReason?.trim();
+    }
+
+    const verificationReq = await VerificationRequest.findOneAndUpdate(
+      {
+        _id: requestId,
+        institutionId: { $in: getTenantInstitutionIds(institutionId) },
+        status: "pending",
+      },
+      { $set: updateFields },
+      { new: true }
+    );
 
     if (!verificationReq) {
-      return { success: false, error: "Verification request not found." };
+      const existingReq = await VerificationRequest.findOne({
+        _id: requestId,
+        institutionId: { $in: getTenantInstitutionIds(institutionId) },
+      })
+        .select("status")
+        .lean();
+      if (!existingReq) {
+        return { success: false, error: "Verification request not found." };
+      }
+      return { success: false, error: `This request has already been ${existingReq.status}.` };
     }
-
-    if (verificationReq.status !== "pending") {
-      return { success: false, error: `This request has already been ${verificationReq.status}.` };
-    }
-
-    // Atomic update
-    verificationReq.status = decision;
-    verificationReq.decidedAt = new Date();
-    verificationReq.decidedBy = new mongoose.Types.ObjectId(officerId);
-    if (decision === "rejected") {
-      verificationReq.rejectionReason = rejectionReason?.trim();
-    }
-    await verificationReq.save();
 
     // If verified, ensure User, AlumniProfile, and MentorProfile reflect verified status
     if (decision === "verified") {
@@ -619,7 +639,10 @@ export async function decideVerification(
 
       await MentorCapacity.findOneAndUpdate(
         { mentorId: verificationReq.userId },
-        { $set: { acceptingRequests: true } },
+        {
+          $set: { acceptingRequests: true },
+          $setOnInsert: { maxMentees: 2, activeMentees: 0 },
+        },
         { upsert: true }
       );
     } else if (decision === "rejected") {
@@ -631,6 +654,9 @@ export async function decideVerification(
       });
     }
 
+    // Sync verification status and persistent embedding state
+    void syncMentorProfileToMlService(String(verificationReq.userId));
+
     // Send email notification to Alumnus via Resend
     let alumnusName = "Alumnus";
     try {
@@ -638,85 +664,78 @@ export async function decideVerification(
         User.findById(verificationReq.userId).lean(),
         Institution.findOne({ code: institutionId }).lean(),
       ]);
-      const institutionName = instDoc?.name || "Apex Institute of Technology";
+      const institutionName = instDoc?.name || DEFAULT_INSTITUTION_NAME;
+      const contactEmail = `alumni@${instDoc?.domain || DEFAULT_INSTITUTION_DOMAIN}`;
 
       if (alumnus?.name) {
         alumnusName = alumnus.name;
       }
 
       if (alumnus?.email) {
-        const resendApiKey = process.env.RESEND_API_KEY;
-        const fromEmail = process.env.RESEND_FROM_EMAIL || "onboarding@resend.dev";
-        const appUrl = process.env.BETTER_AUTH_URL || "http://localhost:3000";
+        const dashboardUrl = buildEmailUrl("/mentor/dashboard");
+        const safeAlumnusName = escapeHtml(alumnusName);
+        const safeInstitutionName = escapeHtml(institutionName);
 
         if (decision === "verified") {
           const subject = `Congratulations! Your ${institutionName} Alumni Verification is Approved 🎉`;
-          const bodyText = `Hello ${alumnusName},\n\nGreat news! Your alumni verification request for ${institutionName} has been reviewed and approved by the Alumni Relations Office.\n\nYour Mentor Workspace is now unlocked, and students can now discover you in the mentor directory.\n\nSign in to your account\n\nWarm regards,\nAlumni Relations Office\n${institutionName}`;
-          const bodyHtml = `
-            <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; color: #1e293b; line-height: 1.6;">
-              <p style="font-size: 16px; margin-bottom: 16px;">Hello ${alumnusName},</p>
-              <p style="font-size: 16px; margin-bottom: 16px;">Great news! Your alumni verification request for ${institutionName} has been reviewed and approved by the Alumni Relations Office.</p>
-              <p style="font-size: 16px; margin-bottom: 24px;">Your Mentor Workspace is now unlocked, and students can now discover you in the mentor directory.</p>
-              <div style="margin: 28px 0;">
-                <a href="${appUrl}/mentor/dashboard" style="background-color: #2563eb; color: #ffffff; padding: 12px 24px; text-decoration: none; border-radius: 8px; font-weight: 600; font-size: 15px; display: inline-block;">
-                  Sign in to your account
-                </a>
-              </div>
-              <p style="font-size: 14px; color: #64748b; margin-top: 32px; border-top: 1px solid #e2e8f0; padding-top: 16px;">
-                Warm regards,<br />
-                <strong>Alumni Relations Office</strong><br />
-                ${institutionName}
-              </p>
-            </div>
-          `;
+          const bodyText = `Hello ${alumnusName},\n\nGreat news! Your alumni verification request for ${institutionName} has been reviewed and approved by the Alumni Relations Office.\n\nYour Mentor Workspace is now unlocked, and students can now discover you in the mentor directory.\n\nSign in to your account: ${dashboardUrl}\n\nWarm regards,\nAlumni Relations Office\n${institutionName}`;
+          const bodyHtml = buildAlmaEmailHtml({
+            previewText: `Your ${institutionName} alumni verification has been approved.`,
+            institutionName,
+            ctaLabel: "Sign in to your account",
+            ctaPath: "/mentor/dashboard",
+            ctaVariant: "primary",
+            bodyHtml: `
+              <p style="font-size: 16px; margin: 0 0 16px 0;">Hello ${safeAlumnusName},</p>
+              <p style="font-size: 15px; margin: 0 0 16px 0;">Great news! Your alumni verification request for <strong>${safeInstitutionName}</strong> has been reviewed and approved by the Alumni Relations Office.</p>
+              <p style="font-size: 15px; margin: 0 0 8px 0;">Your Mentor Workspace is now unlocked, and students can now discover you in the mentor directory.</p>
+            `,
+          });
 
-          if (resendApiKey) {
-            const resend = new Resend(resendApiKey);
-            await resend.emails.send({
-              from: fromEmail,
-              to: [alumnus.email],
-              subject,
-              text: bodyText,
-              html: bodyHtml,
-            });
+          const sendResult = await sendAlmaEmail({
+            to: alumnus.email,
+            subject,
+            text: bodyText,
+            html: bodyHtml,
+          });
+          if (sendResult.error) {
+            console.warn(`[ALMA EMAIL] Verification approval email error for ${alumnus.email}:`, sendResult.error);
+          } else if (sendResult.sent) {
+            console.log(`[ALMA EMAIL] Verification approval email dispatched to ${alumnus.email}`);
           }
-          console.log(`[ALMA EMAIL] Verification approval email dispatched to ${alumnus.email}`);
         } else {
           const subject = `Update regarding your ${institutionName} Alumni Verification Request`;
           const reasonText = rejectionReason || "Credential mismatch with institutional records";
-          const bodyText = `Hello ${alumnusName},\n\nYour alumni verification request for ${institutionName} could not be verified at this time.\n\nReason: ${reasonText}\n\nPlease log in to review your submission or contact the Alumni Relations Office at alumni@university.edu for assistance.\n\nSign in to your account\n\nWarm regards,\nAlumni Relations Office\n${institutionName}`;
-          const bodyHtml = `
-            <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; color: #1e293b; line-height: 1.6;">
-              <p style="font-size: 16px; margin-bottom: 16px;">Hello ${alumnusName},</p>
-              <p style="font-size: 16px; margin-bottom: 16px;">Your alumni verification request for ${institutionName} could not be verified at this time.</p>
+          const safeReasonHtml = escapeHtml(reasonText);
+          const safeContactEmail = escapeHtml(contactEmail);
+          const bodyText = `Hello ${alumnusName},\n\nYour alumni verification request for ${institutionName} could not be verified at this time.\n\nReason: ${reasonText}\n\nPlease sign in to review your submission or contact the Alumni Relations Office at ${contactEmail} for assistance.\n\nSign in to your account: ${dashboardUrl}\n\nWarm regards,\nAlumni Relations Office\n${institutionName}`;
+          const bodyHtml = buildAlmaEmailHtml({
+            previewText: `Update regarding your ${institutionName} alumni verification request.`,
+            institutionName,
+            ctaLabel: "Sign in to your account",
+            ctaPath: "/mentor/dashboard",
+            ctaVariant: "slate",
+            bodyHtml: `
+              <p style="font-size: 16px; margin: 0 0 16px 0;">Hello ${safeAlumnusName},</p>
+              <p style="font-size: 15px; margin: 0 0 16px 0;">Your alumni verification request for <strong>${safeInstitutionName}</strong> could not be verified at this time.</p>
               <div style="background-color: #fef2f2; border-left: 4px solid #ef4444; padding: 12px 16px; margin: 20px 0; border-radius: 4px;">
-                <p style="margin: 0; font-size: 14px; color: #991b1b;"><strong>Reason:</strong> ${reasonText}</p>
+                <p style="margin: 0; font-size: 14px; color: #991b1b;"><strong>Reason:</strong> ${safeReasonHtml}</p>
               </div>
-              <p style="font-size: 15px; margin-bottom: 24px;">Please sign in to review your submission or contact the Alumni Relations Office at alumni@university.edu for assistance.</p>
-              <div style="margin: 28px 0;">
-                <a href="${appUrl}/mentor/dashboard" style="background-color: #475569; color: #ffffff; padding: 12px 24px; text-decoration: none; border-radius: 8px; font-weight: 600; font-size: 15px; display: inline-block;">
-                  Sign in to your account
-                </a>
-              </div>
-              <p style="font-size: 14px; color: #64748b; margin-top: 32px; border-top: 1px solid #e2e8f0; padding-top: 16px;">
-                Warm regards,<br />
-                <strong>Alumni Relations Office</strong><br />
-                ${institutionName}
-              </p>
-            </div>
-          `;
+              <p style="font-size: 15px; margin: 0 0 8px 0;">Please sign in to review your submission or contact the Alumni Relations Office at <strong>${safeContactEmail}</strong> for assistance.</p>
+            `,
+          });
 
-          if (resendApiKey) {
-            const resend = new Resend(resendApiKey);
-            await resend.emails.send({
-              from: fromEmail,
-              to: [alumnus.email],
-              subject,
-              text: bodyText,
-              html: bodyHtml,
-            });
+          const sendResult = await sendAlmaEmail({
+            to: alumnus.email,
+            subject,
+            text: bodyText,
+            html: bodyHtml,
+          });
+          if (sendResult.error) {
+            console.warn(`[ALMA EMAIL] Verification rejection email error for ${alumnus.email}:`, sendResult.error);
+          } else if (sendResult.sent) {
+            console.log(`[ALMA EMAIL] Verification rejection notice dispatched to ${alumnus.email}`);
           }
-          console.log(`[ALMA EMAIL] Verification rejection notice dispatched to ${alumnus.email}`);
         }
       }
     } catch (mailErr) {
@@ -742,7 +761,8 @@ export async function decideVerification(
     });
 
     // Invalidate officer dashboard and mentor directory caches
-    await invalidateCache(`officer:dashboard:${institutionId}`, MENTORS_DIRECTORY_CACHE_KEY);
+    await invalidateCache(`officer:dashboard:${institutionId}`);
+    await invalidateMentorDirectoryCache(institutionId);
 
     revalidatePath("/officer");
     revalidatePath("/officer/verifications");
@@ -764,13 +784,7 @@ export async function getMomentumPairings() {
   try {
     const { institutionId } = await getOfficerContext();
 
-    const scopedUsers = await User.find({
-      $or: [
-        { institutionId: { $in: [institutionId, "INST-001", "Lovely Professional University"] } },
-        { institutionId: { $exists: false } },
-        { institutionId: null },
-      ],
-    })
+    const scopedUsers = await User.find(getTenantUserFilter(institutionId))
       .select("_id")
       .lean();
     const scopedUserIds = scopedUsers.map((u) => u._id);
@@ -847,8 +861,13 @@ export async function getMomentumPairings() {
     if (error && typeof error === "object" && "digest" in error) {
       throw error;
     }
-    console.error("Failed to fetch momentum pairings:", error);
-    return { success: false, error: error instanceof Error ? error.message : "Error loading momentum data." };
+    const plainError = toPlainDatabaseError(error);
+    console.error("Failed to fetch momentum pairings:", plainError);
+    return {
+      success: false,
+      errorCode: classifyOfficerError(plainError),
+      error: plainError.message || "Error loading momentum data.",
+    };
   }
 }
 
@@ -856,17 +875,27 @@ export async function nudgeMentorship(mentorshipId: string) {
   try {
     const { officerId, officerName, role, institutionId } = await getOfficerContext();
 
-    if (!mentorshipId) {
-      return { success: false, error: "Mentorship ID is required." };
+    if (!mentorshipId || !mongoose.Types.ObjectId.isValid(mentorshipId)) {
+      return { success: false, error: "Valid Mentorship ID is required." };
     }
 
     const mentorship = await Mentorship.findById(mentorshipId)
-      .populate("studentId", "name email")
-      .populate("mentorId", "name email")
+      .populate("studentId", "name email institutionId")
+      .populate("mentorId", "name email institutionId")
       .lean();
 
     if (!mentorship) {
       return { success: false, error: "Mentorship relationship not found." };
+    }
+
+    const allowedInstIds = getTenantInstitutionIds(institutionId);
+    const mentorInst = (mentorship.mentorId as unknown as { institutionId?: string } | null)?.institutionId;
+    if (
+      mentorInst &&
+      !allowedInstIds.includes(mentorInst) &&
+      !(institutionId === "INST-001" && !mentorInst)
+    ) {
+      return { success: false, error: "Forbidden: Mentorship belongs to a different institution." };
     }
 
     // Check 7-day cooldown guard
@@ -905,60 +934,57 @@ export async function nudgeMentorship(mentorshipId: string) {
     const student = mentorship.studentId as unknown as { name?: string; email?: string } | null;
     const mentor = mentorship.mentorId as unknown as { name?: string; email?: string } | null;
 
-    const resendApiKey = process.env.RESEND_API_KEY;
-    const fromEmail = process.env.RESEND_FROM_EMAIL || "onboarding@resend.dev";
+    let studentEmailSent = false;
+    let mentorEmailSent = false;
 
-    if (resendApiKey && student?.email && mentor?.email) {
+    if (student?.email || mentor?.email) {
       try {
-        const resend = new Resend(resendApiKey);
+        const instDoc = await Institution.findOne({ code: institutionId }).select("name").lean();
+        const institutionName = instDoc?.name || DEFAULT_INSTITUTION_NAME;
 
-        const appUrl = process.env.BETTER_AUTH_URL || "http://localhost:3000";
+        if (student?.email) {
+          const studentWorkspaceUrl = buildEmailUrl("/student/mentorship");
+          const studentRes = await sendAlmaEmail({
+            to: student.email,
+            subject: "Keep the momentum going! Check in with your Alma mentor",
+            text: `Hi ${student.name || "Student"},\n\nIt has been a little while since your last activity with your mentor ${mentor?.name || "Alumni Mentor"}. Log in to Alma to review your goals, share updates, or schedule your next check-in session:\n\n${studentWorkspaceUrl}\n\nBest regards,\nAlumni Relations Office\n${institutionName}`,
+            html: buildAlmaEmailHtml({
+              previewText: "Check in with your Alma mentor to keep your mentorship active.",
+              institutionName,
+              footerSignOff: "Best regards,",
+              ctaLabel: "Open Mentorship Workspace",
+              ctaPath: "/student/mentorship",
+              ctaVariant: "primary",
+              bodyHtml: `
+                <p style="font-size: 16px; margin: 0 0 16px 0;">Hi ${escapeHtml(student.name || "Student")},</p>
+                <p style="font-size: 15px; margin: 0 0 8px 0;">It has been a little while since your last activity with your mentor <strong>${escapeHtml(mentor?.name || "Alumni Mentor")}</strong>. Log in to Alma to review your goals, share updates, or schedule your next check-in session.</p>
+              `,
+            }),
+          });
+          studentEmailSent = studentRes.sent;
+        }
 
-        // Send email to student
-        await resend.emails.send({
-          from: fromEmail,
-          to: [student.email],
-          subject: "Keep the momentum going! Check in with your Alma mentor",
-          text: `Hi ${student.name || "Student"},\n\nIt has been a little while since your last activity with your mentor ${mentor.name || "Alumni Mentor"}. Log in to Alma to review your goals, share updates, or schedule your next check-in session:\n\nSign in to your account\n\nBest regards,\nAlumni Relations Office`,
-          html: `
-            <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; color: #1e293b; line-height: 1.6;">
-              <p style="font-size: 16px;">Hi ${student.name || "Student"},</p>
-              <p style="font-size: 16px;">It has been a little while since your last activity with your mentor <strong>${mentor.name || "Alumni Mentor"}</strong>. Log in to Alma to review your goals, share updates, or schedule your next check-in session:</p>
-              <div style="margin: 28px 0;">
-                <a href="${appUrl}/student/mentorship" style="background-color: #2563eb; color: #ffffff; padding: 12px 24px; text-decoration: none; border-radius: 8px; font-weight: 600; font-size: 15px; display: inline-block;">
-                  Sign in to your account
-                </a>
-              </div>
-              <p style="font-size: 14px; color: #64748b; margin-top: 32px; border-top: 1px solid #e2e8f0; padding-top: 16px;">
-                Best regards,<br />
-                <strong>Alumni Relations Office</strong>
-              </p>
-            </div>
-          `,
-        });
-
-        // Send email to mentor
-        await resend.emails.send({
-          from: fromEmail,
-          to: [mentor.email],
-          subject: "Mentorship Check-in: Reconnect with your mentee",
-          text: `Hi ${mentor.name || "Mentor"},\n\nWe noticed your mentorship pairing with ${student.name || "Student"} hasn't had recent activity. A quick message or 15-minute sync can make a world of difference in their career journey!\n\nSign in to your account\n\nThank you for your dedication,\nAlumni Relations Office`,
-          html: `
-            <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; color: #1e293b; line-height: 1.6;">
-              <p style="font-size: 16px;">Hi ${mentor.name || "Mentor"},</p>
-              <p style="font-size: 16px;">We noticed your mentorship pairing with <strong>${student.name || "Student"}</strong> hasn't had recent activity. A quick message or 15-minute sync can make a world of difference in their career journey!</p>
-              <div style="margin: 28px 0;">
-                <a href="${appUrl}/mentor/dashboard" style="background-color: #2563eb; color: #ffffff; padding: 12px 24px; text-decoration: none; border-radius: 8px; font-weight: 600; font-size: 15px; display: inline-block;">
-                  Sign in to your account
-                </a>
-              </div>
-              <p style="font-size: 14px; color: #64748b; margin-top: 32px; border-top: 1px solid #e2e8f0; padding-top: 16px;">
-                Thank you for your dedication,<br />
-                <strong>Alumni Relations Office</strong>
-              </p>
-            </div>
-          `,
-        });
+        if (mentor?.email) {
+          const mentorDashboardUrl = buildEmailUrl("/mentor/dashboard");
+          const mentorRes = await sendAlmaEmail({
+            to: mentor.email,
+            subject: "Mentorship Check-in: Reconnect with your mentee",
+            text: `Hi ${mentor.name || "Mentor"},\n\nWe noticed your mentorship pairing with ${student?.name || "Student"} hasn't had recent activity. A quick message or 15-minute sync can make a world of difference in their career journey!\n\n${mentorDashboardUrl}\n\nThank you for your dedication,\nAlumni Relations Office\n${institutionName}`,
+            html: buildAlmaEmailHtml({
+              previewText: "Reconnect with your mentee on Alma.",
+              institutionName,
+              footerSignOff: "Thank you for your dedication,",
+              ctaLabel: "Open Mentor Dashboard",
+              ctaPath: "/mentor/dashboard",
+              ctaVariant: "primary",
+              bodyHtml: `
+                <p style="font-size: 16px; margin: 0 0 16px 0;">Hi ${escapeHtml(mentor.name || "Mentor")},</p>
+                <p style="font-size: 15px; margin: 0 0 8px 0;">We noticed your mentorship pairing with <strong>${escapeHtml(student?.name || "Student")}</strong> hasn't had recent activity. A quick message or 15-minute sync can make a world of difference in their career journey!</p>
+              `,
+            }),
+          });
+          mentorEmailSent = mentorRes.sent;
+        }
       } catch (emailErr) {
         console.warn("Resend email dispatch notice (non-fatal):", emailErr);
       }
@@ -974,9 +1000,11 @@ export async function nudgeMentorship(mentorshipId: string) {
       resourceId: mentorshipId,
       details: {
         studentId: String(mentorship.studentId?._id || mentorship.studentId),
+        studentName: student?.name || "Student",
         mentorId: String(mentorship.mentorId?._id || mentorship.mentorId),
+        mentorName: mentor?.name || "Mentor",
         dispatchedBy: officerName,
-        emailNotified: Boolean(resendApiKey),
+        emailNotified: studentEmailSent || mentorEmailSent,
       },
       timestamp: now,
     });
@@ -1004,13 +1032,7 @@ export async function getMentorCapacitiesData() {
   try {
     const { institutionId } = await getOfficerContext();
 
-    const scopedUsers = await User.find({
-      $or: [
-        { institutionId: { $in: [institutionId, "INST-001", "Lovely Professional University"] } },
-        { institutionId: { $exists: false } },
-        { institutionId: null },
-      ],
-    })
+    const scopedUsers = await User.find(getTenantUserFilter(institutionId))
       .select("_id")
       .lean();
     const scopedUserIds = scopedUsers.map((u) => u._id);
@@ -1030,6 +1052,15 @@ export async function getMentorCapacitiesData() {
         const max = c.maxMentees || 0;
         const saturation = max > 0 ? Math.round((active / max) * 100) : 0;
         const isAtCapacity = active >= max;
+        const isProfileStopped =
+          profile?.availability === "stopped" || profile?.availability === "waitlist";
+        const isCapacityPaused = c.acceptingRequests === false || c.status === "paused";
+        const acceptingRequests = !isCapacityPaused && !isProfileStopped;
+        const pauseSource: "officer" | "mentor" | null = acceptingRequests
+          ? null
+          : c.pauseSource === "officer"
+          ? "officer"
+          : "mentor";
 
         return {
           id: String(c._id),
@@ -1042,8 +1073,13 @@ export async function getMentorCapacitiesData() {
           activeMentees: active,
           saturationPercentage: saturation,
           isAtCapacity,
-          acceptingRequests: c.acceptingRequests !== false,
-          status: c.status || (isAtCapacity ? "at_capacity" : "available"),
+          acceptingRequests,
+          status: acceptingRequests ? (isAtCapacity ? "at_capacity" : c.status || "available") : "paused",
+          pauseSource,
+          pauseReason: pauseSource === "officer" ? c.pauseReason || undefined : undefined,
+          pausedAt:
+            pauseSource === "officer" && c.pausedAt ? c.pausedAt.toISOString() : undefined,
+          pausedByName: pauseSource === "officer" ? c.pausedByName || undefined : undefined,
         };
       })
     );
@@ -1053,36 +1089,252 @@ export async function getMentorCapacitiesData() {
     if (error && typeof error === "object" && "digest" in error) {
       throw error;
     }
-    console.error("Failed to fetch mentor capacities:", error);
-    return { success: false, error: error instanceof Error ? error.message : "Error loading capacity data." };
+    const plainError = toPlainDatabaseError(error);
+    console.error("Failed to fetch mentor capacities:", plainError);
+    return {
+      success: false,
+      errorCode: classifyOfficerError(plainError),
+      error: plainError.message || "Error loading capacity data.",
+    };
   }
 }
 
-export async function toggleMentorAcceptance(mentorId: string, accepting: boolean) {
+export async function toggleMentorAcceptance(
+  mentorId: string,
+  accepting: boolean,
+  reason?: string
+) {
   try {
     const { officerId, officerName, role, institutionId } = await getOfficerContext();
 
-    if (!mentorId) {
-      return { success: false, error: "Mentor ID is required." };
+    if (!mentorId || !mongoose.Types.ObjectId.isValid(mentorId)) {
+      return { success: false, error: "Valid Mentor ID is required." };
     }
 
-    const capacity = await MentorCapacity.findOne({ mentorId });
+    const [mentorUser, instDoc, capacity] = await Promise.all([
+      User.findById(mentorId).select("institutionId name email mentorProfile.availability").lean(),
+      Institution.findOne({ code: institutionId }).select("name").lean(),
+      MentorCapacity.findOne({ mentorId }),
+    ]);
+
+    if (!mentorUser) {
+      return { success: false, error: "Mentor user not found." };
+    }
+    const allowedInstIds = getTenantInstitutionIds(institutionId);
+    if (
+      mentorUser.institutionId &&
+      !allowedInstIds.includes(mentorUser.institutionId) &&
+      !(institutionId === "INST-001" && !mentorUser.institutionId)
+    ) {
+      return { success: false, error: "Forbidden: Mentor belongs to a different institution." };
+    }
+
     if (!capacity) {
       return { success: false, error: "Mentor capacity record not found." };
     }
 
-    // Invariant 1: Mentor declared capacity must never be exceeded
-    // If attempting to re-open while already at or above capacity, enforce limit
-    if (accepting && capacity.activeMentees >= capacity.maxMentees) {
-      return {
-        success: false,
-        error: `Cannot open requests: Mentor is currently at full capacity (${capacity.activeMentees}/${capacity.maxMentees} mentees).`,
-      };
+    const mentorName = mentorUser.name || "Alumni Mentor";
+    const institutionName = instDoc?.name || DEFAULT_INSTITUTION_NAME;
+    const now = new Date();
+    let trimmedReason: string | undefined;
+
+    if (!accepting) {
+      trimmedReason = typeof reason === "string" ? reason.trim() : "";
+      if (trimmedReason.length < 5) {
+        return {
+          success: false,
+          error: "Please provide a clear reason (at least 5 characters) before pausing mentor intake.",
+        };
+      }
+      if (trimmedReason.length > 1000) {
+        return {
+          success: false,
+          error: "Pause reason cannot exceed 1,000 characters.",
+        };
+      }
+
+      capacity.acceptingRequests = false;
+      capacity.status = "paused";
+      capacity.pauseSource = "officer";
+      capacity.pauseReason = trimmedReason;
+      capacity.pausedAt = now;
+      capacity.pausedBy = new mongoose.Types.ObjectId(officerId);
+      capacity.pausedByName = officerName;
+      await capacity.save();
+
+      await Promise.all([
+        User.findByIdAndUpdate(mentorId, {
+          $set: { "mentorProfile.availability": "stopped" },
+        }),
+        MentorProfile.findOneAndUpdate(
+          { userId: mentorId },
+          { $set: { availability: "stopped" } },
+          { upsert: false }
+        ),
+      ]);
+    } else {
+      const isCurrentlyPaused =
+        capacity.acceptingRequests === false ||
+        capacity.status === "paused" ||
+        mentorUser.mentorProfile?.availability === "stopped" ||
+        mentorUser.mentorProfile?.availability === "waitlist";
+
+      if (isCurrentlyPaused && capacity.pauseSource !== "officer") {
+        return {
+          success: false,
+          error:
+            "This mentor paused their own availability. Only officer-stopped intakes can be revoked by an officer.",
+        };
+      }
+
+      if (!isCurrentlyPaused) {
+        return {
+          success: false,
+          error: "Mentor intake is already active.",
+        };
+      }
+
+      const nextStatus =
+        capacity.activeMentees >= capacity.maxMentees ? "at_capacity" : "available";
+
+      await MentorCapacity.updateOne(
+        { _id: capacity._id },
+        {
+          $set: {
+            acceptingRequests: true,
+            status: nextStatus,
+          },
+          $unset: {
+            pauseSource: 1,
+            pauseReason: 1,
+            pausedAt: 1,
+            pausedBy: 1,
+            pausedByName: 1,
+          },
+        }
+      );
+
+      await Promise.all([
+        User.findByIdAndUpdate(mentorId, {
+          $set: { "mentorProfile.availability": "open" },
+        }),
+        MentorProfile.findOneAndUpdate(
+          { userId: mentorId },
+          { $set: { availability: "open" } },
+          { upsert: false }
+        ),
+      ]);
     }
 
-    capacity.acceptingRequests = accepting;
-    capacity.status = accepting ? (capacity.activeMentees >= capacity.maxMentees ? "at_capacity" : "available") : "paused";
-    await capacity.save();
+    // Send email notification to the alumni mentor via Resend
+    let emailSent = false;
+    try {
+      if (mentorUser.email) {
+        const mentorProfileUrl = buildEmailUrl("/mentor/profile");
+        const safeMentorName = escapeHtml(mentorName);
+        const safeOfficerName = escapeHtml(officerName);
+        const safeInstitutionName = escapeHtml(institutionName);
+
+        if (!accepting && trimmedReason) {
+          const safeReasonHtml = escapeHtml(trimmedReason).replace(/\n/g, "<br />");
+          const subject = `Important Notice: Your ${institutionName} Mentorship Intake Has Been Stopped`;
+          const bodyText =
+            `Hello ${mentorName},\n\n` +
+            `Your mentorship intake on Alma (${institutionName}) has been stopped by an Alumni Relations Officer (${officerName}).\n\n` +
+            `Reason given by the officer:\n"${trimmedReason}"\n\n` +
+            `What this means:\n` +
+            `- Your profile availability on Alma is currently set to Stopped and hidden from new student requests.\n` +
+            `- Your availability toggle on your Mentor Profile is locked and can only be reopened by an Alumni Relations Officer.\n` +
+            `- Any existing active mentorships and scheduled sessions remain unaffected.\n\n` +
+            `You can view this notice on your profile: ${mentorProfileUrl}\n\n` +
+            `Warm regards,\nAlumni Relations Office\n${institutionName}`;
+          const bodyHtml = buildAlmaEmailHtml({
+            previewText: `Your ${institutionName} mentorship intake has been stopped by an Alumni Relations Officer.`,
+            institutionName,
+            ctaLabel: "View Your Mentor Profile",
+            ctaPath: "/mentor/profile",
+            ctaVariant: "dark",
+            bodyHtml: `
+              <p style="font-size: 16px; margin: 0 0 16px 0;">Hello ${safeMentorName},</p>
+              <p style="font-size: 15px; margin: 0 0 16px 0;">
+                Your mentorship intake on <strong>Alma</strong> (${safeInstitutionName}) has been stopped by an Alumni Relations Officer (<strong>${safeOfficerName}</strong>).
+              </p>
+              <div style="background-color: #fff1f2; border-left: 4px solid #e11d48; padding: 14px 16px; margin: 20px 0; border-radius: 6px;">
+                <p style="margin: 0 0 6px 0; font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: #9f1239;">
+                  Reason Given by Officer
+                </p>
+                <p style="margin: 0; font-size: 14px; color: #881337;">${safeReasonHtml}</p>
+              </div>
+              <p style="font-size: 14px; color: #475569; margin: 0 0 10px 0;">
+                <strong>What this means:</strong>
+              </p>
+              <ul style="font-size: 14px; color: #475569; padding-left: 20px; margin: 0 0 12px 0;">
+                <li>Your profile availability is set to <strong>Stopped</strong> and hidden from new student mentor discovery.</li>
+                <li>Your availability toggle on your Mentor Profile is locked until an Alumni Relations Officer revokes this hold.</li>
+                <li>Your existing active mentorships and scheduled sessions continue uninterrupted.</li>
+              </ul>
+            `,
+          });
+
+          const sendResult = await sendAlmaEmail({
+            to: mentorUser.email,
+            subject,
+            text: bodyText,
+            html: bodyHtml,
+          });
+          if (sendResult.skipped) {
+            console.warn("[ALMA EMAIL] RESEND_API_KEY not configured; mentor intake notification email skipped.");
+          } else if (sendResult.error) {
+            console.warn(`[ALMA EMAIL] Mentor intake pause email error for ${mentorUser.email}:`, sendResult.error);
+          } else {
+            emailSent = true;
+          }
+        } else if (accepting) {
+          const subject = `Good News: Your ${institutionName} Mentorship Intake Is Open Again`;
+          const bodyText =
+            `Hello ${mentorName},\n\n` +
+            `Your mentorship intake hold on Alma (${institutionName}) has been revoked by an Alumni Relations Officer (${officerName}).\n\n` +
+            `Your availability status has been restored to Accepting Mentees, and your profile toggle is now unlocked. ` +
+            `(Note: Students can send new requests as long as you are below your declared maximum mentee limit.)\n\n` +
+            `Manage your Mentor Profile: ${mentorProfileUrl}\n\n` +
+            `Thank you for mentoring with us!\nAlumni Relations Office\n${institutionName}`;
+          const bodyHtml = buildAlmaEmailHtml({
+            previewText: `Your ${institutionName} mentorship intake has been reopened.`,
+            institutionName,
+            ctaLabel: "Open Mentor Profile",
+            ctaPath: "/mentor/profile",
+            ctaVariant: "emerald",
+            bodyHtml: `
+              <p style="font-size: 16px; margin: 0 0 16px 0;">Hello ${safeMentorName},</p>
+              <p style="font-size: 15px; margin: 0 0 16px 0;">
+                Good news! An Alumni Relations Officer (<strong>${safeOfficerName}</strong>) has lifted the hold on your mentorship intake at <strong>${safeInstitutionName}</strong>.
+              </p>
+              <div style="background-color: #ecfdf5; border-left: 4px solid #10b981; padding: 14px 16px; margin: 20px 0; border-radius: 6px;">
+                <p style="margin: 0; font-size: 14px; color: #065f46;">
+                  Your mentorship availability is now restored and your profile toggle is unlocked.
+                </p>
+              </div>
+            `,
+          });
+
+          const sendResult = await sendAlmaEmail({
+            to: mentorUser.email,
+            subject,
+            text: bodyText,
+            html: bodyHtml,
+          });
+          if (sendResult.skipped) {
+            console.warn("[ALMA EMAIL] RESEND_API_KEY not configured; mentor intake notification email skipped.");
+          } else if (sendResult.error) {
+            console.warn(`[ALMA EMAIL] Mentor intake resume email error for ${mentorUser.email}:`, sendResult.error);
+          } else {
+            emailSent = true;
+          }
+        }
+      }
+    } catch (mailErr) {
+      console.warn("[ALMA EMAIL] Mentor intake notification dispatch error (non-fatal):", mailErr);
+    }
 
     // Audit log entry
     await AuditLog.create({
@@ -1094,21 +1346,55 @@ export async function toggleMentorAcceptance(mentorId: string, accepting: boolea
       resourceId: String(capacity._id),
       details: {
         mentorId,
+        mentorName,
         acceptingRequests: accepting,
+        pauseSource: accepting ? null : "officer",
+        ...(trimmedReason ? { reason: trimmedReason } : {}),
         toggledBy: officerName,
+        emailSent,
       },
-      timestamp: new Date(),
+      timestamp: now,
     });
 
-    // Invalidate officer dashboard and mentor directory caches
-    await invalidateCache(`officer:dashboard:${institutionId}`, MENTORS_DIRECTORY_CACHE_KEY);
+    // Invalidate officer dashboard and mentor directory caches & sync ML store
+    await Promise.all([
+      invalidateCache(`officer:dashboard:${institutionId}`, "officer:dashboard:INST-001"),
+      invalidateMentorDirectoryCache(institutionId),
+    ]).catch(() => {});
+    void syncMentorProfileToMlService(mentorId).catch(() => {});
 
     revalidatePath("/officer");
     revalidatePath("/officer/capacity");
+    revalidatePath("/officer/reports");
+    revalidatePath("/mentor/profile");
+    revalidatePath("/mentor/dashboard");
+    revalidatePath("/mentor/requests");
+    revalidatePath("/student/mentors");
+    revalidatePath(`/profile/${mentorId}`);
 
     return {
       success: true,
-      message: `Mentor request intake ${accepting ? "resumed" : "paused"} successfully.`,
+      emailSent,
+      message: accepting
+        ? `Mentor intake for ${mentorName} has been resumed.${emailSent ? " Confirmation email sent." : ""}`
+        : `Mentor intake for ${mentorName} has been stopped.${emailSent ? " Notification email sent." : ""}`,
+      pauseState: accepting
+        ? {
+            acceptingRequests: true,
+            status: capacity.activeMentees >= capacity.maxMentees ? "at_capacity" : "available",
+            pauseSource: null as null,
+            pauseReason: undefined,
+            pausedAt: undefined,
+            pausedByName: undefined,
+          }
+        : {
+            acceptingRequests: false,
+            status: "paused",
+            pauseSource: "officer" as const,
+            pauseReason: trimmedReason,
+            pausedAt: now.toISOString(),
+            pausedByName: officerName,
+          },
     };
   } catch (error) {
     console.error("Failed to toggle mentor acceptance:", error);
@@ -1123,13 +1409,8 @@ export async function getAuditReportsData() {
   try {
     const { institutionId } = await getOfficerContext();
 
-    const scopedUsers = await User.find({
-      $or: [
-        { institutionId: { $in: [institutionId, "INST-001", "Lovely Professional University"] } },
-        { institutionId: { $exists: false } },
-        { institutionId: null },
-      ],
-    })
+    const tenantIds = getTenantInstitutionIds(institutionId);
+    const scopedUsers = await User.find(getTenantUserFilter(institutionId))
       .select("_id")
       .lean();
     const scopedUserIds = scopedUsers.map((u) => u._id);
@@ -1142,13 +1423,13 @@ export async function getAuditReportsData() {
       Mentorship.countDocuments({ mentorId: { $in: scopedUserIds }, status: "active" }),
       Mentorship.countDocuments({ mentorId: { $in: scopedUserIds }, status: "completed" }),
       VerificationRequest.countDocuments({
-        institutionId: { $in: [institutionId, "INST-001", "Lovely Professional University"] },
+        institutionId: { $in: tenantIds },
         status: "verified",
       }),
       Feedback.aggregate<{ _id: null; avgRating: number; count: number }>([
         {
           $match: {
-            institutionId: { $in: [institutionId, "INST-001", "Lovely Professional University"] },
+            institutionId: { $in: tenantIds },
             submittedByRole: "student",
           },
         },
@@ -1217,8 +1498,13 @@ export async function getAuditReportsData() {
     if (error && typeof error === "object" && "digest" in error) {
       throw error;
     }
-    console.error("Failed to load audit reports:", error);
-    return { success: false, error: error instanceof Error ? error.message : "Error loading reports." };
+    const plainError = toPlainDatabaseError(error);
+    console.error("Failed to load audit reports:", plainError);
+    return {
+      success: false,
+      errorCode: classifyOfficerError(plainError),
+      error: plainError.message || "Error loading reports.",
+    };
   }
 }
 
@@ -1256,7 +1542,80 @@ export async function updateOfficerPassword(newPassword: string) {
   }
 }
 
-// Admin-assisted officer provisioning
+export async function completeForcedOfficerPasswordChange(input: {
+  currentPassword: string;
+  newPassword: string;
+}): Promise<{ success: boolean; error?: string }> {
+  try {
+    const { officerId, institutionId, role } = await getOfficerContext({
+      allowPendingPasswordChange: true,
+    });
+
+    if (!input.currentPassword) {
+      return { success: false, error: "Please enter your temporary password." };
+    }
+
+    const strengthError = validatePasswordStrength(input.newPassword);
+    if (strengthError) {
+      return { success: false, error: strengthError };
+    }
+
+    if (input.currentPassword === input.newPassword) {
+      return {
+        success: false,
+        error: "Your new password must be different from the temporary password.",
+      };
+    }
+
+    const officer = await User.findById(officerId).select("+password");
+    if (!officer || !officer.password) {
+      return { success: false, error: "Officer account unavailable." };
+    }
+
+    const matchesTemp = await bcrypt.compare(input.currentPassword, officer.password);
+    if (!matchesTemp) {
+      return { success: false, error: "Temporary password is incorrect." };
+    }
+
+    officer.password = await bcrypt.hash(input.newPassword, 12);
+    officer.mustChangePassword = false;
+    await officer.save();
+
+    await Promise.all([
+      AuditLog.create({
+        institutionId,
+        actorId: new mongoose.Types.ObjectId(officerId),
+        actorRole: role,
+        action: "OFFICER_FIRST_LOGIN_PASSWORD_SET",
+        resource: "User",
+        resourceId: officerId,
+        details: { completedAt: new Date().toISOString() },
+        timestamp: new Date(),
+      }),
+      writeSystemLog({
+        level: "info",
+        category: "officer",
+        action: "OFFICER_FIRST_LOGIN_PASSWORD_SET",
+        message: `Officer ${officer.email} completed mandatory first-login password rotation.`,
+        actorId: officerId,
+        actorRole: role,
+        actorEmail: officer.email,
+        institutionId,
+      }),
+    ]);
+
+    revalidatePath("/officer");
+    return { success: true };
+  } catch (error) {
+    console.error("Failed to complete forced password update:", error);
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : "Failed to update password.",
+    };
+  }
+}
+
+// Legacy admin-assisted officer provisioning helper (kept aligned with strong password & mustChangePassword)
 export async function createOfficerAccount(input: {
   email: string;
   name: string;
@@ -1266,13 +1625,14 @@ export async function createOfficerAccount(input: {
   try {
     const { role, institutionId: currentInstId } = await getOfficerContext();
 
-    // Only administrators or existing officers can provision
-    if (role !== "administrator") {
+    // Legacy fallback guard: officer provisioning now lives strictly in System Admin (/admin/officers)
+    const normalizedRole = role.toLowerCase();
+    if (normalizedRole !== "administrator" && normalizedRole !== "admin") {
       return { success: false, error: "Only platform administrators can create new officer accounts." };
     }
 
     const email = input.email.trim().toLowerCase();
-    const rawPassword = input.password || "Officer@123";
+    const rawPassword = input.password || generateStrongTemporaryPassword(14);
     const targetInst = input.institutionId || currentInstId;
 
     const existing = await User.findOne({ email });
@@ -1280,13 +1640,14 @@ export async function createOfficerAccount(input: {
       return { success: false, error: "An account with this email address already exists." };
     }
 
-    const hashedPassword = await bcrypt.hash(rawPassword, 10);
+    const hashedPassword = await bcrypt.hash(rawPassword, 12);
     const newOfficer = await User.create({
       email,
       name: input.name.trim(),
       password: hashedPassword,
       role: "alumni_relations_officer",
       institutionId: targetInst,
+      mustChangePassword: true,
       twoFactorEnabled: false,
     });
 
@@ -1309,6 +1670,9 @@ export async function getOfficerProfileData() {
   try {
     const { officerId, institutionId, role } = await getOfficerContext();
 
+    const scopedUsers = await User.find(getTenantUserFilter(institutionId)).select("_id").lean();
+    const scopedUserIds = scopedUsers.map((u) => u._id);
+
     const [user, institution, logs, verifiedCount, nudgesCount, activePairingsCount] = await Promise.all([
       User.findById(officerId).lean(),
       Institution.findOne({ code: institutionId }).lean(),
@@ -1318,11 +1682,44 @@ export async function getOfficerProfileData() {
         .lean(),
       VerificationRequest.countDocuments({ institutionId, status: "verified" }),
       AuditLog.countDocuments({ institutionId, action: "ENGAGEMENT_NUDGE_TRIGGERED" }),
-      Mentorship.countDocuments({ status: "active" }),
+      Mentorship.countDocuments({ mentorId: { $in: scopedUserIds }, status: "active" }),
     ]);
 
     if (!user) {
-      return { success: false, error: "Officer record not found." };
+      return {
+        success: false as const,
+        errorCode: "UNAUTHORIZED" as const,
+        error: "Officer record not found.",
+      };
+    }
+
+    // Enrich historical audit entries that only stored ObjectIds with user display names
+    const missingUserIds = new Set<string>();
+    for (const log of logs) {
+      const details = (log.details || {}) as Record<string, unknown>;
+      for (const [idKey, nameKey] of [
+        ["mentorId", "mentorName"],
+        ["studentId", "studentName"],
+        ["alumnusId", "alumnusName"],
+      ] as const) {
+        const rawId = typeof details[idKey] === "string" ? details[idKey] : "";
+        const hasName = typeof details[nameKey] === "string" && details[nameKey].trim().length > 0;
+        if (rawId && !hasName && mongoose.Types.ObjectId.isValid(rawId)) {
+          missingUserIds.add(rawId);
+        }
+      }
+    }
+
+    const userNameMap = new Map<string, string>();
+    if (missingUserIds.size > 0) {
+      const resolvedUsers = await User.find({
+        _id: { $in: Array.from(missingUserIds).map((id) => new mongoose.Types.ObjectId(id)) },
+      })
+        .select("name")
+        .lean();
+      for (const u of resolvedUsers) {
+        if (u.name) userNameMap.set(String(u._id), u.name);
+      }
     }
 
     return {
@@ -1346,27 +1743,46 @@ export async function getOfficerProfileData() {
       },
       institution: {
         code: institution?.code || institutionId,
-        name: institution?.name || "Apex Institute of Technology",
-        domain: institution?.domain || "apex.edu",
+        name: institution?.name || DEFAULT_INSTITUTION_NAME,
+        domain: institution?.domain || DEFAULT_INSTITUTION_DOMAIN,
         status: institution?.status || "active",
         officeLocation: institution?.officeLocation || "Administration Hall, Suite 402",
         officeHours: institution?.officeHours || "Mon–Fri, 9:00 AM – 5:00 PM",
       },
-      recentActions: logs.map((log) => ({
-        id: String(log._id),
-        action: log.action,
-        resource: log.resource,
-        resourceId: log.resourceId,
-        timestamp: log.timestamp ? log.timestamp.toISOString() : new Date().toISOString(),
-        details: log.details || {},
-      })),
+      recentActions: logs.map((log) => {
+        const rawDetails = { ...((log.details || {}) as Record<string, unknown>) };
+        for (const [idKey, nameKey] of [
+          ["mentorId", "mentorName"],
+          ["studentId", "studentName"],
+          ["alumnusId", "alumnusName"],
+        ] as const) {
+          const rawId = typeof rawDetails[idKey] === "string" ? rawDetails[idKey] : "";
+          const hasName = typeof rawDetails[nameKey] === "string" && rawDetails[nameKey].trim().length > 0;
+          if (rawId && !hasName && userNameMap.has(rawId)) {
+            rawDetails[nameKey] = userNameMap.get(rawId);
+          }
+        }
+        return {
+          id: String(log._id),
+          action: log.action,
+          resource: log.resource,
+          resourceId: log.resourceId,
+          timestamp: log.timestamp ? log.timestamp.toISOString() : new Date().toISOString(),
+          details: rawDetails,
+        };
+      }),
     };
   } catch (error) {
     if (error && typeof error === "object" && "digest" in error) {
       throw error;
     }
-    console.error("Failed to load officer profile data:", error);
-    return { success: false, error: error instanceof Error ? error.message : "Error loading profile." };
+    const plainError = toPlainDatabaseError(error);
+    console.error("Failed to load officer profile data:", plainError);
+    return {
+      success: false as const,
+      errorCode: classifyOfficerError(plainError),
+      error: plainError.message || "Error loading profile.",
+    };
   }
 }
 
@@ -1494,6 +1910,7 @@ export async function updateInstitutionDetails(input: {
       { $set: updatePayload },
       { upsert: true, new: true }
     );
+    await invalidateCache(`officer:dashboard:${institutionId}`);
 
     await AuditLog.create({
       institutionId,
@@ -1513,5 +1930,160 @@ export async function updateInstitutionDetails(input: {
   } catch (error) {
     console.error("Failed to update institution details:", error);
     return { success: false, error: error instanceof Error ? error.message : "Error updating institution." };
+  }
+}
+
+export interface OfficerMentorGovernanceMeta {
+  email?: string;
+  verificationStatus: string;
+  isVerified: boolean;
+  pausedByOfficerReason?: string | null;
+}
+
+export type OfficerParticipantProfileResult =
+  | {
+      success: true;
+      roleType: "student";
+      profile: StudentCareerProfileViewData;
+      email?: string;
+    }
+  | {
+      success: true;
+      roleType: "mentor";
+      profile: MentorPublicProfileViewData;
+      officerMeta: OfficerMentorGovernanceMeta;
+    }
+  | {
+      success: false;
+      error: string;
+      errorCode?: OfficerActionErrorCode;
+    };
+
+/**
+ * Fetches full profile dossier for either a student mentee or alumni mentor
+ * for Alumni Relations Officer inspection (e.g. clicking names in Momentum).
+ */
+export async function getOfficerParticipantProfile(input: {
+  userId: string;
+  roleType: "student" | "mentor";
+}): Promise<OfficerParticipantProfileResult> {
+  try {
+    const { institutionId } = await getOfficerContext();
+
+    if (!input.userId || !mongoose.Types.ObjectId.isValid(input.userId)) {
+      return { success: false, error: "Invalid participant identifier." };
+    }
+
+    const allowedInstIds = getTenantInstitutionIds(institutionId);
+
+    if (input.roleType === "student") {
+      const [studentUser, standalone] = await Promise.all([
+        User.findById(input.userId)
+          .select("name email role institutionId studentProfile")
+          .lean(),
+        StudentProfile.findOne({ userId: input.userId }).lean() as Promise<
+          Record<string, unknown> | null
+        >,
+      ]);
+
+      if (!studentUser || !isStudentRole(studentUser.role)) {
+        return { success: false, error: "Mentee profile not found." };
+      }
+
+      if (
+        studentUser.institutionId &&
+        !allowedInstIds.includes(studentUser.institutionId) &&
+        !(institutionId === "INST-001" && !studentUser.institutionId)
+      ) {
+        return {
+          success: false,
+          errorCode: "FORBIDDEN",
+          error: "Forbidden: Cross-institution profile access is not allowed.",
+        };
+      }
+
+      return {
+        success: true,
+        roleType: "student",
+        profile: mapStudentProfileViewData({
+          studentId: input.userId,
+          name: studentUser.name,
+          standalone,
+          embedded: (studentUser.studentProfile || {}) as Record<string, unknown>,
+        }),
+        email: studentUser.email,
+      };
+    }
+
+    const [mentorUser, standalone, capacityDoc] = await Promise.all([
+      User.findById(input.userId)
+        .select("name email role institutionId mentorProfile isVerified verificationStatus")
+        .lean(),
+      MentorProfile.findOne({ userId: input.userId }).lean() as Promise<
+        Record<string, unknown> | null
+      >,
+      MentorCapacity.findOne({ mentorId: input.userId }).lean() as Promise<{
+        maxMentees?: number;
+        activeMentees?: number;
+        status?: string;
+        acceptingRequests?: boolean;
+        pauseSource?: "officer" | "mentor" | null;
+        pauseReason?: string | null;
+      } | null>,
+    ]);
+
+    if (!mentorUser || !isMentorRole(mentorUser.role)) {
+      return { success: false, error: "Mentor profile not found." };
+    }
+
+    if (
+      mentorUser.institutionId &&
+      !allowedInstIds.includes(mentorUser.institutionId) &&
+      !(institutionId === "INST-001" && !mentorUser.institutionId)
+    ) {
+      return {
+        success: false,
+        errorCode: "FORBIDDEN",
+        error: "Forbidden: Cross-institution profile access is not allowed.",
+      };
+    }
+
+    const impactStats = await getMentorImpactStats(
+      input.userId,
+      capacityDoc?.activeMentees ?? 0
+    );
+
+    return {
+      success: true,
+      roleType: "mentor",
+      profile: mapMentorProfileViewData({
+        mentorId: input.userId,
+        name: mentorUser.name,
+        standalone,
+        embedded: (mentorUser.mentorProfile || {}) as Record<string, unknown>,
+        capacityDoc,
+        impactStats,
+      }),
+      officerMeta: {
+        email: mentorUser.email,
+        verificationStatus: mentorUser.verificationStatus || "pending",
+        isVerified: Boolean(mentorUser.isVerified),
+        pausedByOfficerReason:
+          capacityDoc?.pauseSource === "officer"
+            ? capacityDoc.pauseReason ?? null
+            : null,
+      },
+    };
+  } catch (error) {
+    if (error && typeof error === "object" && "digest" in error) {
+      throw error;
+    }
+    const plainError = toPlainDatabaseError(error);
+    console.error("Failed to fetch officer participant profile:", plainError);
+    return {
+      success: false,
+      errorCode: classifyOfficerError(plainError),
+      error: plainError.message || "Error loading participant profile.",
+    };
   }
 }

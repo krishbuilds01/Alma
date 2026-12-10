@@ -1,4 +1,5 @@
 import React from "react";
+import { redirect } from "next/navigation";
 import { getVerificationRequests } from "@/actions/officer";
 import { VerificationQueue } from "../_components/verification-queue";
 import { ShieldCheck } from "lucide-react";
@@ -11,6 +12,9 @@ export const metadata = {
 
 export default async function VerificationsPage() {
   const res = await getVerificationRequests("all");
+  if (!res.success && (res.errorCode === "UNAUTHORIZED" || res.errorCode === "FORBIDDEN")) {
+    redirect("/api/v1/auth/clear-session?next=%2Fofficer%2Fverifications");
+  }
   const requests = res.requests || [];
 
   return (
@@ -27,6 +31,12 @@ export default async function VerificationsPage() {
           Review submitted degree certificates, graduation years, and roll numbers before admitting alumni to the verified mentor directory.
         </p>
       </div>
+
+      {!res.success ? (
+        <div className="p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-medium">
+          {res.error || "Unable to load credential verification requests right now. Please refresh to retry."}
+        </div>
+      ) : null}
 
       <VerificationQueue initialRequests={requests} />
     </div>

@@ -2,7 +2,8 @@ import { betterAuth } from "better-auth";
 import { mongodbAdapter } from "@better-auth/mongo-adapter";
 import { emailOTP, twoFactor } from "better-auth/plugins";
 import { MongoClient } from "mongodb";
-import { Resend } from "resend";
+import { DEFAULT_INSTITUTION_NAME } from "@/lib/config";
+import { buildAlmaEmailHtml, buildEmailUrl, escapeHtml, sendAlmaEmail } from "@/lib/email";
 
 const required = (key: string) => {
   const value = process.env[key];
@@ -10,25 +11,55 @@ const required = (key: string) => {
   return value;
 };
 
-let client: MongoClient | undefined;
-export const db = {
-  collection: (name: string) => {
-    client ??= new MongoClient(required("MONGODB_URI"));
-    return client.db(process.env.MONGODB_DB || "alumni_network").collection(name);
-  },
-} as ReturnType<MongoClient["db"]>;
-const sendEmail = async (input: Parameters<Resend["emails"]["send"]>[0]) => {
-  const resend = new Resend(required("RESEND_API_KEY"));
-  return resend.emails.send(input);
+const globalForMongo = globalThis as typeof globalThis & {
+  __almaBetterAuthMongoClient?: MongoClient;
 };
 
+function getMongoDb(): ReturnType<MongoClient["db"]> {
+  if (!globalForMongo.__almaBetterAuthMongoClient) {
+    const uri = required("MONGODB_URI");
+    const parsedTimeout = Number(process.env.MONGODB_SERVER_SELECTION_TIMEOUT_MS);
+    const serverSelectionTimeoutMS =
+      Number.isFinite(parsedTimeout) && parsedTimeout >= 1000 ? parsedTimeout : 12000;
+    globalForMongo.__almaBetterAuthMongoClient = new MongoClient(uri, {
+      maxPoolSize: 10,
+      minPoolSize: 0,
+      serverSelectionTimeoutMS,
+      connectTimeoutMS: 10000,
+      socketTimeoutMS: 30000,
+      maxIdleTimeMS: 60000,
+      ...(uri.startsWith("mongodb+srv://") ? { family: 4 } : {}),
+    });
+  }
+  return globalForMongo.__almaBetterAuthMongoClient.db(process.env.MONGODB_DB || "alumni_network");
+}
+
+export const db = new Proxy({} as ReturnType<MongoClient["db"]>, {
+  get(_target, prop) {
+    const targetDb = getMongoDb();
+    const value = Reflect.get(targetDb, prop, targetDb);
+    return typeof value === "function" ? value.bind(targetDb) : value;
+  },
+});
+
 function createAuth() {
+  const trustedOrigins = Array.from(
+    new Set(
+      [
+        ...(process.env.AUTH_TRUSTED_ORIGINS || "").split(","),
+        process.env.PRODUCTION_APP_URL || "",
+      ]
+        .map((origin) => origin.trim())
+        .filter(Boolean)
+    )
+  );
+
   return betterAuth({
   appName: "Alumni Mentorship Network",
   baseURL: required("BETTER_AUTH_URL"),
   secret: required("BETTER_AUTH_SECRET"),
   database: mongodbAdapter(db),
-  trustedOrigins: (process.env.AUTH_TRUSTED_ORIGINS || "").split(",").filter(Boolean),
+  trustedOrigins,
   emailAndPassword: { enabled: true, requireEmailVerification: true },
   emailVerification: { sendOnSignUp: true },
   user: {
@@ -53,13 +84,31 @@ function createAuth() {
       storeOTP: "hashed",
       rateLimit: { window: 60, max: 3 },
       async sendVerificationOTP({ email, otp, type }) {
-        const { error } = await sendEmail({
-          from: required("RESEND_FROM_EMAIL"),
-          to: [email],
+        const loginUrl = buildEmailUrl("/login");
+        const modeLabel = type === "sign-in" ? "sign-in" : "verification";
+        const { error, skipped } = await sendAlmaEmail({
+          apiKey: required("RESEND_API_KEY"),
+          to: email,
           subject: "Your Alumni Network verification code",
-          text: `Your ${type === "sign-in" ? "sign-in" : "verification"} code is ${otp}. It expires in 5 minutes.`,
+          text: `Your ${modeLabel} code is ${otp}. It expires in 5 minutes.\n\nOpen Alma Sign-In: ${loginUrl}`,
+          html: buildAlmaEmailHtml({
+            previewText: `Your Alma ${modeLabel} code is ${otp}.`,
+            institutionName: DEFAULT_INSTITUTION_NAME,
+            ctaLabel: "Open Alma Portal",
+            ctaPath: "/login",
+            ctaVariant: "dark",
+            bodyHtml: `
+              <h2 style="margin: 0 0 12px 0; font-size: 20px; font-weight: 700; color: #1c1917;">Your ${escapeHtml(modeLabel)} code</h2>
+              <p style="font-size: 15px; margin: 0 0 18px 0; color: #334155;">Use the one-time code below to continue on the ${escapeHtml(DEFAULT_INSTITUTION_NAME)} Alumni Mentorship Network.</p>
+              <div style="background-color: #fff7ed; border: 1px solid #fed7aa; border-radius: 12px; padding: 18px 20px; text-align: center; margin: 20px 0;">
+                <p style="margin: 0 0 6px 0; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.12em; color: #c2410c;">Verification Code</p>
+                <p style="margin: 0; font-size: 32px; font-weight: 800; letter-spacing: 0.22em; color: #1c1917; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;">${escapeHtml(otp)}</p>
+                <p style="margin: 8px 0 0 0; font-size: 12px; color: #64748b;">Expires in 5 minutes</p>
+              </div>
+            `,
+          }),
         });
-        if (error) throw new Error("Unable to send verification email");
+        if (error || skipped) throw new Error("Unable to send verification email");
       },
     }),
     twoFactor({
@@ -67,11 +116,29 @@ function createAuth() {
       allowPasswordless: true,
       totpOptions: { digits: 6, period: 30 },
       otpOptions: { sendOTP: async ({ user, otp }) => {
-        const { error } = await sendEmail({
-          from: required("RESEND_FROM_EMAIL"), to: [user.email],
-          subject: "Your administrator sign-in code", text: `Your one-time code is ${otp}.`,
+        const loginUrl = buildEmailUrl("/login");
+        const { error, skipped } = await sendAlmaEmail({
+          apiKey: required("RESEND_API_KEY"),
+          to: user.email,
+          subject: "Your administrator sign-in code",
+          text: `Your one-time code is ${otp}.\n\nOpen Alma Sign-In: ${loginUrl}`,
+          html: buildAlmaEmailHtml({
+            previewText: `Your administrator sign-in code is ${otp}.`,
+            institutionName: DEFAULT_INSTITUTION_NAME,
+            ctaLabel: "Open Alma Admin Portal",
+            ctaPath: "/login",
+            ctaVariant: "dark",
+            bodyHtml: `
+              <h2 style="margin: 0 0 12px 0; font-size: 20px; font-weight: 700; color: #1c1917;">Administrator Two-Factor Verification</h2>
+              <p style="font-size: 15px; margin: 0 0 18px 0; color: #334155;">Enter the one-time verification code below to finish signing in to the ${escapeHtml(DEFAULT_INSTITUTION_NAME)} Alma command portal.</p>
+              <div style="background-color: #fff7ed; border: 1px solid #fed7aa; border-radius: 12px; padding: 18px 20px; text-align: center; margin: 20px 0;">
+                <p style="margin: 0 0 6px 0; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.12em; color: #c2410c;">One-Time Code</p>
+                <p style="margin: 0; font-size: 32px; font-weight: 800; letter-spacing: 0.22em; color: #1c1917; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;">${escapeHtml(otp)}</p>
+              </div>
+            `,
+          }),
         });
-        if (error) throw new Error("Unable to send verification email");
+        if (error || skipped) throw new Error("Unable to send verification email");
       } },
     }),
   ],

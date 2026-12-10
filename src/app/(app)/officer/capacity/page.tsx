@@ -1,4 +1,5 @@
 import React from "react";
+import { redirect } from "next/navigation";
 import { getMentorCapacitiesData } from "@/actions/officer";
 import { CapacityWatchdog } from "../_components/capacity-watchdog";
 import { Users } from "lucide-react";
@@ -11,6 +12,9 @@ export const metadata = {
 
 export default async function CapacityPage() {
   const res = await getMentorCapacitiesData();
+  if (!res.success && (res.errorCode === "UNAUTHORIZED" || res.errorCode === "FORBIDDEN")) {
+    redirect("/api/v1/auth/clear-session?next=%2Fofficer%2Fcapacity");
+  }
   const mentors = res.mentors || [];
 
   return (
@@ -27,6 +31,12 @@ export default async function CapacityPage() {
           Enforce hard mentee limits (Invariant 1) to prevent alumni burnout. Pause intake for overloaded mentors or resume request reception when appropriate.
         </p>
       </div>
+
+      {!res.success ? (
+        <div className="p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-medium">
+          {res.error || "Unable to load mentor capacity metrics right now. Please refresh to retry."}
+        </div>
+      ) : null}
 
       <CapacityWatchdog initialMentors={mentors} />
     </div>

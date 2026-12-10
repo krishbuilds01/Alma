@@ -1,6 +1,5 @@
 "use server";
 
-import { cookies } from "next/headers";
 import { revalidatePath } from "next/cache";
 import mongoose from "mongoose";
 import { connectDB, startSafeTransaction } from "@/lib/db";
@@ -13,11 +12,16 @@ import { AuditLog } from "@/lib/models/Analytics";
 import { broadcastMessage } from "@/lib/pusher-server";
 import { checkSessionOverlap, calculateSessionInterval } from "@/lib/utils/scheduling";
 import { generate5MinSlots, roundToFiveMinutes } from "@/lib/session-service";
-import { verifyAccess } from "@/lib/app-tokens";
-import { MAX_PENDING_REQUESTS_PER_STUDENT } from "@/lib/config";
-import { invalidateMentorDirectoryCache } from "@/lib/dal";
+import { isMentorRole, isStudentRole } from "@/lib/token-verify";
+import {
+  MAX_MENTEES_PER_MENTOR,
+  MAX_MENTORS_PER_STUDENT,
+  MAX_PENDING_REQUESTS_PER_STUDENT,
+} from "@/lib/config";
+import { invalidateMentorDirectoryCache, verifySessionUser } from "@/lib/dal";
 import { invalidateCache, acquireMentorLock, releaseMentorLock } from "@/lib/redis";
 import { STANDARD_INDUSTRIES } from "@/lib/recommendation/taxonomy";
+import { syncMentorProfileToMlService } from "@/lib/recommendation/sync";
 
 export interface RequestMentorshipResult {
   success: boolean;
@@ -42,31 +46,22 @@ export async function requestMentorship(
   try {
     await connectDB();
 
-    // 1. Authenticate student via access token cookie
-    let token: string | undefined;
-    try {
-      const cookieStore = await cookies();
-      token = cookieStore.get("access_token")?.value;
-    } catch {
-      token = undefined;
-    }
-
-    if (!token) {
+    // 1. Authenticate student via live DB session
+    const session = await verifySessionUser();
+    if (!session) {
       return {
         success: false,
         error: "Please sign in to send a mentorship request.",
       };
     }
 
-    const payload = await verifyAccess(token);
-    if (!payload || typeof payload.sub !== "string") {
+    const studentId = session.userId;
+    if (!isStudentRole(session.role)) {
       return {
         success: false,
-        error: "Your session has expired. Please sign in again.",
+        error: "Only student accounts can submit mentorship requests.",
       };
     }
-
-    const studentId = payload.sub;
 
     // 2. Validate inputs
     const trimmedMessage = message ? message.trim() : "";
@@ -108,12 +103,27 @@ export async function requestMentorship(
     }
 
     try {
-      // 3. Verify mentor exists, is an alumni, and is officially verified
-      const mentorUser = await User.findById(mentorId);
+      // 3. Verify mentor exists, belongs to the same institution, is an alumni, and is officially verified
+      const [mentorUser, studentUser] = await Promise.all([
+        User.findById(mentorId),
+        User.findById(studentId).select("institutionId").lean(),
+      ]);
       if (!mentorUser) {
         return {
           success: false,
           error: "The selected mentor could not be found.",
+        };
+      }
+
+      const studentInstitutionId =
+        session.institutionId ||
+        studentUser?.institutionId ||
+        "INST-001";
+      const mentorInstitutionId = mentorUser.institutionId || "INST-001";
+      if (studentInstitutionId !== mentorInstitutionId) {
+        return {
+          success: false,
+          error: "You can only request mentorship from verified alumni of your institution.",
         };
       }
 
@@ -150,18 +160,31 @@ export async function requestMentorship(
         };
       }
 
-      if (capacity && capacity.activeMentees >= capacity.maxMentees) {
+      const effectiveMentorLimit = Math.min(
+        capacity?.maxMentees ?? MAX_MENTEES_PER_MENTOR,
+        MAX_MENTEES_PER_MENTOR
+      );
+      const effectiveUsedSlots =
+        (capacity?.activeMentees ?? 0) + (capacity?.pendingReservations ?? 0);
+      if (effectiveMentorLimit <= 0 || effectiveUsedSlots >= effectiveMentorLimit) {
         return {
           success: false,
           error: "This mentor is currently at full capacity and cannot accept new mentees.",
         };
       }
 
-      // 5. Throttling: Max active pending requests per student based on system threshold
-      const pendingCount = await MentorshipRequest.countDocuments({
-        studentId,
-        status: "pending",
-      });
+      // 5. Throttling: Max active mentorships and pending requests per student
+      const [pendingCount, activeStudentMentorships] = await Promise.all([
+        MentorshipRequest.countDocuments({ studentId, status: "pending" }),
+        Mentorship.countDocuments({ studentId, status: "active" }),
+      ]);
+
+      if (activeStudentMentorships >= MAX_MENTORS_PER_STUDENT) {
+        return {
+          success: false,
+          error: `You have reached the maximum limit of ${MAX_MENTORS_PER_STUDENT} active mentors.`,
+        };
+      }
 
       if (pendingCount >= MAX_PENDING_REQUESTS_PER_STUDENT) {
         return {
@@ -298,38 +321,96 @@ export async function fetchScoredMentorsAction({
     const { StudentProfile, MentorProfile } = await import("@/lib/models/User");
     const { MAX_MENTEES_PER_MENTOR } = await import("@/lib/config");
 
-    // 1. Authenticate user if available
-    let studentId: string | null = null;
-    let studentProfileData: Record<string, unknown> = {
+    // 1. Require authenticated student session from DB (fail closed)
+    const session = await verifySessionUser();
+    if (!session) {
+      return {
+        success: false,
+        mentors: [],
+        total: 0,
+        page: 1,
+        hasMore: false,
+        pendingRequestsCount: 0,
+        maxPendingAllowed: MAX_PENDING_REQUESTS_PER_STUDENT,
+        hasReachedPendingLimit: false,
+        error: "Authentication required to browse mentors.",
+      };
+    }
+    if (!isStudentRole(session.role)) {
+      return {
+        success: false,
+        mentors: [],
+        total: 0,
+        page: 1,
+        hasMore: false,
+        pendingRequestsCount: 0,
+        maxPendingAllowed: MAX_PENDING_REQUESTS_PER_STUDENT,
+        hasReachedPendingLimit: false,
+        error: "Forbidden: Only students can access mentor recommendations.",
+      };
+    }
+
+    const studentId = session.userId;
+    let studentProfileData: {
+      studentId?: string;
+      institutionId?: string;
+      skills?: string[];
+      skillsToDevelop?: string[];
+      targetIndustries?: string[];
+      major?: string;
+      department?: string;
+      graduationYear?: number;
+      bio?: string;
+      targetRole?: string;
+      careerGoals?: string;
+      knowledgeGaps?: string[];
+      rawQuery?: string;
+    } = {
+      studentId,
+      institutionId: session.institutionId || "INST-001",
       skills: ["TypeScript", "Next.js", "System Design", "Docker", "PostgreSQL"],
       targetIndustries: ["Technology", "Financial Technology", "Cloud Infrastructure"],
       major: "Computer Science",
     };
 
-    try {
-      const cookieStore = await cookies();
-      const token = cookieStore.get("access_token")?.value;
-      if (token) {
-        const payload = await verifyAccess(token);
-        if (payload?.sub) {
-          studentId = payload.sub;
-          const user = await User.findById(studentId).lean();
-          const sp = await StudentProfile.findOne({ userId: studentId }).lean();
-          if (user || sp) {
-            studentProfileData = {
-              skills: (sp?.skills?.length ? sp.skills : user?.studentProfile?.skills) || studentProfileData.skills,
-              skillsToDevelop: sp?.skillsToDevelop || [],
-              targetIndustries: sp?.targetIndustries?.length
-                ? sp.targetIndustries
-                : user?.studentProfile?.targetIndustries || studentProfileData.targetIndustries,
-              major: sp?.major || user?.studentProfile?.major || "Computer Science",
-              bio: sp?.bio || user?.studentProfile?.bio || "",
-            };
-          }
+    const user = session.user as {
+      institutionId?: string;
+      studentProfile?: Record<string, unknown>;
+    };
+    const sp = await StudentProfile.findOne({ userId: studentId }).lean();
+    const embeddedSp = user?.studentProfile as
+      | {
+          skills?: string[];
+          skillsToDevelop?: string[];
+          targetIndustries?: string[];
+          major?: string;
+          department?: string;
+          graduationYear?: number;
+          bio?: string;
+          targetJobRole?: string;
+          careerGoals?: string;
+          knowledgeGaps?: string[];
         }
-      }
-    } catch {
-      // Non-blocking
+      | undefined;
+    studentProfileData = {
+      studentId,
+      institutionId: session.institutionId || user?.institutionId || "INST-001",
+      skills: (sp?.skills?.length ? sp.skills : embeddedSp?.skills) || studentProfileData.skills,
+      skillsToDevelop:
+        (sp?.skillsToDevelop?.length ? sp.skillsToDevelop : embeddedSp?.skillsToDevelop) || [],
+      targetIndustries: sp?.targetIndustries?.length
+        ? sp.targetIndustries
+        : embeddedSp?.targetIndustries || studentProfileData.targetIndustries,
+      major: sp?.major || embeddedSp?.major || "Computer Science",
+      department: sp?.department || embeddedSp?.department,
+      graduationYear: sp?.graduationYear || embeddedSp?.graduationYear,
+      bio: sp?.bio || embeddedSp?.bio || "",
+      targetRole: sp?.targetJobRole || embeddedSp?.targetJobRole,
+      careerGoals: sp?.careerGoals || embeddedSp?.careerGoals,
+      knowledgeGaps: sp?.knowledgeGaps || embeddedSp?.knowledgeGaps || [],
+    };
+    if (search.trim()) {
+      studentProfileData.rawQuery = search.trim();
     }
 
     // 2. Fetch pending requests count for this student
@@ -348,7 +429,7 @@ export async function fetchScoredMentorsAction({
         isDeleted: { $ne: true },
         ...(studentId ? { _id: { $ne: studentId } } : {}),
       })
-        .select("_id name mentorProfile")
+        .select("_id name institutionId mentorProfile")
         .lean(),
     ]);
 
@@ -400,28 +481,35 @@ export async function fetchScoredMentorsAction({
       }
 
       const activeMentees = (capacity?.activeMentees as number) ?? ((standalone?.totalMentees as number) ? Math.min(Number(standalone?.totalMentees), 2) : 0);
+      const pendingReservations = (capacity?.pendingReservations as number) ?? 0;
       const maxMentees = (capacity?.maxMentees as number) ?? MAX_MENTEES_PER_MENTOR;
+      const effectiveCap = Math.min(maxMentees, MAX_MENTEES_PER_MENTOR);
+      if (effectiveCap <= 0 || activeMentees + pendingReservations >= effectiveCap) {
+        return [];
+      }
 
       return [{
         mentorId: userIdStr,
         name: u.name || "Alumni Mentor",
+        institutionId: (u as { institutionId?: string }).institutionId || "INST-001",
         avatarUrl: (standalone?.avatarUrl as string) || (embedded.avatarUrl as string | undefined),
-        headline: (standalone?.headline as string) || (embedded.headline as string) || "Alumni Mentor & Senior Engineer",
-        company: (standalone?.company as string) || (embedded.company as string) || "Independent",
-        jobTitle: (standalone?.jobTitle as string) || (embedded.jobTitle as string) || "Software Engineer",
-        industry: (standalone?.industry as string) || (embedded.industry as string) || "Technology",
-        expertiseTags: ((standalone?.expertiseTags as string[])?.length ? (standalone?.expertiseTags as string[]) : (embedded.expertiseTags as string[])) || [
-          "Distributed Systems",
-          "System Design",
-          "Backend Architecture",
-        ],
+        headline: (standalone?.headline as string) || (embedded.headline as string) || "",
+        bio: (standalone?.bio as string) || (embedded.bio as string) || "",
+        company: (standalone?.company as string) || (embedded.company as string) || "",
+        jobTitle: (standalone?.jobTitle as string) || (embedded.jobTitle as string) || "",
+        industry: (standalone?.industry as string) || (embedded.industry as string) || "",
+        department: (standalone?.department as string) || (embedded.department as string) || "",
+        graduationYear: (standalone?.graduationYear as number) || (embedded.graduationYear as number),
+        expertiseTags: ((standalone?.expertiseTags as string[])?.length ? (standalone?.expertiseTags as string[]) : (embedded.expertiseTags as string[])) || [],
         skills: ((standalone?.skills as RawMentorItem["skills"])?.length ? (standalone?.skills as RawMentorItem["skills"]) : (embedded.skills as RawMentorItem["skills"])) || [],
         activeMentees,
         maxMentees,
+        pendingReservations,
         availability: "open" as const,
-        yearsOfExperience: (standalone?.yearsOfExperience as number) || (embedded.yearsOfExperience as number) || 4,
+        yearsOfExperience: (standalone?.yearsOfExperience as number) || (embedded.yearsOfExperience as number) || 0,
         skillsCanTeach: (standalone?.skillsCanTeach as string[]) || (embedded.skillsCanTeach as string[]) || undefined,
         topicsCanMentor: (standalone?.topicsCanMentor as string[]) || (embedded.topicsCanMentor as string[]) || undefined,
+        interests: (standalone?.topicsCanMentor as string[]) || (embedded.topicsCanMentor as string[]) || undefined,
         preferredMentoringStyle: (standalone?.preferredMentoringStyle as string) || (embedded.preferredMentoringStyle as string) || undefined,
         availabilitySchedule: (standalone?.availabilitySchedule as RawMentorItem["availabilitySchedule"]) || (embedded.availabilitySchedule as RawMentorItem["availabilitySchedule"]) || undefined,
         reliabilityStats: (standalone?.reliabilityStats as RawMentorItem["reliabilityStats"]) || (embedded.reliabilityStats as RawMentorItem["reliabilityStats"]) || undefined,
@@ -565,8 +653,8 @@ export async function fetchScoredMentorsAction({
       );
     }
 
-    // 4. Run Step 1 Algorithmic Matching Utility
-    const allScored = matchMentors(studentProfileData, rawMentorList);
+    // 4. Run Hybrid BGE Recommendation Utility
+    const allScored = await matchMentors(studentProfileData, rawMentorList);
 
     // 5. Apply filters (Search & Industry)
     let filtered = allScored;
@@ -605,9 +693,11 @@ export async function fetchScoredMentorsAction({
     }
 
     // 6. Pagination (Batch size e.g. 12 per page)
+    const safeLimit = Math.max(1, Math.min(50, Number.isFinite(limit) ? limit : 12));
+    const safePage = Math.max(1, Number.isFinite(page) ? page : 1);
     const total = filtered.length;
-    const startIndex = (page - 1) * limit;
-    const paginatedSlice = filtered.slice(startIndex, startIndex + limit);
+    const startIndex = (safePage - 1) * safeLimit;
+    const paginatedSlice = filtered.slice(startIndex, startIndex + safeLimit);
 
     // 7. Map to client card items with pending/active status flags
     const cards: ScoredMentorCardItem[] = paginatedSlice.map((m) => ({
@@ -642,8 +732,8 @@ export async function fetchScoredMentorsAction({
       success: true,
       mentors: cards,
       total,
-      page,
-      hasMore: total > startIndex + limit,
+      page: safePage,
+      hasMore: total > startIndex + safeLimit,
       pendingRequestsCount,
       maxPendingAllowed: MAX_PENDING_REQUESTS_PER_STUDENT,
       hasReachedPendingLimit,
@@ -679,19 +769,19 @@ export async function acceptMentorshipRequest(requestId: string): Promise<{
     await connectDB();
     const { MAX_MENTEES_PER_MENTOR } = await import("@/lib/config");
 
-    // 1. Authenticate mentor
-    const cookieStore = await cookies();
-    const token = cookieStore.get("access_token")?.value;
-    if (!token) {
+    // 1. Authenticate verified mentor
+    const callerSession = await verifySessionUser();
+    if (!callerSession) {
       return { success: false, error: "Authentication required to accept mentorship." };
     }
-
-    const payload = await verifyAccess(token);
-    if (!payload?.sub) {
-      return { success: false, error: "Your session has expired. Please sign in again." };
+    if (!isMentorRole(callerSession.role)) {
+      return { success: false, error: "Forbidden: Only mentors can accept mentorship requests." };
+    }
+    if (!callerSession.isVerified || callerSession.verificationStatus !== "verified") {
+      return { success: false, error: "Forbidden: Mentor verification is required to accept requests." };
     }
 
-    const mentorId = payload.sub;
+    const mentorId = callerSession.userId;
 
     if (!requestId || !mongoose.Types.ObjectId.isValid(requestId)) {
       return { success: false, error: "Invalid request ID provided." };
@@ -730,17 +820,47 @@ export async function acceptMentorshipRequest(requestId: string): Promise<{
         };
       }
 
-      // 3. Count active Mentorship documents for this mentor
-      const activeMentorshipsCount = session
-        ? await Mentorship.countDocuments({ mentorId, status: "active" }).session(session)
-        : await Mentorship.countDocuments({ mentorId, status: "active" });
+      // 3. Verify mentor & student limits and check for duplicate active mentorship
+      const [activeMentorshipsCount, studentActiveCount, existingActiveMentorship] = await Promise.all([
+        session
+          ? Mentorship.countDocuments({ mentorId, status: "active" }).session(session)
+          : Mentorship.countDocuments({ mentorId, status: "active" }),
+        session
+          ? Mentorship.countDocuments({ studentId: requestDoc.studentId, status: "active" }).session(session)
+          : Mentorship.countDocuments({ studentId: requestDoc.studentId, status: "active" }),
+        session
+          ? Mentorship.findOne({ studentId: requestDoc.studentId, mentorId: requestDoc.mentorId, status: "active" }).session(session)
+          : Mentorship.findOne({ studentId: requestDoc.studentId, mentorId: requestDoc.mentorId, status: "active" }),
+      ]);
 
-      // 4. Find or initialize MentorCapacity and verify declared limit
+      if (existingActiveMentorship) {
+        if (session) { await session.abortTransaction(); session.endSession(); session = null; }
+        return { success: false, error: "An active mentorship already exists with this student." };
+      }
+
+      if (studentActiveCount >= MAX_MENTORS_PER_STUDENT) {
+        if (session) { await session.abortTransaction(); session.endSession(); session = null; }
+        return {
+          success: false,
+          error: `This student has already reached the maximum of ${MAX_MENTORS_PER_STUDENT} active mentors.`,
+        };
+      }
+
+      // 4. Find or initialize MentorCapacity and verify declared limit & intake state
       let capacity = session
         ? await MentorCapacity.findOne({ mentorId }).session(session)
         : await MentorCapacity.findOne({ mentorId });
+
+      if (capacity && (capacity.acceptingRequests === false || capacity.status === "paused")) {
+        if (session) { await session.abortTransaction(); session.endSession(); session = null; }
+        return {
+          success: false,
+          error: "Mentorship intake is currently paused. Re-open intake in your profile first.",
+        };
+      }
+
       const declaredMax =
-        capacity?.maxMentees && capacity.maxMentees > 0 ? capacity.maxMentees : MAX_MENTEES_PER_MENTOR;
+        capacity?.maxMentees !== undefined ? capacity.maxMentees : MAX_MENTEES_PER_MENTOR;
       const effectiveLimit = Math.min(declaredMax, MAX_MENTEES_PER_MENTOR);
 
       if (!capacity) {
@@ -757,7 +877,7 @@ export async function acceptMentorshipRequest(requestId: string): Promise<{
         capacity = createdCap;
       }
 
-      if (activeMentorshipsCount >= effectiveLimit) {
+      if (effectiveLimit <= 0 || activeMentorshipsCount >= effectiveLimit) {
         if (session) { await session.abortTransaction(); session.endSession(); session = null; }
         return {
           success: false,
@@ -765,11 +885,18 @@ export async function acceptMentorshipRequest(requestId: string): Promise<{
         };
       }
 
-      // 5. Atomic conditional capacity increment (prevents race over-allocation even on standalone MongoDB)
+      // 5. Atomic conditional capacity increment (prevents race over-allocation & honors global ceiling)
       const incrementedCapacity = await MentorCapacity.findOneAndUpdate(
         {
           mentorId,
-          $expr: { $lt: ["$activeMentees", "$maxMentees"] },
+          acceptingRequests: { $ne: false },
+          status: { $ne: "paused" },
+          $expr: {
+            $and: [
+              { $lt: ["$activeMentees", "$maxMentees"] },
+              { $lt: ["$activeMentees", effectiveLimit] },
+            ],
+          },
         },
         { $inc: { activeMentees: 1 } },
         { new: true, ...(session ? { session } : {}) }
@@ -783,6 +910,7 @@ export async function acceptMentorshipRequest(requestId: string): Promise<{
         };
       }
 
+      const previousCapacityStatus = incrementedCapacity.status;
       if (
         incrementedCapacity.activeMentees >= incrementedCapacity.maxMentees &&
         incrementedCapacity.status !== "paused"
@@ -795,9 +923,16 @@ export async function acceptMentorshipRequest(requestId: string): Promise<{
       }
 
       try {
-        // 6. Update MentorshipRequest to 'accepted'
-        requestDoc.status = "accepted";
-        await requestDoc.save(session ? { session } : {});
+        // 6. Atomically transition MentorshipRequest from 'pending' to 'accepted'
+        const transitionedRequest = await MentorshipRequest.findOneAndUpdate(
+          { _id: requestId, mentorId, status: "pending" },
+          { $set: { status: "accepted" } },
+          { new: true, ...(session ? { session } : {}) }
+        );
+
+        if (!transitionedRequest) {
+          throw new Error("REQUEST_ALREADY_PROCESSED");
+        }
 
         // 7. Create active Mentorship document
         await Mentorship.create(
@@ -812,11 +947,20 @@ export async function acceptMentorshipRequest(requestId: string): Promise<{
           session ? { session } : {}
         );
       } catch (downstreamErr) {
-        // Compensate capacity increment when running on standalone MongoDB without replica transaction
+        // Complete compensation rollback when running on standalone MongoDB without replica transaction
         if (!session) {
           await MentorCapacity.updateOne(
             { mentorId, activeMentees: { $gt: 0 } },
-            { $inc: { activeMentees: -1 } }
+            {
+              $inc: { activeMentees: -1 },
+              ...(previousCapacityStatus && previousCapacityStatus !== "at_capacity"
+                ? { $set: { status: previousCapacityStatus } }
+                : { $set: { status: "available" } }),
+            }
+          ).catch(() => {});
+          await MentorshipRequest.updateOne(
+            { _id: requestId, mentorId, status: "accepted" },
+            { $set: { status: "pending" } }
           ).catch(() => {});
         }
         throw downstreamErr;
@@ -829,8 +973,9 @@ export async function acceptMentorshipRequest(requestId: string): Promise<{
         session = null;
       }
 
-      // Invalidate distributed mentor directory cache
-      await invalidateMentorDirectoryCache();
+    // Invalidate distributed mentor directory cache & sync updated mentee slots (non-fatal post-commit)
+    await invalidateMentorDirectoryCache().catch(() => {});
+    void syncMentorProfileToMlService(mentorId).catch(() => {});
 
       // Trigger path revalidations
       revalidatePath("/mentor");
@@ -871,34 +1016,32 @@ export async function declineMentorshipRequest(requestId: string): Promise<{
   try {
     await connectDB();
 
-    const cookieStore = await cookies();
-    const token = cookieStore.get("access_token")?.value;
-    if (!token) {
+    const callerSession = await verifySessionUser();
+    if (!callerSession) {
       return { success: false, error: "Authentication required to decline request." };
     }
-
-    const payload = await verifyAccess(token);
-    if (!payload?.sub) {
-      return { success: false, error: "Your session has expired. Please sign in again." };
+    if (!isMentorRole(callerSession.role)) {
+      return { success: false, error: "Forbidden: Only mentors can decline mentorship requests." };
+    }
+    if (!callerSession.isVerified || callerSession.verificationStatus !== "verified") {
+      return { success: false, error: "Forbidden: Mentor verification is required." };
     }
 
-    const mentorId = payload.sub;
+    const mentorId = callerSession.userId;
 
     if (!requestId || !mongoose.Types.ObjectId.isValid(requestId)) {
       return { success: false, error: "Invalid request ID." };
     }
 
-    const requestDoc = await MentorshipRequest.findOne({
-      _id: requestId,
-      mentorId,
-    });
+    const requestDoc = await MentorshipRequest.findOneAndUpdate(
+      { _id: requestId, mentorId, status: "pending" },
+      { $set: { status: "declined" } },
+      { new: true }
+    );
 
     if (!requestDoc) {
-      return { success: false, error: "Request not found or unauthorized." };
+      return { success: false, error: "Pending request not found or already decided." };
     }
-
-    requestDoc.status = "declined";
-    await requestDoc.save();
 
     revalidatePath("/mentor");
     revalidatePath("/mentor/requests");
@@ -952,32 +1095,31 @@ export async function terminateMentorshipAction(
       };
     }
 
-    // 1. Authenticate user
-    const cookieStore = await cookies();
-    const token = cookieStore.get("access_token")?.value;
-    if (!token) {
+    // 1. Authenticate user from DB
+    const callerSession = await verifySessionUser();
+    if (!callerSession) {
       return { success: false, error: "Authentication required to end mentorship." };
     }
 
-    const payload = await verifyAccess(token);
-    if (!payload?.sub) {
-      return { success: false, error: "Session expired. Please sign in again." };
-    }
-
-    const userId = payload.sub;
+    const userId = callerSession.userId;
 
     if (!mentorshipId || !mongoose.Types.ObjectId.isValid(mentorshipId)) {
       return { success: false, error: "Invalid mentorship ID." };
     }
 
-    // 2. Fetch mentorship & verify caller is a participant
+    // 2. Fetch mentorship & verify caller is an authorized participant with matching role
     const existingMentorship = await Mentorship.findById(mentorshipId);
     if (!existingMentorship) {
       return { success: false, error: "Mentorship record not found." };
     }
 
-    const isStudent = String(existingMentorship.studentId) === userId;
-    const isMentor = String(existingMentorship.mentorId) === userId;
+    const isStudent =
+      String(existingMentorship.studentId) === userId && isStudentRole(callerSession.role);
+    const isMentor =
+      String(existingMentorship.mentorId) === userId &&
+      isMentorRole(callerSession.role) &&
+      callerSession.isVerified &&
+      callerSession.verificationStatus === "verified";
 
     if (!isStudent && !isMentor) {
       return { success: false, error: "Forbidden: You are not a participant in this mentorship." };
@@ -1015,14 +1157,21 @@ export async function terminateMentorshipAction(
       { $set: { status: "declined" } }
     );
 
-    // 5. Decrement MentorCapacity safely
-    const capacity = await MentorCapacity.findOne({ mentorId });
-    if (capacity) {
-      capacity.activeMentees = Math.max(0, capacity.activeMentees - 1);
-      if (capacity.status === "at_capacity" && capacity.activeMentees < capacity.maxMentees) {
-        capacity.status = "available";
-      }
-      await capacity.save();
+    // 5. Decrement MentorCapacity atomically
+    const decrementedCapacity = await MentorCapacity.findOneAndUpdate(
+      { mentorId, activeMentees: { $gt: 0 } },
+      { $inc: { activeMentees: -1 } },
+      { new: true }
+    );
+    if (
+      decrementedCapacity &&
+      decrementedCapacity.status === "at_capacity" &&
+      decrementedCapacity.activeMentees < decrementedCapacity.maxMentees
+    ) {
+      await MentorCapacity.updateOne(
+        { _id: decrementedCapacity._id, status: "at_capacity" },
+        { $set: { status: "available" } }
+      );
     }
 
     // 6. Cancel upcoming sessions in both Session and MentorSession collections
@@ -1093,7 +1242,7 @@ export async function terminateMentorshipAction(
         ? "MENTORSHIP_TERMINATED_BY_STUDENT"
         : "MENTORSHIP_TERMINATED_BY_MENTOR";
 
-      const institutionId = (payload as { institutionId?: string })?.institutionId || "INST-001";
+      const institutionId = callerSession.institutionId || "INST-001";
 
       await AuditLog.create({
         institutionId,
@@ -1119,12 +1268,12 @@ export async function terminateMentorshipAction(
       console.warn("AuditLog creation error (non-fatal):", auditErr);
     }
 
-    // 10. Invalidate distributed mentor directory & officer dashboard caches
-    const instId = (payload as { institutionId?: string })?.institutionId || "INST-001";
+    // 10. Invalidate distributed mentor directory & officer dashboard caches (non-fatal post-commit)
+    const instId = callerSession.institutionId || "INST-001";
     await Promise.all([
-      invalidateMentorDirectoryCache(),
+      invalidateMentorDirectoryCache(instId),
       invalidateCache(`officer:dashboard:${instId}`, "officer:dashboard:INST-001"),
-    ]);
+    ]).catch(() => {});
 
     // 11. Revalidate Next.js paths for participants and officers
     revalidatePath("/student/mentorship");
@@ -1191,24 +1340,12 @@ export async function scheduleMentorshipSession(data: {
   try {
     await connectDB();
 
-    let token: string | undefined;
-    try {
-      const cookieStore = await cookies();
-      token = cookieStore.get("access_token")?.value;
-    } catch {
-      token = undefined;
-    }
-
-    if (!token) {
+    const callerSession = await verifySessionUser();
+    if (!callerSession) {
       return { success: false, error: "Please sign in to schedule a session." };
     }
 
-    const payload = await verifyAccess(token);
-    if (!payload?.sub) {
-      return { success: false, error: "Your session has expired. Please sign in again." };
-    }
-
-    const userId = payload.sub;
+    const userId = callerSession.userId;
 
     if (!data.mentorId || !mongoose.Types.ObjectId.isValid(data.mentorId)) {
       return { success: false, error: "Invalid mentor ID." };
@@ -1228,10 +1365,19 @@ export async function scheduleMentorshipSession(data: {
 
     const durationMinutes = data.durationMinutes || 45;
 
-    // Verify authorized participant
+    // Verify authorized participant with strict DB role
     const isAllMentees = data.menteeId === "all";
-    const isMentor = userId === data.mentorId;
-    const isMentee = Boolean(data.menteeId && data.menteeId !== "all" && userId === data.menteeId);
+    const isMentor =
+      userId === data.mentorId &&
+      isMentorRole(callerSession.role) &&
+      callerSession.isVerified &&
+      callerSession.verificationStatus === "verified";
+    const isMentee = Boolean(
+      data.menteeId &&
+        data.menteeId !== "all" &&
+        userId === data.menteeId &&
+        isStudentRole(callerSession.role)
+    );
 
     if (isAllMentees && !isMentor) {
       return { success: false, error: "Only mentors can schedule a session for all mentees." };
@@ -1239,6 +1385,10 @@ export async function scheduleMentorshipSession(data: {
 
     if (!isMentor && !isMentee) {
       return { success: false, error: "Forbidden: You are not a participant in this mentorship." };
+    }
+
+    if (!mongoose.Types.ObjectId.isValid(data.mentorId)) {
+      return { success: false, error: "Invalid mentor identifier." };
     }
 
     let targetMenteeId: mongoose.Types.ObjectId | null = null;
@@ -1251,13 +1401,31 @@ export async function scheduleMentorshipSession(data: {
         isDeleted: { $ne: true },
       }).lean();
 
+      if (activeMentorships.length === 0) {
+        return { success: false, error: "No active mentees found for group session." };
+      }
+
       menteeIdsForMentorSession = activeMentorships
         .map((m) => m.studentId)
         .filter((id) => mongoose.Types.ObjectId.isValid(String(id)))
         .map((id) => new mongoose.Types.ObjectId(String(id)));
     } else if (data.menteeId && mongoose.Types.ObjectId.isValid(data.menteeId)) {
       targetMenteeId = new mongoose.Types.ObjectId(data.menteeId);
+      const activeMentorship = await Mentorship.findOne({
+        mentorId: new mongoose.Types.ObjectId(data.mentorId),
+        studentId: targetMenteeId,
+        status: "active",
+        isDeleted: { $ne: true },
+      }).lean();
+      if (!activeMentorship) {
+        return {
+          success: false,
+          error: "Forbidden: An active mentorship relationship is required to schedule a session.",
+        };
+      }
       menteeIdsForMentorSession = [targetMenteeId];
+    } else {
+      return { success: false, error: "Invalid mentee identifier." };
     }
 
     // Step 1: Overlap validation check (always check mentor's calendar; check mentee if 1-on-1)
@@ -1413,22 +1581,28 @@ export async function updateSessionStatusAction(
 ): Promise<{ success: boolean; error?: string }> {
   try {
     await connectDB();
-    const cookieStore = await cookies();
-    const token = cookieStore.get("access_token")?.value;
-    if (!token) return { success: false, error: "Unauthorized" };
-
-    const payload = await verifyAccess(token);
-    if (!payload?.sub) return { success: false, error: "Unauthorized" };
+    const callerSession = await verifySessionUser();
+    if (!callerSession) return { success: false, error: "Unauthorized" };
 
     if (!mongoose.Types.ObjectId.isValid(sessionId)) {
       return { success: false, error: "Invalid session ID." };
     }
 
+    if (!["scheduled", "completed", "cancelled"].includes(status)) {
+      return { success: false, error: "Invalid session status." };
+    }
+
     const sessionDoc = await Session.findById(sessionId);
     if (!sessionDoc) return { success: false, error: "Session not found." };
 
-    const isMentor = String(sessionDoc.mentorId) === payload.sub;
-    const isMentee = String(sessionDoc.menteeId) === payload.sub;
+    const isMentor =
+      String(sessionDoc.mentorId) === callerSession.userId &&
+      isMentorRole(callerSession.role) &&
+      callerSession.isVerified &&
+      callerSession.verificationStatus === "verified";
+    const isMentee =
+      String(sessionDoc.menteeId) === callerSession.userId &&
+      isStudentRole(callerSession.role);
     if (!isMentor && !isMentee) {
       return { success: false, error: "Forbidden: Not a participant in this session." };
     }
@@ -1438,10 +1612,24 @@ export async function updateSessionStatusAction(
 
     // Keep mirrored MentorSession and 5-minute slot reservations synchronized
     if (status === "cancelled" || status === "completed") {
+      const { start: docStart } = calculateSessionInterval(
+        sessionDoc.date,
+        sessionDoc.time,
+        sessionDoc.durationMinutes || 45
+      );
+      const timeValid = !Number.isNaN(docStart.getTime());
       const mirroredSessions = await MentorSession.find({
         mentorId: sessionDoc.mentorId,
         meetingLink: sessionDoc.location,
         status: "scheduled",
+        ...(timeValid
+          ? {
+              startTime: {
+                $gte: new Date(docStart.getTime() - 60_000),
+                $lte: new Date(docStart.getTime() + 60_000),
+              },
+            }
+          : {}),
       });
       if (mirroredSessions.length > 0) {
         const mirroredIds = mirroredSessions.map((ms) => ms._id);
@@ -1503,14 +1691,17 @@ export async function updateSessionMaterialsAction(
 ): Promise<UpdateSessionMaterialsResult> {
   try {
     await connectDB();
-    const cookieStore = await cookies();
-    const token = cookieStore.get("access_token")?.value;
-    if (!token) return { success: false, error: "Authentication required." };
+    const callerSession = await verifySessionUser();
+    if (!callerSession) return { success: false, error: "Authentication required." };
+    if (
+      !isMentorRole(callerSession.role) ||
+      !callerSession.isVerified ||
+      callerSession.verificationStatus !== "verified"
+    ) {
+      return { success: false, error: "Forbidden: Only verified mentors can edit session materials." };
+    }
 
-    const payload = await verifyAccess(token);
-    if (!payload?.sub) return { success: false, error: "Session expired. Sign in again." };
-
-    const mentorId = payload.sub;
+    const mentorId = callerSession.userId;
 
     if (!params.sessionId || !mongoose.Types.ObjectId.isValid(params.sessionId)) {
       return { success: false, error: "Invalid session ID." };
@@ -1547,7 +1738,7 @@ export async function updateSessionMaterialsAction(
     const cutoffTime = sessionEnd.getTime() + ONE_HOUR_MS;
     const now = Date.now();
 
-    if (now > cutoffTime) {
+    if (Number.isNaN(cutoffTime) || now > cutoffTime) {
       return {
         success: false,
         error:

@@ -1,24 +1,21 @@
 "use server";
 
-import { cookies } from "next/headers";
 import { revalidatePath } from "next/cache";
 import mongoose from "mongoose";
 import { connectDB, startSafeTransaction } from "@/lib/db";
 import { Action } from "@/lib/models/Tasks";
 import { User, StudentProfile } from "@/lib/models/User";
-import { verifyAccess } from "@/lib/app-tokens";
+import { verifySessionUser } from "@/lib/dal";
 import { invalidateStudentAnalyticsCache } from "@/lib/utils/analytics";
+import { isMentorRole, isStudentRole } from "@/lib/token-verify";
 
-async function getAuthenticatedUserId(): Promise<string | null> {
-  try {
-    const cookieStore = await cookies();
-    const token = cookieStore.get("access_token")?.value;
-    if (!token) return null;
-    const payload = await verifyAccess(token);
-    return (payload?.sub as string) || null;
-  } catch {
+async function getVerifiedTaskCaller() {
+  const session = await verifySessionUser();
+  if (!session) return null;
+  if (!isStudentRole(session.role) && !isMentorRole(session.role)) {
     return null;
   }
+  return session;
 }
 
 export interface ToggleActionResponse {
@@ -52,9 +49,20 @@ export async function toggleActionCompletion(
 
   try {
     await connectDB();
-    const userId = await getAuthenticatedUserId();
+    const callerSession = await getVerifiedTaskCaller();
+    if (!callerSession) {
+      return { success: false, error: "Authentication required to update tasks." };
+    }
+    const isCallerMentor = isMentorRole(callerSession.role);
+    if (isCallerMentor && (!callerSession.isVerified || callerSession.verificationStatus !== "verified")) {
+      return { success: false, error: "Forbidden: Verified mentor account required." };
+    }
+    const userId = callerSession.userId;
 
     if (actionId.startsWith("demo-")) {
+      if (!isStudentRole(callerSession.role)) {
+        return { success: false, error: "Student authentication required to update demo tasks." };
+      }
       let currentTotal = 0;
       let pointsAwarded = 0;
 
@@ -104,8 +112,14 @@ export async function toggleActionCompletion(
             dbAction.pointsAwarded = false;
             pointsAwarded = -20;
             await Promise.all([
-              User.findByIdAndUpdate(userId, { $inc: { "studentProfile.totalPoints": -20 } }),
-              StudentProfile.findOneAndUpdate({ userId }, { $inc: { totalPoints: -20 } }, { upsert: true }),
+              User.updateOne(
+                { _id: userId, "studentProfile.totalPoints": { $gte: 20 } },
+                { $inc: { "studentProfile.totalPoints": -20 } }
+              ),
+              StudentProfile.updateOne(
+                { userId, totalPoints: { $gte: 20 } },
+                { $inc: { totalPoints: -20 } }
+              ),
             ]);
           }
           await dbAction.save();
@@ -117,11 +131,14 @@ export async function toggleActionCompletion(
         ]);
         currentTotal = sp?.totalPoints ?? u?.studentProfile?.totalPoints ?? 0;
       } else {
-        pointsAwarded = isComplete ? 20 : -20;
+        return { success: false, error: "Authentication required to update tasks." };
       }
 
+      await invalidateStudentAnalyticsCache(userId).catch(() => {});
       revalidatePath("/student/dashboard");
       revalidatePath("/dashboard");
+      revalidatePath("/analytics");
+      revalidatePath("/student/analytics");
 
       return {
         success: true,
@@ -161,14 +178,15 @@ export async function toggleActionCompletion(
     let pointsAwardedThisToggle = 0;
 
     if (isComplete) {
-      action.completed = true;
-      action.completedAt = new Date(); // Stored in UTC
+      // Atomically claim the pointsAwarded flag when transitioning to completed (prevents double-award race)
+      const claimedForPoints = await Action.findOneAndUpdate(
+        { _id: actionId, pointsAwarded: { $ne: true } },
+        { $set: { completed: true, completedAt: new Date(), pointsAwarded: true } },
+        { new: true, ...(session ? { session } : {}) }
+      );
 
-      // Award points (+20) if points haven't been awarded yet
-      if (!action.pointsAwarded) {
-        action.pointsAwarded = true;
+      if (claimedForPoints) {
         pointsAwardedThisToggle = 20;
-
         if (action.studentId) {
           await User.findByIdAndUpdate(
             action.studentId,
@@ -182,33 +200,45 @@ export async function toggleActionCompletion(
             { upsert: true, session: session || undefined }
           );
         }
+      } else {
+        await Action.updateOne(
+          { _id: actionId },
+          { $set: { completed: true, completedAt: new Date() } },
+          session ? { session } : {}
+        );
       }
     } else {
-      action.completed = false;
-      action.completedAt = undefined;
+      // Atomically revert the pointsAwarded flag only once when uncompleting
+      const releasedPoints = await Action.findOneAndUpdate(
+        { _id: actionId, pointsAwarded: true },
+        { $set: { completed: false, pointsAwarded: false }, $unset: { completedAt: 1 } },
+        { new: true, ...(session ? { session } : {}) }
+      );
 
-      // Deduct points (-20) if points were previously awarded
-      if (action.pointsAwarded) {
-        action.pointsAwarded = false;
+      if (releasedPoints) {
         pointsAwardedThisToggle = -20;
-
         if (action.studentId) {
-          await User.findByIdAndUpdate(
-            action.studentId,
+          await User.updateOne(
+            { _id: action.studentId, "studentProfile.totalPoints": { $gte: 20 } },
             { $inc: { "studentProfile.totalPoints": -20 } },
             session ? { session } : {}
           );
 
-          await StudentProfile.findOneAndUpdate(
-            { userId: action.studentId },
+          await StudentProfile.updateOne(
+            { userId: action.studentId, totalPoints: { $gte: 20 } },
             { $inc: { totalPoints: -20 } },
-            { upsert: true, session: session || undefined }
+            session ? { session } : {}
           );
         }
+      } else {
+        await Action.updateOne(
+          { _id: actionId },
+          { $set: { completed: false }, $unset: { completedAt: 1 } },
+          session ? { session } : {}
+        );
       }
     }
 
-    await action.save(session ? { session } : {});
     if (session) {
       await session.commitTransaction();
       session.endSession();
@@ -225,13 +255,14 @@ export async function toggleActionCompletion(
       currentTotalPoints = sp?.totalPoints ?? u?.studentProfile?.totalPoints;
     }
 
-    // Invalidate distributed analytics cache
+    // Invalidate distributed analytics cache (non-fatal post-commit)
     if (action.studentId) {
-      await invalidateStudentAnalyticsCache(String(action.studentId));
+      await invalidateStudentAnalyticsCache(String(action.studentId)).catch(() => {});
     }
 
     // Revalidate affected views
     revalidatePath("/student/dashboard");
+    revalidatePath("/student/mentorship");
     revalidatePath("/dashboard");
     revalidatePath("/analytics");
     revalidatePath("/student/analytics");
@@ -304,8 +335,9 @@ export async function createTaskAction(data: {
 }> {
   try {
     await connectDB();
-    const userId = await getAuthenticatedUserId();
-    if (!userId) return { success: false, error: "Authentication required." };
+    const callerSession = await getVerifiedTaskCaller();
+    if (!callerSession) return { success: false, error: "Authentication required." };
+    const userId = callerSession.userId;
 
     if (!data.title?.trim()) {
       return { success: false, error: "Task title is required." };
@@ -314,15 +346,51 @@ export async function createTaskAction(data: {
       return { success: false, error: "Due date is mandatory." };
     }
 
+    const isCallerMentor = isMentorRole(callerSession.role);
+    if (isCallerMentor && (!callerSession.isVerified || callerSession.verificationStatus !== "verified")) {
+      return { success: false, error: "Forbidden: Verified mentor account required to assign tasks." };
+    }
+
+    let resolvedStudentId: string | undefined;
+    let resolvedMentorId: string | undefined;
+    let resolvedAddedBy: "student" | "mentor";
+
+    if (isCallerMentor) {
+      resolvedAddedBy = data.addedBy === "student" ? "student" : "mentor";
+      resolvedMentorId = userId;
+      if (data.studentId) {
+        if (!mongoose.Types.ObjectId.isValid(data.studentId)) {
+          return { success: false, error: "Invalid student identifier." };
+        }
+        const { Mentorship } = await import("@/lib/models/Mentorship");
+        const hasPairing = await Mentorship.findOne({
+          mentorId: new mongoose.Types.ObjectId(userId),
+          studentId: new mongoose.Types.ObjectId(data.studentId),
+          status: "active",
+        }).lean();
+        if (!hasPairing) {
+          return { success: false, error: "Forbidden: Student is not in your active mentorship cohort." };
+        }
+        resolvedStudentId = data.studentId;
+      }
+    } else {
+      // Students can only create personal tasks for themselves
+      resolvedAddedBy = "student";
+      resolvedStudentId = userId;
+      if (data.mentorId && mongoose.Types.ObjectId.isValid(data.mentorId)) {
+        resolvedMentorId = data.mentorId;
+      }
+    }
+
     const newTask = await Action.create({
       title: data.title.trim(),
       description: data.description?.trim(),
       dueDate: parseDueDate(data.dueDate),
-      studentId: data.studentId || (data.addedBy === "student" ? userId : undefined),
-      mentorId: data.mentorId || (data.addedBy === "mentor" ? userId : undefined),
-      goalId: data.goalId,
-      mentorshipId: data.mentorshipId,
-      addedBy: data.addedBy || (data.mentorId && !data.studentId ? "mentor" : "student"),
+      studentId: resolvedStudentId,
+      mentorId: resolvedMentorId,
+      goalId: data.goalId && mongoose.Types.ObjectId.isValid(data.goalId) ? data.goalId : undefined,
+      mentorshipId: data.mentorshipId && mongoose.Types.ObjectId.isValid(data.mentorshipId) ? data.mentorshipId : undefined,
+      addedBy: resolvedAddedBy,
       status: "active",
       isDeleted: false,
     });
@@ -377,10 +445,17 @@ export async function updateTaskAction(
 }> {
   try {
     await connectDB();
-    const userId = await getAuthenticatedUserId();
-    if (!userId) {
+    const callerSession = await getVerifiedTaskCaller();
+    if (!callerSession) {
       return { success: false, error: "Authentication required to edit task." };
     }
+    if (
+      isMentorRole(callerSession.role) &&
+      (!callerSession.isVerified || callerSession.verificationStatus !== "verified")
+    ) {
+      return { success: false, error: "Forbidden: Verified mentor account required." };
+    }
+    const userId = callerSession.userId;
 
     if (!actionId || !mongoose.Types.ObjectId.isValid(actionId)) {
       return { success: false, error: "Invalid task ID." };
@@ -454,10 +529,17 @@ export interface DeleteTaskResponse {
 export async function deleteTaskAction(actionId: string): Promise<DeleteTaskResponse> {
   try {
     await connectDB();
-    const userId = await getAuthenticatedUserId();
-    if (!userId) {
+    const callerSession = await getVerifiedTaskCaller();
+    if (!callerSession) {
       return { success: false, error: "Authentication required to delete task." };
     }
+    if (
+      isMentorRole(callerSession.role) &&
+      (!callerSession.isVerified || callerSession.verificationStatus !== "verified")
+    ) {
+      return { success: false, error: "Forbidden: Verified mentor account required." };
+    }
+    const userId = callerSession.userId;
 
     if (!actionId || !mongoose.Types.ObjectId.isValid(actionId)) {
       return { success: false, error: "Invalid task ID." };
@@ -503,8 +585,8 @@ export async function deleteTaskAction(actionId: string): Promise<DeleteTaskResp
  * Retained for backward-compatibility.
  * Tasks are preserved in the database to maintain the Ongoing, Completed, and Missed ledgers.
  */
-export async function cleanupExpiredTasks(_userId: string): Promise<number> {
+function cleanupExpiredTasks(_userId: string): Promise<number> {
   void _userId;
-  // Historical and missed tasks are no longer deleted so users can view their full planner.
-  return 0;
+  return Promise.resolve(0);
 }
+void cleanupExpiredTasks;

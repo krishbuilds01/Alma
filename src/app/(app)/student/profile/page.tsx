@@ -1,10 +1,16 @@
 import React from "react";
-import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
-import { verifyAccess } from "@/lib/app-tokens";
 import { connectDB } from "@/lib/db";
-import { getCachedUser, getCachedStudentProfile } from "@/lib/dal";
+import { getCachedUser, getCachedStudentProfile, verifySessionUser } from "@/lib/dal";
+import { isStudentRole } from "@/lib/token-verify";
 import { Session, Mentorship } from "@/lib/models/Mentorship";
+import {
+  serializeStudentProjects,
+  serializeStudentExperience,
+  serializeCodingProfiles,
+  serializeSocialLinks,
+  serializeOtherLinks,
+} from "@/lib/utils/profile-serialization";
 import {
   StudentProfileEditor,
   StudentProfileData,
@@ -18,17 +24,20 @@ export const metadata = {
 };
 
 export default async function StudentProfilePage() {
+  const session = await verifySessionUser();
+  if (!session || !isStudentRole(session.role)) {
+    redirect("/api/v1/auth/clear-session?next=%2Fstudent%2Fprofile");
+  }
+
   await connectDB();
 
   let profileData: StudentProfileData | null = null;
   let upcomingSessions: StudentProfileUpcomingSession[] = [];
 
   try {
-    const cookieStore = await cookies();
-    const token = cookieStore.get("access_token")?.value;
-    if (token) {
-      const payload = await verifyAccess(token);
-      if (payload?.sub) {
+    {
+      const payload = { sub: session.userId };
+      {
         const [user, standaloneProfile] = await Promise.all([
           getCachedUser(payload.sub),
           getCachedStudentProfile(payload.sub),
@@ -37,9 +46,13 @@ export default async function StudentProfilePage() {
           const standalone = standaloneProfile as Record<string, unknown> | null;
           const embedded = ((user.studentProfile || {}) as Record<string, unknown>);
 
+          const rawCodingProfiles =
+            (standalone?.codingProfiles as unknown[] | undefined) ||
+            (embedded.codingProfiles as unknown[] | undefined);
+
           profileData = {
-            name: user.name || user.email.split("@")[0] || "Student",
-            email: user.email,
+            name: user.name || (user.email ? user.email.split("@")[0] : "") || "Student",
+            email: user.email || "",
             avatarUrl: (standalone?.avatarUrl as string) || (embedded.avatarUrl as string | undefined),
             bannerUrl: (standalone?.bannerUrl as string) || (embedded.bannerUrl as string | undefined),
             bio: (standalone?.bio as string) ?? (embedded.bio as string) ?? "",
@@ -48,13 +61,21 @@ export default async function StudentProfilePage() {
             cgpa: (standalone?.cgpa as number) ?? (embedded.cgpa as number) ?? undefined,
             totalPoints: (standalone?.totalPoints as number) ?? (embedded.totalPoints as number) ?? 0,
             skills: ((standalone?.skills as string[]) || (embedded.skills as string[]) || []),
-            projects: ((standalone?.projects as StudentProfileData["projects"]) || (embedded.projects as StudentProfileData["projects"]) || []),
-            experience: ((standalone?.experience as StudentProfileData["experience"]) || (embedded.experience as StudentProfileData["experience"]) || []),
-            codingProfiles: ((standalone?.codingProfiles as StudentProfileData["codingProfiles"]) || (embedded.codingProfiles as StudentProfileData["codingProfiles"]) || [
-              { platform: "LeetCode", username: "alex_chen", synced: true },
-            ]),
-            socialLinks: ((standalone?.socialLinks as StudentProfileData["socialLinks"]) || (embedded.socialLinks as StudentProfileData["socialLinks"]) || []),
-            otherLinks: ((standalone?.otherLinks as StudentProfileData["otherLinks"]) || (embedded.otherLinks as StudentProfileData["otherLinks"]) || []),
+            projects: serializeStudentProjects(
+              (standalone?.projects as unknown[]) || (embedded.projects as unknown[]) || []
+            ),
+            experience: serializeStudentExperience(
+              (standalone?.experience as unknown[]) || (embedded.experience as unknown[]) || []
+            ),
+            codingProfiles: rawCodingProfiles
+              ? serializeCodingProfiles(rawCodingProfiles)
+              : [{ platform: "LeetCode", username: "alex_chen", synced: true }],
+            socialLinks: serializeSocialLinks(
+              (standalone?.socialLinks as unknown[]) || (embedded.socialLinks as unknown[]) || []
+            ),
+            otherLinks: serializeOtherLinks(
+              (standalone?.otherLinks as unknown[]) || (embedded.otherLinks as unknown[]) || []
+            ),
           };
 
           // Fetch student's upcoming sessions
@@ -105,10 +126,11 @@ export default async function StudentProfilePage() {
       throw err;
     }
     console.error("Error loading student profile:", err);
+    throw err;
   }
 
   if (!profileData) {
-    redirect("/login");
+    redirect("/api/v1/auth/clear-session?next=%2Fstudent%2Fprofile");
   }
 
   return (

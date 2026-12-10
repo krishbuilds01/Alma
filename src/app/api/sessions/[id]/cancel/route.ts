@@ -1,11 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import { revalidatePath } from "next/cache";
 import mongoose from "mongoose";
-import { connectDB } from "@/lib/db";
+import { connectDB, isDatabaseUnavailableError } from "@/lib/db";
 import { MentorSession, MentorSessionSlot } from "@/lib/models/MentorSession";
 import { Session } from "@/lib/models/Mentorship";
-import { extractAuthenticatedUser } from "@/lib/app-tokens";
+import { requireAuthenticatedDbUser } from "@/lib/app-tokens";
 import { checkOriginIfPresent } from "@/lib/auth-security";
+import { isMentorRole } from "@/lib/token-verify";
+import { calculateSessionInterval } from "@/lib/utils/scheduling";
 
 export const dynamic = "force-dynamic";
 
@@ -25,9 +27,22 @@ export async function PATCH(
 
     await connectDB();
 
-    const authUser = await extractAuthenticatedUser(request);
-    if (!authUser) {
+    const dbAuth = await requireAuthenticatedDbUser(request);
+    if (!dbAuth) {
       return NextResponse.json({ error: "Authentication required" }, { status: 401 });
+    }
+
+    if (!isMentorRole(dbAuth.role)) {
+      return NextResponse.json(
+        { error: "Forbidden: Only verified mentors can cancel sessions" },
+        { status: 403 }
+      );
+    }
+    if (!dbAuth.isVerified || dbAuth.verificationStatus !== "verified") {
+      return NextResponse.json(
+        { error: "Forbidden: Mentor verification is required to manage sessions" },
+        { status: 403 }
+      );
     }
 
     const { id } = await params;
@@ -40,13 +55,18 @@ export async function PATCH(
       return NextResponse.json({ error: "Session not found" }, { status: 404 });
     }
 
-    // Authorization: Only the creator mentor (or admin) can cancel
-    const isOwner = String(session.mentorId) === authUser.sub;
-    const isAdmin = authUser.role === "administrator";
-    if (!isOwner && !isAdmin) {
+    // Authorization: Only the creator mentor can cancel
+    if (String(session.mentorId) !== dbAuth.userId) {
       return NextResponse.json(
         { error: "Forbidden: Only the mentor who scheduled this session can cancel it" },
         { status: 403 }
+      );
+    }
+
+    if (session.status === "completed") {
+      return NextResponse.json(
+        { error: "Cannot cancel a session that has already been completed" },
+        { status: 400 }
       );
     }
 
@@ -64,16 +84,52 @@ export async function PATCH(
     // 2. Free up 5-minute slots so mentor can book another session during this time
     await MentorSessionSlot.deleteMany({ sessionId: session._id });
 
-    // 3. Synchronize any mirrored legacy Session document
+    // 3. Synchronize any mirrored legacy Session document matching the exact scheduled time window
     if (session.meetingLink) {
-      await Session.updateMany(
-        {
+      const sessionStart =
+        session.startTime instanceof Date
+          ? session.startTime
+          : new Date(session.startTime);
+
+      if (!Number.isNaN(sessionStart.getTime())) {
+        const dayStart = new Date(sessionStart);
+        dayStart.setHours(0, 0, 0, 0);
+        dayStart.setDate(dayStart.getDate() - 1);
+
+        const dayEnd = new Date(sessionStart);
+        dayEnd.setHours(23, 59, 59, 999);
+        dayEnd.setDate(dayEnd.getDate() + 1);
+
+        const candidates = await Session.find({
           mentorId: session.mentorId,
           location: session.meetingLink,
           status: "scheduled",
-        },
-        { $set: { status: "cancelled" } }
-      );
+          date: { $gte: dayStart, $lte: dayEnd },
+        })
+          .select("_id date time durationMinutes")
+          .lean();
+
+        const matchedIds = candidates
+          .filter((doc) => {
+            const { start: docStart } = calculateSessionInterval(
+              doc.date,
+              doc.time,
+              doc.durationMinutes || 45
+            );
+            return (
+              !Number.isNaN(docStart.getTime()) &&
+              Math.abs(docStart.getTime() - sessionStart.getTime()) <= 60_000
+            );
+          })
+          .map((doc) => doc._id);
+
+        if (matchedIds.length > 0) {
+          await Session.updateMany(
+            { _id: { $in: matchedIds } },
+            { $set: { status: "cancelled" } }
+          );
+        }
+      }
     }
 
     revalidatePath("/mentor/sessions");
@@ -86,6 +142,9 @@ export async function PATCH(
       message: "Session cancelled successfully and time slot freed.",
     });
   } catch (err: unknown) {
+    if (isDatabaseUnavailableError(err)) {
+      return NextResponse.json({ error: "Database service temporarily unavailable" }, { status: 503 });
+    }
     const message = err instanceof Error ? err.message : "Internal error";
     console.error("[PATCH /api/sessions/[id]/cancel] Error:", message);
     return NextResponse.json({ error: "Failed to cancel session" }, { status: 500 });

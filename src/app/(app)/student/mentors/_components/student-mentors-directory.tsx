@@ -240,7 +240,8 @@ export function StudentMentorsDirectory({
 
       // 4. Minimum Match Score Filter
       if (minMatchScore > 0) {
-        if ((m.matchScore || 0) < minMatchScore) {
+        const normalizedScore = m.matchScore > 1 ? m.matchScore / 100 : m.matchScore;
+        if (normalizedScore < minMatchScore) {
           return false;
         }
       }
@@ -353,7 +354,7 @@ export function StudentMentorsDirectory({
                   </div>
                   {m.matchScore !== undefined && (
                     <span className="ml-1 shrink-0 rounded-md bg-primary-100/70 px-1.5 py-0.5 text-[10px] font-bold text-primary-600">
-                      {m.matchScore}%
+                      {(m.matchScore <= 1 ? m.matchScore : m.matchScore / 100).toFixed(2)}
                     </span>
                   )}
                 </button>
@@ -423,9 +424,9 @@ export function StudentMentorsDirectory({
             {/* Score Filters */}
             {[
               { label: "All Scores", value: 0 },
-              { label: "90%+ Match", value: 90 },
-              { label: "80%+ Match", value: 80 },
-              { label: "70%+ Match", value: 70 },
+              { label: "0.80+ Score", value: 0.8 },
+              { label: "0.70+ Score", value: 0.7 },
+              { label: "0.60+ Score", value: 0.6 },
             ].map((scoreOpt) => {
               const active = minMatchScore === scoreOpt.value;
               return (
@@ -542,7 +543,7 @@ export function StudentMentorsDirectory({
 
             {minMatchScore > 0 && (
               <span className="inline-flex items-center gap-1 rounded-full border border-primary-200 bg-primary-50 px-2.5 py-1 text-[11px] font-medium text-primary-600">
-                <span>Min: {minMatchScore}% Match</span>
+                <span>Min: {minMatchScore.toFixed(2)}+ Score</span>
                 <button
                   type="button"
                   onClick={() => setMinMatchScore(0)}

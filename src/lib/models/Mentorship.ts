@@ -45,6 +45,10 @@ export const MentorshipRequestSchema = new Schema<IMentorshipRequest>(
 
 // Index to prevent multiple pending requests between the same student and mentor
 MentorshipRequestSchema.index({ studentId: 1, mentorId: 1, status: 1 });
+MentorshipRequestSchema.index(
+  { studentId: 1, mentorId: 1 },
+  { unique: true, partialFilterExpression: { status: "pending" } }
+);
 MentorshipRequestSchema.index({ mentorId: 1, status: 1, createdAt: -1 });
 MentorshipRequestSchema.index({ studentId: 1, status: 1, createdAt: -1 });
 
@@ -111,6 +115,10 @@ MentorshipSchema.pre("countDocuments", excludeDeletedMentorships);
 
 // Unique index to prevent duplicate active mentorship pairings
 MentorshipSchema.index({ studentId: 1, mentorId: 1, status: 1 });
+MentorshipSchema.index(
+  { studentId: 1, mentorId: 1 },
+  { unique: true, partialFilterExpression: { status: "active" } }
+);
 
 // ============================================================================
 // SESSION MODEL & INTERFACE
@@ -231,6 +239,11 @@ export interface IMentorCapacity extends Document {
   pendingReservations?: number;
   acceptingRequests?: boolean;
   status?: "available" | "near_capacity" | "at_capacity" | "paused";
+  pauseSource?: "officer" | "mentor" | null;
+  pauseReason?: string;
+  pausedAt?: Date;
+  pausedBy?: mongoose.Types.ObjectId;
+  pausedByName?: string;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -267,6 +280,27 @@ export const MentorCapacitySchema = new Schema<IMentorCapacity>(
       enum: ["available", "near_capacity", "at_capacity", "paused"],
       default: "available",
     },
+    pauseSource: {
+      type: String,
+      enum: ["officer", "mentor"],
+      default: undefined,
+    },
+    pauseReason: {
+      type: String,
+      trim: true,
+      maxlength: 1000,
+    },
+    pausedAt: {
+      type: Date,
+    },
+    pausedBy: {
+      type: Schema.Types.ObjectId,
+      ref: "User",
+    },
+    pausedByName: {
+      type: String,
+      trim: true,
+    },
   },
   {
     timestamps: true,
@@ -295,6 +329,10 @@ if (mongoose.models.Session && !mongoose.models.Session.schema.path("noteId")) {
 export const Session: Model<ISession> =
   mongoose.models.Session ||
   mongoose.model<ISession>("Session", SessionSchema);
+
+if (mongoose.models.MentorCapacity && !mongoose.models.MentorCapacity.schema.path("pauseSource")) {
+  delete (mongoose.models as Record<string, unknown>).MentorCapacity;
+}
 
 export const MentorCapacity: Model<IMentorCapacity> =
   mongoose.models.MentorCapacity ||

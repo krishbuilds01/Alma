@@ -15,6 +15,12 @@ export default function AppError({
     console.error("App workspace runtime error:", error);
   }, [error]);
 
+  const rawMessage = error?.message || "";
+  const isDbOutage =
+    /Mongo|database|cluster|ReplicaSet|DB_UNAVAILABLE|whitelist|temporarily unavailable/i.test(
+      rawMessage
+    );
+
   return (
     <div className="min-h-[70vh] flex flex-col items-center justify-center p-6 text-center">
       <div className="w-16 h-16 rounded-2xl bg-amber-50 border border-amber-200 flex items-center justify-center mb-5 text-amber-600 shadow-2xs">
@@ -22,10 +28,12 @@ export default function AppError({
       </div>
 
       <h2 className="text-2xl font-bold font-heading text-deep tracking-tight mb-2">
-        Something went wrong
+        {isDbOutage ? "Database temporarily unavailable" : "Something went wrong"}
       </h2>
       <p className="text-sm text-slate-600 max-w-md mx-auto mb-6 leading-relaxed">
-        {error?.message || "An unexpected error occurred while rendering this page."}
+        {isDbOutage
+          ? "We could not reach the database server right now. Check your database connectivity or try again in a moment."
+          : rawMessage || "An unexpected error occurred while rendering this page."}
       </p>
 
       <div className="flex items-center gap-3">

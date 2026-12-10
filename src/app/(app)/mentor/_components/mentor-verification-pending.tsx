@@ -2,6 +2,7 @@
 
 import React, { useState } from "react";
 import { useRouter } from "next/navigation";
+import { performClientLogout } from "@/lib/client-logout";
 import {
   Clock,
   FileText,
@@ -57,12 +58,16 @@ export function MentorVerificationPending({
     setTimeout(() => setIsRefreshing(false), 800);
   };
 
-  const handleLogout = async () => {
+  const handleLogout = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isLoggingOut) return;
     setIsLoggingOut(true);
-    try {
-      await fetch("/api/v1/auth/logout", { method: "POST" });
-    } finally {
-      window.location.href = "/login";
+    const result = await performClientLogout("/login");
+    if (!result.ok) {
+      setIsLoggingOut(false);
+      if (result.error) {
+        window.alert(result.error);
+      }
     }
   };
 
@@ -330,15 +335,16 @@ export function MentorVerificationPending({
               <span>{isRefreshing ? "Checking Status..." : "Check Verification Status"}</span>
             </button>
 
-            <button
-              type="button"
-              onClick={handleLogout}
-              disabled={isLoggingOut}
-              className="w-full sm:w-auto px-4 py-2.5 rounded-xl border border-stone-200 hover:bg-stone-100 text-stone-600 text-xs font-medium flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
-            >
-              <LogOut className="w-3.5 h-3.5 text-stone-400" />
-              <span>{isLoggingOut ? "Signing out..." : "Sign Out"}</span>
-            </button>
+            <form action="/api/v1/auth/logout" method="POST" onSubmit={handleLogout} className="w-full sm:w-auto">
+              <button
+                type="submit"
+                disabled={isLoggingOut}
+                className="w-full sm:w-auto px-4 py-2.5 rounded-xl border border-stone-200 hover:bg-stone-100 text-stone-600 text-xs font-medium flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60"
+              >
+                <LogOut className="w-3.5 h-3.5 text-stone-400" />
+                <span>{isLoggingOut ? "Signing out..." : "Sign Out"}</span>
+              </button>
+            </form>
           </div>
         </div>
       </div>

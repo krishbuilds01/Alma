@@ -25,8 +25,16 @@ import {
   MoreVertical,
   Ban,
   Check,
+  MessageSquareWarning,
+  Megaphone,
 } from "lucide-react";
 import { MentorBroadcastFeed } from "./mentor-broadcast-feed";
+import { FormalGrievancePanel } from "@/components/shared/formal-grievance-panel";
+import {
+  countUnreadAnnouncements,
+  OfficerAnnouncementsPanel,
+} from "@/components/shared/officer-announcements-strip";
+import type { OfficerBroadcastItem } from "@/actions/governance";
 import {
   sendMessageAction,
   fetchMessagesAction,
@@ -49,6 +57,7 @@ import {
   CHAT_MESSAGE_EDIT_WINDOW_MINUTES,
   isMessageWithinEditWindow,
 } from "@/lib/chat-governance";
+import { mergePolledMessages } from "@/lib/utils/realtime-sync";
 
 export interface MenteeConversationItem {
   mentorshipId: string;
@@ -65,6 +74,7 @@ interface MentorChatWorkspaceProps {
   currentUserId: string;
   initialSelectedMentorshipId?: string;
   initialSelectedStudentId?: string;
+  initialOfficerBroadcasts?: OfficerBroadcastItem[];
 }
 
 export function MentorChatWorkspace({
@@ -72,6 +82,7 @@ export function MentorChatWorkspace({
   currentUserId,
   initialSelectedMentorshipId,
   initialSelectedStudentId,
+  initialOfficerBroadcasts,
 }: MentorChatWorkspaceProps) {
   const [selectedMentee, setSelectedMentee] = useState<MenteeConversationItem | null>(() => {
     if (initialSelectedMentorshipId) {
@@ -103,7 +114,16 @@ export function MentorChatWorkspace({
     }
   }, [initialSelectedMentorshipId, initialSelectedStudentId, initialMentees]);
   const [searchQuery, setSearchQuery] = useState("");
-  const [isBroadcastMode, setIsBroadcastMode] = useState(false);
+  const [activeChannel, setActiveChannel] = useState<
+    "mentee" | "broadcast" | "officer_announcements" | "grievance"
+  >("mentee");
+  const [officerBroadcasts, setOfficerBroadcasts] = useState<OfficerBroadcastItem[]>(
+    initialOfficerBroadcasts ?? []
+  );
+  useEffect(() => {
+    setOfficerBroadcasts(initialOfficerBroadcasts ?? []);
+  }, [initialOfficerBroadcasts]);
+  const unreadAnnouncementCount = countUnreadAnnouncements(officerBroadcasts);
   const [messages, setMessages] = useState<ChatMessageItem[]>([]);
   const [inputValue, setInputValue] = useState("");
   const [isLoadingMessages, setIsLoadingMessages] = useState(false);
@@ -205,7 +225,12 @@ export function MentorChatWorkspace({
       .then((res) => {
         if (isMounted && res.success && res.messages) {
           setMessages(res.messages);
+        } else if (isMounted && !res.success) {
+          setActionError(res.error || "Could not load messages.");
         }
+      })
+      .catch(() => {
+        if (isMounted) setActionError("Network error loading messages.");
       })
       .finally(() => {
         if (isMounted) setIsLoadingMessages(false);
@@ -302,16 +327,7 @@ export function MentorChatWorkspace({
         .then((res) => {
           if (isMounted && res.success && res.messages) {
             const incomingMessages = res.messages;
-            setMessages((prev) => {
-              if (
-                incomingMessages.length !== prev.length ||
-                incomingMessages[incomingMessages.length - 1]?.id !== prev[prev.length - 1]?.id ||
-                Boolean(incomingMessages[incomingMessages.length - 1]?.fileUrl) !== Boolean(prev[prev.length - 1]?.fileUrl)
-              ) {
-                return incomingMessages;
-              }
-              return prev;
-            });
+            setMessages((prev) => mergePolledMessages(prev, incomingMessages));
           }
         })
         .catch(() => {});
@@ -354,6 +370,15 @@ export function MentorChatWorkspace({
       isImage: true,
     });
   };
+
+  useEffect(() => {
+    const url = pendingAttachment?.previewUrl;
+    return () => {
+      if (url && url.startsWith("blob:")) {
+        URL.revokeObjectURL(url);
+      }
+    };
+  }, [pendingAttachment?.previewUrl]);
 
   // =========================================================================
   // WHATSAPP-STYLE EDIT & DELETE HANDLERS
@@ -477,7 +502,7 @@ export function MentorChatWorkspace({
     setInputValue("");
     if (typeof window !== "undefined" && selectedMentee?.mentorshipId) {
       try {
-        localStorage.removeItem(`alma_chat_draft_mentor_${selectedMentee.mentorshipId}`);
+        localStorage.removeItem(`alma_chat_draft_${selectedMentee.mentorshipId}`);
       } catch {}
     }
     setPendingAttachment(null);
@@ -553,7 +578,32 @@ export function MentorChatWorkspace({
             <strong>Privacy Protected:</strong> Direct messaging is encrypted and restricted to verified active pairings.
           </span>
         </div>
-        <div className="flex items-center gap-2 font-mono text-[11px]">
+        <div className="flex items-center gap-2 font-mono text-[11px] flex-wrap">
+          {unreadAnnouncementCount > 0 && (
+            <button
+              type="button"
+              onClick={() => setActiveChannel("officer_announcements")}
+              className={`font-sans inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border transition-colors cursor-pointer ${
+                activeChannel === "officer_announcements"
+                  ? "bg-indigo-600 text-white border-indigo-600 shadow-2xs"
+                  : "bg-indigo-50 text-indigo-800 border-indigo-200 hover:bg-indigo-100"
+              }`}
+              title="View official Alumni Office announcements"
+            >
+              <span
+                className={`w-1.5 h-1.5 rounded-full ${
+                  activeChannel === "officer_announcements"
+                    ? "bg-white"
+                    : "bg-indigo-600 animate-pulse"
+                }`}
+              />
+              <Megaphone className="w-3 h-3" />
+              <span>
+                You have {unreadAnnouncementCount} announcement
+                {unreadAnnouncementCount === 1 ? "" : "s"}
+              </span>
+            </button>
+          )}
           {isConnected ? (
             <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
               <Wifi className="w-3 h-3 text-emerald-600" />
@@ -591,12 +641,12 @@ export function MentorChatWorkspace({
             </div>
           </div>
 
-          {/* Pinned Broadcast Channel Item */}
+          {/* Pinned Mentor Broadcast Channel Item */}
           <button
             type="button"
-            onClick={() => setIsBroadcastMode(true)}
-            className={`w-full p-3.5 text-left flex items-start gap-3 transition-colors border-b border-stone-200/90 ${
-              isBroadcastMode
+            onClick={() => setActiveChannel("broadcast")}
+            className={`w-full p-3.5 text-left flex items-start gap-3 transition-colors border-b border-stone-200/90 cursor-pointer ${
+              activeChannel === "broadcast"
                 ? "bg-amber-500/10 border-l-4 border-amber-600"
                 : "hover:bg-amber-50/40 border-l-4 border-transparent bg-stone-50/50"
             }`}
@@ -624,10 +674,85 @@ export function MentorChatWorkspace({
             </div>
           </button>
 
+          {/* Pinned Separate Officer Announcements Channel */}
+          <button
+            type="button"
+            onClick={() => setActiveChannel("officer_announcements")}
+            className={`w-full p-3.5 text-left flex items-start gap-3 transition-colors border-b border-stone-200/90 cursor-pointer ${
+              activeChannel === "officer_announcements"
+                ? "bg-indigo-500/10 border-l-4 border-indigo-600"
+                : "hover:bg-indigo-50/40 border-l-4 border-transparent bg-stone-50/40"
+            }`}
+          >
+            <div className="w-9 h-9 rounded-2xl bg-indigo-50 border border-indigo-200 text-indigo-700 flex items-center justify-center shrink-0 shadow-2xs relative">
+              <Megaphone className="w-4 h-4 text-indigo-600" />
+              {unreadAnnouncementCount > 0 && (
+                <span className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-indigo-600 ring-2 ring-white" />
+              )}
+            </div>
+            <div className="flex-1 min-w-0">
+              <div className="flex items-center justify-between gap-1.5 mb-0.5">
+                <p className="text-xs font-bold text-stone-900 truncate">
+                  Office Announcements
+                </p>
+                {unreadAnnouncementCount > 0 && (
+                  <span className="text-[10px] font-mono px-1.5 py-0.2 rounded-full bg-indigo-100 text-indigo-800 font-semibold border border-indigo-200/80 shrink-0">
+                    {unreadAnnouncementCount}
+                  </span>
+                )}
+              </div>
+              <p className="text-[11px] text-stone-500 truncate">
+                {unreadAnnouncementCount > 0
+                  ? `You have ${unreadAnnouncementCount} official notice${unreadAnnouncementCount === 1 ? "" : "s"}`
+                  : "Alumni Relations Office updates"}
+              </p>
+              <p className="text-[10px] text-indigo-700/80 truncate mt-0.5 font-medium">
+                {unreadAnnouncementCount > 0
+                  ? "View announcements →"
+                  : officerBroadcasts.length > 0
+                    ? "View past announcements →"
+                    : "No new announcements"}
+              </p>
+            </div>
+          </button>
+
+          {/* Pinned Formal Officer Grievance Channel */}
+          <button
+            type="button"
+            onClick={() => setActiveChannel("grievance")}
+            className={`w-full p-3.5 text-left flex items-start gap-3 transition-colors border-b border-stone-200/90 cursor-pointer ${
+              activeChannel === "grievance"
+                ? "bg-rose-500/10 border-l-4 border-rose-600"
+                : "hover:bg-stone-50 border-l-4 border-transparent bg-stone-50/30"
+            }`}
+          >
+            <div className="w-9 h-9 rounded-2xl bg-rose-50 border border-rose-200 text-rose-700 flex items-center justify-center shrink-0 shadow-2xs">
+              <MessageSquareWarning className="w-4 h-4 text-rose-600" />
+            </div>
+            <div className="flex-1 min-w-0">
+              <div className="flex items-center justify-between mb-0.5">
+                <p className="text-xs font-bold text-stone-900 truncate flex items-center gap-1.5">
+                  <span>Alumni Office</span>
+                  <span className="text-[10px] font-mono px-1.5 py-0.2 rounded-full bg-rose-100 text-rose-800 font-semibold border border-rose-200/70">
+                    Grievance
+                  </span>
+                </p>
+              </div>
+              <p className="text-[11px] text-stone-500 truncate">
+                Formal escalated support channel
+              </p>
+              <p className="text-[10px] text-rose-700/80 truncate mt-0.5 font-medium">
+                1 active ticket at a time &rarr;
+              </p>
+            </div>
+          </button>
+
           <div className="flex-1 overflow-y-auto divide-y divide-stone-100">
             {filteredMentees.length > 0 ? (
               filteredMentees.map((mentee) => {
-                const isSelected = !isBroadcastMode && selectedMentee?.mentorshipId === mentee.mentorshipId;
+                const isSelected =
+                  activeChannel === "mentee" &&
+                  selectedMentee?.mentorshipId === mentee.mentorshipId;
                 const initials = mentee.name
                   .split(" ")
                   .map((n) => n[0])
@@ -641,7 +766,7 @@ export function MentorChatWorkspace({
                     type="button"
                     onClick={() => {
                       setSelectedMentee(mentee);
-                      setIsBroadcastMode(false);
+                      setActiveChannel("mentee");
                     }}
                     className={`w-full p-3.5 text-left flex items-start gap-3 transition-colors ${
                       isSelected
@@ -688,9 +813,16 @@ export function MentorChatWorkspace({
           </div>
         </aside>
 
-        {/* Right Pane: Active Chat Room or Broadcast Feed */}
+        {/* Right Pane: Active Chat Room, Broadcast Feed, Officer Announcements, or Formal Grievance */}
         <section className="flex-1 flex flex-col bg-stone-50/70 overflow-hidden">
-          {isBroadcastMode ? (
+          {activeChannel === "officer_announcements" ? (
+            <OfficerAnnouncementsPanel
+              initialBroadcasts={officerBroadcasts}
+              onBroadcastsChange={setOfficerBroadcasts}
+            />
+          ) : activeChannel === "grievance" ? (
+            <FormalGrievancePanel />
+          ) : activeChannel === "broadcast" ? (
             <MentorBroadcastFeed
               mentorId={currentUserId}
               activeMenteesCount={initialMentees.length}

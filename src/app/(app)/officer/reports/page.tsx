@@ -1,4 +1,5 @@
 import React from "react";
+import { redirect } from "next/navigation";
 import { getAuditReportsData } from "@/actions/officer";
 import { AuditReports } from "../_components/audit-reports";
 import { FileText } from "lucide-react";
@@ -11,6 +12,9 @@ export const metadata = {
 
 export default async function ReportsPage() {
   const res = await getAuditReportsData();
+  if (!res.success && (res.errorCode === "UNAUTHORIZED" || res.errorCode === "FORBIDDEN")) {
+    redirect("/api/v1/auth/clear-session?next=%2Fofficer%2Freports");
+  }
   const stats = res.stats || {
     activePairings: 0,
     completedPairings: 0,
@@ -35,6 +39,12 @@ export default async function ReportsPage() {
           Review institutional KPIs, track accreditation milestones, and export privacy-preserving compliance audit logs (Invariant 2).
         </p>
       </div>
+
+      {!res.success ? (
+        <div className="p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-medium">
+          {res.error || "Unable to load accreditation analytics and audit logs right now. Please refresh to retry."}
+        </div>
+      ) : null}
 
       <AuditReports initialStats={stats} initialLogs={logs} />
     </div>

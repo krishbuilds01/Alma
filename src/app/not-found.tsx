@@ -45,11 +45,11 @@ export default function NotFound() {
           </Link>
 
           <Link
-            href="/student/mentors"
+            href="/"
             prefetch={true}
             className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 text-sm font-semibold shadow-2xs transition-all active:scale-[0.98] focus-visible:ring-2 focus-visible:ring-primary-600 focus-visible:outline-none"
           >
-            <span>Browse Mentors</span>
+            <span>Return Home</span>
             <ArrowRight className="w-4 h-4 text-slate-400" />
           </Link>
         </div>

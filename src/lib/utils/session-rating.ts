@@ -32,7 +32,8 @@ export function evaluateSessionRatingWindow(params: {
   nowMs?: number;
 }): SessionRatingWindowResult {
   const now = params.nowMs ?? Date.now();
-  const deadlineMs = params.endTimeMs + SESSION_RATING_WINDOW_MS;
+  const safeEndTimeMs = Number.isFinite(params.endTimeMs) ? params.endTimeMs : now;
+  const deadlineMs = safeEndTimeMs + SESSION_RATING_WINDOW_MS;
   const deadlineIso = new Date(deadlineMs).toISOString();
   const remainingMs = Math.max(0, deadlineMs - now);
 
@@ -44,7 +45,7 @@ export function evaluateSessionRatingWindow(params: {
     return { status: "cancelled", deadlineMs, deadlineIso, remainingMs: 0 };
   }
 
-  const hasEnded = params.sessionStatus === "completed" || now >= params.endTimeMs;
+  const hasEnded = params.sessionStatus === "completed" || now >= safeEndTimeMs;
   if (!hasEnded) {
     return { status: "upcoming", deadlineMs, deadlineIso, remainingMs };
   }

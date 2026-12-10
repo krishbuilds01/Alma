@@ -20,6 +20,7 @@ import {
   Compass,
   Users,
   Lock,
+  Mail,
 } from "lucide-react";
 import {
   getMentorPublicProfile,
@@ -52,6 +53,14 @@ interface MentorPublicProfileModalProps {
   onClose: () => void;
   mentor: Mentor | null;
   onRequestSent?: (mentorId: string) => void;
+  viewerMode?: "student" | "officer";
+  prefetchedProfile?: MentorPublicProfileViewData | null;
+  officerMeta?: {
+    email?: string;
+    verificationStatus?: string;
+    isVerified?: boolean;
+    pausedByOfficerReason?: string | null;
+  };
 }
 
 export function MentorPublicProfileModal({
@@ -59,6 +68,9 @@ export function MentorPublicProfileModal({
   onClose,
   mentor,
   onRequestSent,
+  viewerMode = "student",
+  prefetchedProfile,
+  officerMeta,
 }: MentorPublicProfileModalProps) {
   const [profile, setProfile] = useState<MentorPublicProfileViewData | null>(null);
   const [loading, setLoading] = useState<boolean>(false);
@@ -85,10 +97,17 @@ export function MentorPublicProfileModal({
     };
   }, [isOpen, onClose]);
 
-  // Fetch full public profile when mentor changes
+  // Fetch full public profile when mentor changes (skipped in officer mode when prefetched)
   useEffect(() => {
     if (!isOpen || !mentor) {
       setProfile(null);
+      return;
+    }
+
+    if (viewerMode === "officer") {
+      setProfile(prefetchedProfile ?? null);
+      setLoading(false);
+      setFetchError(null);
       return;
     }
 
@@ -132,7 +151,7 @@ export function MentorPublicProfileModal({
     return () => {
       isMounted = false;
     };
-  }, [isOpen, mentor]);
+  }, [isOpen, mentor, viewerMode, prefetchedProfile]);
 
   if (!isOpen || !mentor) return null;
 
@@ -165,6 +184,7 @@ export function MentorPublicProfileModal({
   };
 
   const handleSendRequest = () => {
+    if (isPending || isSent) return;
     setSendError(null);
     const trimmed = message.trim();
     if (!trimmed) {
@@ -173,22 +193,25 @@ export function MentorPublicProfileModal({
     }
 
     startTransition(async () => {
-      const result = await requestMentorship(mentor.mentorId, trimmed);
-      if (result.success) {
-        setIsSent(true);
-        // Clean up saved draft upon successful request dispatch
-        if (typeof window !== "undefined") {
-          try {
-            localStorage.removeItem(`alma_draft_intro_${mentor.mentorId || mentor.id}`);
-          } catch {
-            // Ignore
+      try {
+        const result = await requestMentorship(mentor.mentorId, trimmed);
+        if (result.success) {
+          setIsSent(true);
+          if (typeof window !== "undefined") {
+            try {
+              localStorage.removeItem(`alma_draft_intro_${mentor.mentorId || mentor.id}`);
+            } catch {
+              // Ignore
+            }
           }
+          if (onRequestSent) {
+            onRequestSent(mentor.mentorId);
+          }
+        } else {
+          setSendError(result.error || "Unable to send request. Please try again.");
         }
-        if (onRequestSent) {
-          onRequestSent(mentor.mentorId);
-        }
-      } else {
-        setSendError(result.error || "Unable to send request. Please try again.");
+      } catch {
+        setSendError("Network error while sending request. Please try again.");
       }
     });
   };
@@ -329,10 +352,17 @@ export function MentorPublicProfileModal({
                         <h2 className="text-xl sm:text-2xl font-bold font-heading text-stone-900 tracking-tight">
                           {displayName}
                         </h2>
-                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-blue-50 text-blue-600 border border-blue-200 text-xs font-semibold">
-                          <ShieldCheck className="w-3.5 h-3.5" />
-                          Verified Alumni Mentor
-                        </span>
+                        {viewerMode === "officer" && officerMeta && !officerMeta.isVerified ? (
+                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200 text-xs font-semibold capitalize">
+                            <Clock className="w-3.5 h-3.5" />
+                            Verification: {officerMeta.verificationStatus || "pending"}
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-blue-50 text-blue-600 border border-blue-200 text-xs font-semibold">
+                            <ShieldCheck className="w-3.5 h-3.5" />
+                            Verified Alumni Mentor
+                          </span>
+                        )}
                       </div>
                       <p className="text-xs sm:text-sm text-stone-600 mt-1 font-medium flex items-center gap-1.5 flex-wrap">
                         <span>{profile?.jobTitle || mentor.jobTitle}</span>
@@ -352,25 +382,41 @@ export function MentorPublicProfileModal({
                           {profile?.graduationYear || 2020}
                         </span>
                       </p>
+                      {viewerMode === "officer" && officerMeta?.email && (
+                        <p className="text-xs text-stone-600 mt-1.5 inline-flex items-center gap-1.5 bg-stone-100/80 border border-stone-200/80 px-2.5 py-1 rounded-lg font-medium">
+                          <Mail className="w-3.5 h-3.5 text-stone-500" />
+                          <span>{officerMeta.email}</span>
+                        </p>
+                      )}
                     </div>
 
                     {/* Quick Stat Badges on Right */}
                     <div className="flex items-center gap-2.5 self-start sm:self-center flex-wrap">
-                      {/* Match Score Badge */}
-                      <div className="px-3.5 py-2 rounded-xl bg-blue-50 border border-blue-200 flex items-center gap-1.5 text-blue-600 font-bold text-xs shadow-2xs">
-                        <Sparkles className="w-3.5 h-3.5" />
-                        <span>+{mentor.matchScore}% Match</span>
-                      </div>
+                      {/* Match Score Badge (Student Discovery Only) */}
+                      {viewerMode !== "officer" && (
+                        <div className="px-3.5 py-2 rounded-xl bg-blue-50 border border-blue-200 flex items-center gap-1.5 text-blue-600 font-bold text-xs shadow-2xs">
+                          <Sparkles className="w-3.5 h-3.5" />
+                          <span>
+                            Score: {(mentor.matchScore <= 1 ? mentor.matchScore : mentor.matchScore / 100).toFixed(2)}
+                          </span>
+                        </div>
+                      )}
 
                       {/* Capacity Indicator */}
                       <div className="px-3.5 py-2 rounded-xl bg-white border border-stone-200 flex items-center gap-2 text-xs font-medium text-stone-700 shadow-2xs">
                         <span
                           className={`w-2 h-2 rounded-full ${
-                            isAtCapacity ? "bg-stone-300" : "bg-emerald-500"
+                            profile?.capacity?.acceptingRequests === false
+                              ? "bg-rose-500"
+                              : isAtCapacity
+                              ? "bg-stone-300"
+                              : "bg-emerald-500"
                           }`}
                         />
                         <span>
-                          {isAtCapacity
+                          {profile?.capacity?.acceptingRequests === false
+                            ? "Intake Stopped"
+                            : isAtCapacity
                             ? "At Capacity"
                             : `${remainingSpots} spot${
                                 remainingSpots !== 1 ? "s" : ""
@@ -383,35 +429,72 @@ export function MentorPublicProfileModal({
               </section>
 
               {/* =====================================================================
-                  2. MATCH RATIONALE CALLOUT CARD
+                  2. MATCH RATIONALE CALLOUT CARD (Student Discovery Only)
               ====================================================================== */}
-              <section className="bg-gradient-to-r from-blue-50/80 via-white to-blue-50/50 border border-blue-200/90 rounded-2xl p-4.5 sm:p-5 flex items-start gap-3.5 shadow-2xs">
-                <div className="w-8 h-8 rounded-xl bg-blue-600 text-white flex items-center justify-center shrink-0 shadow-xs">
-                  <Sparkles className="w-4 h-4" />
-                </div>
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center justify-between gap-2 flex-wrap">
-                    <h3 className="text-xs font-bold uppercase tracking-wider text-blue-900">
-                      Why this match was recommended
-                    </h3>
-                    <span className="text-[11px] font-semibold text-blue-700 bg-blue-100/70 px-2 py-0.5 rounded-full">
-                      Affinity: {mentor.matchScore}%
-                    </span>
+              {viewerMode !== "officer" && (
+                <section className="bg-gradient-to-r from-blue-50/80 via-white to-blue-50/50 border border-blue-200/90 rounded-2xl p-4.5 sm:p-5 flex items-start gap-3.5 shadow-2xs">
+                  <div className="w-8 h-8 rounded-xl bg-blue-600 text-white flex items-center justify-center shrink-0 shadow-xs">
+                    <Sparkles className="w-4 h-4" />
                   </div>
-                  <p className="text-xs sm:text-sm text-stone-700 font-normal mt-1 leading-relaxed">
-                    {mentor.matchRationale}
-                  </p>
-                </div>
-              </section>
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <h3 className="text-xs font-bold uppercase tracking-wider text-blue-900">
+                        Why this match was recommended
+                      </h3>
+                      <span className="text-[11px] font-semibold text-blue-700 bg-blue-100/70 px-2 py-0.5 rounded-full">
+                        Hybrid Score: {(mentor.matchScore <= 1 ? mentor.matchScore : mentor.matchScore / 100).toFixed(2)}
+                      </span>
+                    </div>
+                    <p className="text-xs sm:text-sm text-stone-700 font-normal mt-1 leading-relaxed">
+                      {mentor.matchRationale}
+                    </p>
+                  </div>
+                </section>
+              )}
 
               {/* =====================================================================
                   3. MAIN CONTENT TWO-COLUMN GRID
               ====================================================================== */}
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-                {/* LEFT COLUMN (8 COLS): REQUEST BOX FIRST, THEN BIO, AREAS, EXPERIENCE */}
+                {/* LEFT COLUMN (8 COLS): REQUEST BOX OR OFFICER OVERVIEW, THEN BIO, AREAS, EXPERIENCE */}
                 <div className="lg:col-span-8 space-y-6">
-                  {/* POSITION 1: Request Mentorship Intro Box (Prominently at the top) */}
-                  <section className="bg-white rounded-2xl border border-stone-200/90 p-5 sm:p-6 shadow-xs">
+                  {viewerMode === "officer" ? (
+                    <section className="bg-white rounded-2xl border border-stone-200/90 p-5 sm:p-6 shadow-xs space-y-3">
+                      <div className="flex items-center justify-between gap-3 flex-wrap">
+                        <h3 className="font-heading font-bold text-stone-900 text-sm sm:text-base flex items-center gap-2">
+                          <ShieldCheck className="w-4 h-4 text-primary-600" />
+                          <span>Officer Governance &amp; Capacity Overview</span>
+                        </h3>
+                        <span className="text-xs font-semibold text-stone-700 bg-stone-100 px-2.5 py-1 rounded-lg border border-stone-200/70">
+                          {profile?.capacity?.activeMentees ?? 0} / {profile?.capacity?.maxMentees ?? 3} Active Mentees
+                        </span>
+                      </div>
+
+                      {officerMeta?.pausedByOfficerReason ? (
+                        <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800 space-y-1">
+                          <p className="font-bold uppercase tracking-wider text-[10px] text-rose-900">
+                            Intake Stopped by Alumni Officer
+                          </p>
+                          <p>{officerMeta.pausedByOfficerReason}</p>
+                        </div>
+                      ) : (
+                        <p className="text-xs text-stone-600">
+                          Intake status:{" "}
+                          <strong className="text-stone-900">
+                            {profile?.capacity?.acceptingRequests !== false
+                              ? "Accepting New Mentees"
+                              : "Paused by Mentor"}
+                          </strong>{" "}
+                          &bull; Verification:{" "}
+                          <strong className="capitalize text-stone-900">
+                            {officerMeta?.verificationStatus || "verified"}
+                          </strong>
+                        </p>
+                      )}
+                    </section>
+                  ) : (
+                    /* POSITION 1: Request Mentorship Intro Box (Prominently at the top) */
+                    <section className="bg-white rounded-2xl border border-stone-200/90 p-5 sm:p-6 shadow-xs">
                     <div className="flex items-start justify-between gap-3 mb-3">
                       <div>
                         <h3 className="font-heading font-bold text-stone-900 text-sm sm:text-base flex items-center gap-1.5">
@@ -521,7 +604,8 @@ export function MentorPublicProfileModal({
                         </div>
                       </div>
                     )}
-                  </section>
+                    </section>
+                  )}
 
                   {/* POSITION 2: About & Mentorship Philosophy (Directly below Request Mentorship) */}
                   <section className="bg-white rounded-2xl border border-stone-200/80 p-5 sm:p-6 shadow-xs">
@@ -690,11 +774,11 @@ export function MentorPublicProfileModal({
                                 <h4 className="text-xs font-bold text-stone-900">
                                   {item.title}
                                 </h4>
-                                {item.link && (
+                                {item.link && /^https?:\/\//i.test(item.link) && (
                                   <a
                                     href={item.link}
                                     target="_blank"
-                                    rel="noreferrer"
+                                    rel="noopener noreferrer"
                                     className="text-blue-600 hover:text-blue-700 transition-colors p-0.5"
                                     title="Open external link"
                                   >
@@ -768,7 +852,7 @@ export function MentorPublicProfileModal({
                       <div className="p-3 bg-stone-50 rounded-xl border border-stone-200/70 text-center">
                         <Users className="w-4 h-4 text-blue-600 mx-auto mb-1" />
                         <span className="block text-base font-bold text-stone-900">
-                          {profile?.totalMentees ?? 6}
+                          {profile?.totalMentees ?? 0}
                         </span>
                         <span className="text-[10px] text-stone-500 font-medium">
                           Mentees Guided
@@ -778,7 +862,7 @@ export function MentorPublicProfileModal({
                       <div className="p-3 bg-stone-50 rounded-xl border border-stone-200/70 text-center">
                         <Award className="w-4 h-4 text-emerald-600 mx-auto mb-1" />
                         <span className="block text-base font-bold text-stone-900">
-                          {profile?.sessionsCompleted ?? 18}
+                          {profile?.sessionsCompleted ?? 0}
                         </span>
                         <span className="text-[10px] text-stone-500 font-medium">
                           Sessions Done
@@ -792,13 +876,13 @@ export function MentorPublicProfileModal({
                     </p>
                   </section>
 
-                  {/* Invariant 2 Privacy Notice */}
+                  {/* Governance / Invariant 2 Privacy Notice */}
                   <section className="p-4 bg-blue-50/50 rounded-2xl border border-blue-200/60 flex items-start gap-2.5 text-[11px] text-stone-600">
                     <Lock className="w-4 h-4 text-blue-600 shrink-0 mt-0.5" />
                     <span>
-                      Alumni contact info is shielded by Alma to prevent unsolicited
-                      outreach. All messaging and scheduled sessions occur within
-                      platform channels.
+                      {viewerMode === "officer"
+                        ? "Officer Oversight View: Mentor verification status, capacity limits, and pause holds are governed under institutional mentorship policy."
+                        : "Alumni contact info is shielded by Alma to prevent unsolicited outreach. All messaging and scheduled sessions occur within platform channels."}
                     </span>
                   </section>
                 </div>

@@ -31,6 +31,7 @@ A complete technical walkthrough of how **Pusher WebSockets**, **1-on-1 Mentorsh
 | **Channel Auth API** | [`src/app/api/pusher/auth/route.ts`](../src/app/api/pusher/auth/route.ts) | Verifies JWT + active `Mentorship` before authorizing `private-chat-<id>` |
 | **Chat Actions** | [`src/actions/chat.ts`](../src/actions/chat.ts) | Upload, send, fetch, edit, delete messages & shared notes |
 | **Broadcast Actions** | [`src/actions/broadcast.ts`](../src/actions/broadcast.ts) | Publish broadcasts/polls, serialize feed, atomic poll voting, close/delete |
+| **Polling & Sync Helpers** | [`src/lib/utils/realtime-sync.ts`](../src/lib/utils/realtime-sync.ts) | `areBroadcastListsEqual()` and `mergePolledMessages()` fallback reconciliation |
 | **Edit Governance** | [`src/lib/chat-governance.ts`](../src/lib/chat-governance.ts) | Enforces `NEXT_PUBLIC_CHAT_MESSAGE_EDIT_WINDOW_MINUTES` (default `15` min) |
 | **Attachments & Crop** | [`src/lib/cloudinary.ts`](../src/lib/cloudinary.ts), [`src/lib/chat-attachments.ts`](../src/lib/chat-attachments.ts), [`src/lib/client-image-compression.ts`](../src/lib/client-image-compression.ts), [`chat-image-crop-modal.tsx`](../src/components/shared/chat-image-crop-modal.tsx) | Client image crop/compression, Cloudinary uploads, MIME badges, download URL helpers |
 | **Download Proxy** | [`src/app/api/v1/chat/download/route.ts`](../src/app/api/v1/chat/download/route.ts) | Server-signed Cloudinary download/preview proxy bypassing PDF/ZIP ACL blocks |
@@ -145,6 +146,7 @@ sequenceDiagram
 5. **Reconciliation & Deduplication**:
    - The sender swaps `temp-...` for the authoritative server `Message`.
    - Incoming `new-message` Pusher events check `if (prev.some((m) => m.id === incoming.id))` so the sender never renders a duplicate bubble.
+   - Background fallback polling (`3.5s` offline / `12s` connected) uses `mergePolledMessages()` ([`src/lib/utils/realtime-sync.ts`](../src/lib/utils/realtime-sync.ts)) to sync edits and deletions when offline while preserving in-flight `temp-...` attachments.
    - If the upload or DB save fails, the optimistic bubble is rolled back cleanly.
 
 #### Step 4: Viewing & Downloading Attachments
@@ -197,7 +199,7 @@ sequenceDiagram
    - `serializeBroadcast()` computes per-option counts, percentages (`Math.round((count / totalVotes) * 100)`), and `userVotedOptionIds`.
    - Voter identities (`votersByOption`) are populated **only** for the mentor or when `poll.showVotersToMentees === true`.
 2. **Creating Announcements & Polls (`createBroadcastAction`, [`src/actions/broadcast.ts`](../src/actions/broadcast.ts))**:
-   - Mentors toggle Broadcast mode inside `MentorChatWorkspace` → `MentorBroadcastFeed` ([`mentor-broadcast-feed.tsx`](../src/app/(app)/mentor/chat/_components/mentor-broadcast-feed.tsx)), where they can post text announcements or open `CreatePollModal` (2 to 8 options, single/multi-choice toggle, voter visibility toggle).
+   - Mentors toggle Broadcast mode inside `MentorChatWorkspace` → `MentorBroadcastFeed` ([`mentor-broadcast-feed.tsx`](../src/app/(app)/mentor/chat/_components/mentor-broadcast-feed.tsx)), where they can post text announcements or open `CreatePollModal` (2 to 8 options, single/multi-choice toggle, voter visibility toggle; `CreatePollModal` isolates its form-reset effect to `isOpen` transitions so background polling never clears typed inputs).
    - Server writes the `Broadcast` doc, records a `MENTOR_BROADCAST_CREATED` `AuditLog` entry, and triggers **`new-broadcast`** on `mentor-broadcast-${mentorId}`.
 3. **Concurrency-Safe Atomic Voting (`votePollAction`, [`src/actions/broadcast.ts`](../src/actions/broadcast.ts))**:
    - Confirms caller is an active mentee of `broadcastDoc.mentorId` and `!broadcastDoc.poll.isClosed`.
@@ -208,4 +210,4 @@ sequenceDiagram
    - Reloads the document, serializes fresh totals, and triggers **`poll-updated`** so `MentorBroadcastFeed` and every `StudentBroadcastFeed` update live.
 4. **Closing & Deleting (`closePollAction`, `deleteBroadcastAction`)**:
    - Owning mentor can lock voting (`poll.isClosed = true` → triggers **`poll-closed`**) or permanently remove a broadcast (`Broadcast.findByIdAndDelete` → triggers **`broadcast-deleted`**).
-   - Both `MentorBroadcastFeed` and `StudentBroadcastFeed` also run a `10s` polling fallback interval to guarantee eventual consistency even if a client's WebSocket drops.
+   - Both `MentorBroadcastFeed` and `StudentBroadcastFeed` also run a `10s` polling fallback interval guarded by `areBroadcastListsEqual()` so unchanged polls avoid unnecessary re-renders while staying eventually consistent if a client's WebSocket drops.

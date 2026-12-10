@@ -1,12 +1,15 @@
 import React from "react";
-import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
-import { verifyAccess } from "@/lib/app-tokens";
-import { connectDB } from "@/lib/db";
+import { isOfficerRole } from "@/lib/token-verify";
+import { connectDB, toPlainDatabaseError } from "@/lib/db";
+import { verifySessionUser } from "@/lib/dal";
 import { User } from "@/lib/models/User";
 import { VerificationRequest } from "@/lib/models/Verification";
 import { Mentorship, Session } from "@/lib/models/Mentorship";
+import { Grievance } from "@/lib/models/Grievance";
+import { SupportTicket } from "@/lib/models/AdminOps";
 import { OfficerHeader } from "./_components/officer-header";
+import { OfficerForcePasswordGate } from "./_components/officer-force-password-gate";
 
 
 export default async function OfficerLayout({
@@ -14,63 +17,73 @@ export default async function OfficerLayout({
 }: {
   children: React.ReactNode;
 }) {
-  let officerName = "Officer";
-  let avatarUrl: string | undefined;
+  const session = await verifySessionUser();
+  if (!session || !isOfficerRole(session.role)) {
+    redirect("/api/v1/auth/clear-session?next=%2Fofficer");
+  }
+
+  if (session.mustChangePassword) {
+    return (
+      <OfficerForcePasswordGate
+        officerName={session.name}
+        officerEmail={session.email}
+      />
+    );
+  }
+
+  const officerName = session.name || "Officer";
   let pendingVerificationsCount = 0;
   let stalledMentorshipsCount = 0;
+  let unresolvedGrievancesCount = 0;
+  let unreadSupportCount = 0;
 
+  let avatarUrl: string | undefined;
   try {
-    const cookieStore = await cookies();
-    const token = cookieStore.get("access_token")?.value;
-
-    if (!token) {
-      redirect("/login");
-    }
-
-    const payload = await verifyAccess(token);
-    if (!payload?.sub) {
-      cookieStore.delete("access_token");
-      cookieStore.delete("refresh_token");
-      cookieStore.delete("better-auth.session_token");
-      redirect("/login");
-    }
-
-    // Role-based gatekeeper
-    if (payload.role !== "alumni_relations_officer" && payload.role !== "administrator") {
-      if (
-        payload.role === "alumni" ||
-        payload.role === "mentor" ||
-        payload.role === "alumni_mentor"
-      ) {
-        redirect("/mentor/dashboard");
-      } else {
-        redirect("/student/dashboard");
-      }
-    }
-
     await connectDB();
+    const user = session.user as { avatarUrl?: string; institutionId?: string };
+    const institutionId = session.institutionId || "INST-001";
+    const tenantIds =
+      institutionId === "INST-001"
+        ? ["INST-001", "Lovely Professional University"]
+        : [institutionId];
+    const scopedUsers = await User.find(
+      institutionId === "INST-001"
+        ? {
+            $or: [
+              { institutionId: { $in: tenantIds } },
+              { institutionId: { $exists: false } },
+              { institutionId: null },
+            ],
+          }
+        : { institutionId: { $in: tenantIds } }
+    )
+      .select("_id")
+      .lean();
+    const scopedUserIds = scopedUsers.map((u) => u._id);
 
-    const [user, pendingCount, activeMentorships] = await Promise.all([
-      User.findById(payload.sub).lean(),
-      VerificationRequest.countDocuments({
-        status: "pending",
-      }),
-      Mentorship.find({ status: "active" }).select("_id createdAt mentorId studentId").lean(),
-    ]);
+    const [pendingCount, activeMentorships, openGrievancesCount, supportUnreadCount] =
+      await Promise.all([
+        VerificationRequest.countDocuments({
+          institutionId: { $in: tenantIds },
+          status: "pending",
+        }),
+        Mentorship.find({ mentorId: { $in: scopedUserIds }, status: "active" })
+          .select("_id createdAt mentorId studentId")
+          .lean(),
+        Grievance.countDocuments({
+          institutionId: { $in: tenantIds },
+          status: { $ne: "resolved" },
+        }),
+        SupportTicket.countDocuments({
+          officerId: session.userId,
+          unreadByOfficer: { $gt: 0 },
+        }),
+      ]);
 
-    if (!user) {
-      cookieStore.delete("access_token");
-      cookieStore.delete("refresh_token");
-      cookieStore.delete("better-auth.session_token");
-      redirect("/login");
-    }
-
-    if (user) {
-      officerName = user.name || (user.email ? user.email.split("@")[0] : "Officer");
-      avatarUrl = user.avatarUrl;
-    }
-
+    avatarUrl = user.avatarUrl;
     pendingVerificationsCount = pendingCount;
+    unresolvedGrievancesCount = openGrievancesCount;
+    unreadSupportCount = supportUnreadCount;
 
     // Calculate stalled count (>= 14 days inactive) with parallel index-covered queries
     const now = Date.now();
@@ -95,10 +108,7 @@ export default async function OfficerLayout({
       }
     });
   } catch (err) {
-    if (err && typeof err === "object" && "digest" in err) {
-      throw err;
-    }
-    redirect("/login");
+    throw toPlainDatabaseError(err);
   }
 
   return (
@@ -106,11 +116,13 @@ export default async function OfficerLayout({
       <OfficerHeader
         user={{
           name: officerName,
-          role: "alumni_relations_officer",
+          role: session.role,
           avatarUrl,
         }}
         pendingVerificationsCount={pendingVerificationsCount}
         stalledMentorshipsCount={stalledMentorshipsCount}
+        unresolvedGrievancesCount={unresolvedGrievancesCount}
+        unreadSupportCount={unreadSupportCount}
       />
       <main className="flex-1 py-8 px-4 sm:px-6">{children}</main>
     </div>

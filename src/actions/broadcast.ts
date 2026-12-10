@@ -1,15 +1,16 @@
 "use server";
 
-import { cookies } from "next/headers";
 import { revalidatePath } from "next/cache";
 import mongoose from "mongoose";
-import { verifyAccess } from "@/lib/app-tokens";
 import { connectDB } from "@/lib/db";
+import { verifySessionUser } from "@/lib/dal";
 import { Broadcast, IBroadcast } from "@/lib/models/Broadcast";
 import { Mentorship } from "@/lib/models/Mentorship";
 import { User, StudentProfile, MentorProfile } from "@/lib/models/User";
 import { AuditLog } from "@/lib/models/Analytics";
 import { broadcastToMentorChannel } from "@/lib/pusher-server";
+import { isMentorRole, isStudentRole } from "@/lib/token-verify";
+import { acquireMentorLock, releaseMentorLock } from "@/lib/redis";
 
 // ============================================================================
 // SERIALIZED DATA INTERFACES
@@ -65,21 +66,22 @@ export interface CreateBroadcastParams {
   };
 }
 
-async function getAuthenticatedUser(): Promise<{ userId: string; role?: string; institutionId?: string } | null> {
-  try {
-    const cookieStore = await cookies();
-    const token = cookieStore.get("access_token")?.value;
-    if (!token) return null;
-    const payload = await verifyAccess(token);
-    if (!payload?.sub) return null;
-    return {
-      userId: payload.sub,
-      role: (payload as { role?: string }).role,
-      institutionId: (payload as { institutionId?: string }).institutionId || "INST-001",
-    };
-  } catch {
-    return null;
-  }
+async function getAuthenticatedUser(): Promise<{
+  userId: string;
+  role: string;
+  institutionId: string;
+  isVerified: boolean;
+  verificationStatus: string;
+} | null> {
+  const session = await verifySessionUser();
+  if (!session) return null;
+  return {
+    userId: session.userId,
+    role: session.role,
+    institutionId: session.institutionId,
+    isVerified: session.isVerified,
+    verificationStatus: session.verificationStatus,
+  };
 }
 
 /**
@@ -218,6 +220,12 @@ export async function createBroadcastAction(
     if (!auth) {
       return { success: false, error: "Authentication required to publish broadcasts." };
     }
+    if (!isMentorRole(auth.role)) {
+      return { success: false, error: "Forbidden: Only alumni mentors can publish broadcasts." };
+    }
+    if (!auth.isVerified || auth.verificationStatus !== "verified") {
+      return { success: false, error: "Forbidden: Verified mentor status is required to publish broadcasts." };
+    }
 
     const mentorId = auth.userId;
     const trimmedContent = params.content?.trim() || "";
@@ -347,10 +355,13 @@ export async function fetchBroadcastsAction(
     }
 
     const currentUserId = auth.userId;
-    const isMentor = currentUserId === mentorId;
+    const isMentor = currentUserId === mentorId && isMentorRole(auth.role);
 
-    // Security check: If caller is not the mentor, verify they are an active mentee of this mentor
+    // Security check: If caller is not the mentor, verify they are an active student mentee
     if (!isMentor) {
+      if (!isStudentRole(auth.role)) {
+        return { success: false, error: "Forbidden: Only the mentor or active student mentees can view broadcasts." };
+      }
       const activeMentorship = await Mentorship.findOne({
         mentorId,
         studentId: currentUserId,
@@ -405,6 +416,9 @@ export async function votePollAction(
     const auth = await getAuthenticatedUser();
     if (!auth) {
       return { success: false, error: "Authentication required to vote." };
+    }
+    if (!isStudentRole(auth.role)) {
+      return { success: false, error: "Forbidden: Only active student mentees can vote in polls." };
     }
 
     const studentId = auth.userId;
@@ -467,27 +481,37 @@ export async function votePollAction(
       }
     }
 
-    // Concurrency-safe atomic updates:
-    // 1. Pull previous vote record
-    await Broadcast.updateOne(
-      { _id: broadcastId, "poll.isClosed": { $ne: true } },
-      { $pull: { "poll.votes": { studentId: new mongoose.Types.ObjectId(studentId) } } }
-    );
+    // Concurrency-safe updates serialized per (broadcast, student) vote
+    const voteLockKey = `poll:${broadcastId}:${studentId}`;
+    const lockToken = await acquireMentorLock(voteLockKey, studentId);
+    if (!lockToken) {
+      return { success: false, error: "Your vote is being processed. Please try again in a moment." };
+    }
 
-    // 2. If options remain selected, push updated vote record
-    if (updatedOptionIds.length > 0) {
+    try {
+      // 1. Pull previous vote record
       await Broadcast.updateOne(
         { _id: broadcastId, "poll.isClosed": { $ne: true } },
-        {
-          $push: {
-            "poll.votes": {
-              studentId: new mongoose.Types.ObjectId(studentId),
-              optionIds: updatedOptionIds,
-              votedAt: new Date(),
-            },
-          },
-        }
+        { $pull: { "poll.votes": { studentId: new mongoose.Types.ObjectId(studentId) } } }
       );
+
+      // 2. If options remain selected, push updated vote record
+      if (updatedOptionIds.length > 0) {
+        await Broadcast.updateOne(
+          { _id: broadcastId, "poll.isClosed": { $ne: true } },
+          {
+            $push: {
+              "poll.votes": {
+                studentId: new mongoose.Types.ObjectId(studentId),
+                optionIds: updatedOptionIds,
+                votedAt: new Date(),
+              },
+            },
+          }
+        );
+      }
+    } finally {
+      await releaseMentorLock(voteLockKey, lockToken).catch(() => {});
     }
 
     // 3. Fetch fresh document to serialize
@@ -537,6 +561,9 @@ export async function closePollAction(
     if (!auth) {
       return { success: false, error: "Authentication required." };
     }
+    if (!isMentorRole(auth.role) || !auth.isVerified || auth.verificationStatus !== "verified") {
+      return { success: false, error: "Forbidden: Only verified mentors can close polls." };
+    }
 
     if (!broadcastId || !mongoose.Types.ObjectId.isValid(broadcastId)) {
       return { success: false, error: "Invalid broadcast ID." };
@@ -580,6 +607,9 @@ export async function deleteBroadcastAction(
     const auth = await getAuthenticatedUser();
     if (!auth) {
       return { success: false, error: "Authentication required." };
+    }
+    if (!isMentorRole(auth.role) || !auth.isVerified || auth.verificationStatus !== "verified") {
+      return { success: false, error: "Forbidden: Only verified mentors can delete broadcasts." };
     }
 
     if (!broadcastId || !mongoose.Types.ObjectId.isValid(broadcastId)) {

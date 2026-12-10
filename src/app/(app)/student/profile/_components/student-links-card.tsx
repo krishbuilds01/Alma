@@ -8,6 +8,7 @@ import {
   Trash2,
   ExternalLink,
   X,
+  AlertCircle,
 } from "lucide-react";
 import {
   addStudentSocialLink,
@@ -43,6 +44,22 @@ export function StudentLinksCard({
   const [socialLinks, setSocialLinks] = useState(initialSocialLinks);
   const [otherLinks, setOtherLinks] = useState(initialOtherLinks);
   const [isPending, startTransition] = useTransition();
+  const [linkError, setLinkError] = useState<string | null>(null);
+
+  const normalizeSafeHttpUrl = (rawUrl: string): string | null => {
+    const trimmed = rawUrl.trim();
+    if (!trimmed) return null;
+    const candidate = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+    try {
+      const parsed = new URL(candidate);
+      if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+      return parsed.toString();
+    } catch {
+      return null;
+    }
+  };
+
+  const isSafeHttpUrl = (rawUrl: string): boolean => normalizeSafeHttpUrl(rawUrl) !== null;
 
   // Modals state
   const [showSocialModal, setShowSocialModal] = useState(false);
@@ -63,6 +80,8 @@ export function StudentLinksCard({
 
   // Handlers
   const handleSaveLeetCode = () => {
+    setLinkError(null);
+    const previous = codingProfiles;
     const updated = codingProfiles.map((c) =>
       c.platform.toLowerCase() === "leetcode"
         ? { ...c, username: leetCodeUsername.trim(), synced: true }
@@ -75,39 +94,80 @@ export function StudentLinksCard({
     setShowLeetCodeModal(false);
 
     startTransition(async () => {
-      await updateStudentCodingProfiles(updated);
+      try {
+        const res = await updateStudentCodingProfiles(updated);
+        if (res && "success" in res && !res.success) {
+          setCodingProfiles(previous);
+          setLinkError(res.error || "Failed to update LeetCode profile.");
+        }
+      } catch {
+        setCodingProfiles(previous);
+        setLinkError("Failed to update LeetCode profile. Please try again.");
+      }
     });
   };
 
   const handleAddSocial = (e: React.FormEvent) => {
     e.preventDefault();
     if (!socialUrl.trim()) return;
+    setLinkError(null);
     const platform = socialPlatform.trim() || "LinkedIn";
-    const url = socialUrl.trim().startsWith("http") ? socialUrl.trim() : `https://${socialUrl.trim()}`;
+    const url = normalizeSafeHttpUrl(socialUrl);
+    if (!url) {
+      setLinkError("Please enter a valid http:// or https:// URL.");
+      return;
+    }
+    const previous = socialLinks;
     const updated = [...socialLinks, { platform, url }];
     setSocialLinks(updated);
     setShowSocialModal(false);
     setSocialUrl("");
 
     startTransition(async () => {
-      await addStudentSocialLink(platform, url);
+      try {
+        const res = await addStudentSocialLink(platform, url);
+        if (res && "success" in res && !res.success) {
+          setSocialLinks(previous);
+          setLinkError(res.error || "Failed to save social link.");
+        }
+      } catch {
+        setSocialLinks(previous);
+        setLinkError("Failed to save social link. Please try again.");
+      }
     });
   };
 
   const handleDeleteSocial = (url: string) => {
+    setLinkError(null);
+    const previous = socialLinks;
     const updated = socialLinks.filter((l) => l.url !== url);
     setSocialLinks(updated);
 
     startTransition(async () => {
-      await removeStudentSocialLink(url);
+      try {
+        const res = await removeStudentSocialLink(url);
+        if (res && "success" in res && !res.success) {
+          setSocialLinks(previous);
+          setLinkError(res.error || "Failed to remove social link.");
+        }
+      } catch {
+        setSocialLinks(previous);
+        setLinkError("Failed to remove social link. Please try again.");
+      }
     });
   };
 
   const handleAddOther = (e: React.FormEvent) => {
     e.preventDefault();
     if (!otherUrl.trim()) return;
+    setLinkError(null);
     const title = otherTitle.trim() || "Website";
-    const url = otherUrl.trim().startsWith("http") ? otherUrl.trim() : `https://${otherUrl.trim()}`;
+    const url = normalizeSafeHttpUrl(otherUrl);
+    if (!url) {
+      setLinkError("Please enter a valid http:// or https:// URL.");
+      return;
+    }
+    const previous = otherLinks;
     const updated = [...otherLinks, { title, url }];
     setOtherLinks(updated);
     setShowOtherModal(false);
@@ -115,22 +175,57 @@ export function StudentLinksCard({
     setOtherUrl("");
 
     startTransition(async () => {
-      await addStudentOtherLink(title, url);
+      try {
+        const res = await addStudentOtherLink(title, url);
+        if (res && "success" in res && !res.success) {
+          setOtherLinks(previous);
+          setLinkError(res.error || "Failed to save link.");
+        }
+      } catch {
+        setOtherLinks(previous);
+        setLinkError("Failed to save link. Please try again.");
+      }
     });
   };
 
   const handleDeleteOther = (url: string) => {
+    setLinkError(null);
+    const previous = otherLinks;
     const updated = otherLinks.filter((l) => l.url !== url);
     setOtherLinks(updated);
 
     startTransition(async () => {
-      await removeStudentOtherLink(url);
+      try {
+        const res = await removeStudentOtherLink(url);
+        if (res && "success" in res && !res.success) {
+          setOtherLinks(previous);
+          setLinkError(res.error || "Failed to remove link.");
+        }
+      } catch {
+        setOtherLinks(previous);
+        setLinkError("Failed to remove link. Please try again.");
+      }
     });
   };
 
   return (
     <>
       <div className="bg-white rounded-2xl border border-stone-200/90 p-5 sm:p-6 shadow-xs space-y-5 text-stone-900">
+        {linkError && (
+          <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+              <span>{linkError}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setLinkError(null)}
+              className="text-rose-500 hover:text-rose-700"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
         {/* ===================================================================
             1. CODING PROFILES (MATCHING USER-PROVIDED SCREENSHOT)
         ==================================================================== */}
@@ -200,7 +295,7 @@ export function StudentLinksCard({
                   className="flex items-center justify-between p-2.5 rounded-xl bg-stone-50 border border-stone-200/80 text-xs text-stone-800"
                 >
                   <a
-                    href={link.url}
+                    href={isSafeHttpUrl(link.url) ? link.url : "#"}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="flex items-center gap-2 hover:text-blue-600 truncate max-w-[210px]"
@@ -271,7 +366,7 @@ export function StudentLinksCard({
                   className="flex items-center justify-between p-2.5 rounded-xl bg-stone-50 border border-stone-200/80 text-xs text-stone-800"
                 >
                   <a
-                    href={link.url}
+                    href={isSafeHttpUrl(link.url) ? link.url : "#"}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="flex items-center gap-2 hover:text-blue-600 truncate max-w-[210px]"

@@ -19,16 +19,17 @@ import {
   Users,
   ArrowRight,
   CheckCircle2,
-  Building2,
-  Award,
   Send,
   Loader2,
   AlertCircle,
   Clock,
-  Briefcase,
-  TrendingUp,
 } from "lucide-react";
 import { nudgeMentorship, decideVerification } from "@/actions/officer";
+import {
+  PairingParticipantChip,
+  ParticipantProfileModal,
+  type OfficerParticipantTarget,
+} from "./participant-profile-modal";
 
 export interface VerificationPreviewItem {
   id: string;
@@ -44,7 +45,9 @@ export interface VerificationPreviewItem {
 
 export interface PairingPreviewItem {
   id: string;
+  studentId: string;
   studentName: string;
+  mentorId: string;
   mentorName: string;
   daysInactive: number;
   health: "healthy" | "at_risk" | "stalled";
@@ -113,7 +116,6 @@ function formatAuditTime(timestampStr: string) {
 }
 
 export function OfficerDashboardView({
-  officer,
   metrics,
   momentumDistribution,
   capacityDistribution,
@@ -131,6 +133,9 @@ export function OfficerDashboardView({
   const [verificationsList, setVerificationsList] =
     useState<VerificationPreviewItem[]>(recentVerifications);
   const [pairingsList, setPairingsList] = useState<PairingPreviewItem[]>(recentPairings);
+  const [selectedParticipant, setSelectedParticipant] = useState<OfficerParticipantTarget | null>(
+    null
+  );
 
   const handleQuickNudge = async (pairing: PairingPreviewItem) => {
     setNudgingId(pairing.id);
@@ -177,13 +182,14 @@ export function OfficerDashboardView({
   };
 
   const totalMomentumPairs = momentumDistribution.reduce((acc, curr) => acc + curr.count, 0);
+  const stalledPairings = pairingsList.filter((p) => p.health === "stalled");
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 py-8 space-y-8">
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 py-5 space-y-4">
       {/* Toast Notification */}
       {feedback && (
         <div
-          className={`p-4 rounded-2xl border text-xs flex items-center justify-between transition-all animate-in fade-in ${
+          className={`px-4 py-3 rounded-2xl border text-xs flex items-center justify-between transition-all animate-in fade-in ${
             feedback.type === "success"
               ? "bg-emerald-50 border-emerald-200 text-emerald-800"
               : "bg-rose-50 border-rose-200 text-rose-800"
@@ -198,8 +204,9 @@ export function OfficerDashboardView({
             <span>{feedback.text}</span>
           </div>
           <button
+            type="button"
             onClick={() => setFeedback(null)}
-            className="text-[11px] font-semibold underline hover:no-underline ml-4"
+            className="text-[11px] font-semibold underline hover:no-underline ml-4 cursor-pointer"
           >
             Dismiss
           </button>
@@ -207,194 +214,272 @@ export function OfficerDashboardView({
       )}
 
       {/* =====================================================================
-          1. EXECUTIVE WELCOME BANNER (LIGHT BACKGROUND)
+          1. COMPACT PRIORITY SUMMARY STRIP (3 CORE BOXES)
       ====================================================================== */}
-      <section className="bg-white rounded-3xl border border-stone-200/90 p-6 sm:p-8 shadow-xs relative overflow-hidden">
-        {/* Subtle decorative texture & light ambient accent */}
-        <div className="absolute inset-0 bg-gradient-to-r from-stone-50/80 via-white to-amber-50/20 pointer-events-none" />
-        <div className="absolute inset-0 opacity-25 bg-[radial-gradient(#d6d3d1_1px,transparent_1px)] [background-size:16px_16px] pointer-events-none" />
-        <div className="absolute -top-16 -right-16 w-64 h-64 bg-primary-600/5 rounded-full blur-3xl pointer-events-none" />
-
-        <div className="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
-          <div className="space-y-2 max-w-2xl">
-            <div className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-stone-100 border border-stone-200/80 text-stone-700 text-xs font-semibold shadow-2xs">
-              <Building2 className="w-3.5 h-3.5 text-primary-600" />
-              <span>{officer.institutionName || "Apex Institute of Technology"}</span>
-              <span className="text-stone-300">&bull;</span>
-              <span className="text-stone-600 font-medium">Command Center</span>
-            </div>
-
-            <h1 className="text-2xl sm:text-3xl lg:text-4xl font-bold font-serif tracking-tight text-stone-900 leading-tight">
-              Executive Mentorship Command Center
-            </h1>
-
-            <p className="text-xs sm:text-sm text-stone-600 font-normal leading-relaxed">
-              Live monitoring of credential verification throughput, relationship health momentum, and institutional mentor saturation.
-            </p>
-          </div>
-
-          {/* Quick Metrics Badges (Light Themed) */}
-          <div className="flex items-center gap-3 shrink-0 flex-wrap">
-            <div className="px-5 py-3.5 rounded-2xl bg-amber-50/70 border border-amber-200/80 text-center shadow-2xs min-w-[125px]">
-              <span className="text-[10px] uppercase font-bold tracking-wider text-amber-800 block">
+      <section>
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <Link
+            href="/officer/verifications"
+            className="px-4 py-3.5 rounded-2xl bg-amber-50/70 hover:bg-amber-50 border border-amber-200/80 flex items-center justify-between gap-3 shadow-2xs transition-colors group"
+          >
+            <div className="min-w-0">
+              <span className="text-[11px] font-semibold text-amber-800 block">
                 Pending Verification
               </span>
-              <span className="text-2xl font-bold font-serif text-amber-900 mt-0.5 block">
-                {metrics.pendingVerifications}
+              <span className="text-[11px] text-amber-700/80 block mt-0.5 truncate">
+                {metrics.pendingVerifications === 0
+                  ? "Queue clear"
+                  : "Awaiting credential review"}
               </span>
             </div>
+            <span className="text-2xl font-bold font-serif text-amber-900 tabular-nums shrink-0 group-hover:translate-x-0.5 transition-transform">
+              {metrics.pendingVerifications}
+            </span>
+          </Link>
 
-            <div className="px-5 py-3.5 rounded-2xl bg-rose-50/70 border border-rose-200/80 text-center shadow-2xs min-w-[125px]">
-              <span className="text-[10px] uppercase font-bold tracking-wider text-rose-800 block">
+          <Link
+            href="/officer/momentum"
+            className="px-4 py-3.5 rounded-2xl bg-rose-50/70 hover:bg-rose-50 border border-rose-200/80 flex items-center justify-between gap-3 shadow-2xs transition-colors group"
+          >
+            <div className="min-w-0">
+              <span className="text-[11px] font-semibold text-rose-800 block">
                 Stalled Pairs
               </span>
-              <span className="text-2xl font-bold font-serif text-rose-900 mt-0.5 block">
-                {metrics.stalledMentorships}
+              <span className="text-[11px] text-rose-700/80 block mt-0.5 truncate">
+                {metrics.stalledMentorships === 0
+                  ? "All pairings active"
+                  : "14+ days without activity"}
               </span>
             </div>
+            <span className="text-2xl font-bold font-serif text-rose-900 tabular-nums shrink-0 group-hover:translate-x-0.5 transition-transform">
+              {metrics.stalledMentorships}
+            </span>
+          </Link>
 
-            <div className="px-5 py-3.5 rounded-2xl bg-stone-50 border border-stone-200/90 text-center shadow-2xs min-w-[125px]">
-              <span className="text-[10px] uppercase font-bold tracking-wider text-stone-600 block">
+          <Link
+            href="/officer/capacity"
+            className="px-4 py-3.5 rounded-2xl bg-white hover:bg-stone-50 border border-stone-200/90 flex items-center justify-between gap-3 shadow-2xs transition-colors group"
+          >
+            <div className="min-w-0">
+              <span className="text-[11px] font-semibold text-stone-700 block">
                 Mentor Saturation
               </span>
-              <span className="text-2xl font-bold font-serif text-stone-900 mt-0.5 block">
-                {metrics.mentorSaturationRate}%
+              <span className="text-[11px] text-stone-500 block mt-0.5 truncate">
+                {metrics.totalMentors} mentors tracked
               </span>
             </div>
-          </div>
+            <span className="text-2xl font-bold font-serif text-stone-900 tabular-nums shrink-0 group-hover:translate-x-0.5 transition-transform">
+              {metrics.mentorSaturationRate}%
+            </span>
+          </Link>
         </div>
       </section>
 
       {/* =====================================================================
-          2. TOP KPI CARDS (HIGH CONTRAST & PROFESSIONAL METRICS)
+          2. PRIORITY ACTION QUEUES (IMMEDIATE OFFICER INTERVENTION)
       ====================================================================== */}
-      <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        {/* Metric 1 */}
-        <div className="p-5 rounded-3xl bg-white border border-stone-200/90 shadow-xs space-y-2.5 hover:border-stone-300 transition-colors">
-          <div className="flex items-center justify-between text-xs font-semibold text-stone-600">
-            <span>Verified Alumni Mentors</span>
-            <span className="w-8 h-8 rounded-xl bg-emerald-50 text-emerald-700 border border-emerald-200 flex items-center justify-center">
-              <ShieldCheck className="w-4 h-4" />
-            </span>
-          </div>
-          <div className="flex items-baseline gap-2">
-            <span className="text-3xl font-bold font-serif text-stone-900">{metrics.verifiedAlumni}</span>
-            <span className="text-xs text-stone-500 font-medium">mentors enrolled</span>
-          </div>
-          <p className="text-[11px] text-stone-500 flex items-center gap-1.5">
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-            <span>Degrees &amp; credentials accredited</span>
-          </p>
-        </div>
-
-        {/* Metric 2 */}
-        <div className="p-5 rounded-3xl bg-white border border-stone-200/90 shadow-xs space-y-2.5 hover:border-stone-300 transition-colors">
-          <div className="flex items-center justify-between text-xs font-semibold text-stone-600">
-            <span>Active Relationships</span>
-            <span className="w-8 h-8 rounded-xl bg-amber-50 text-primary-600 border border-amber-200 flex items-center justify-center">
-              <Activity className="w-4 h-4" />
-            </span>
-          </div>
-          <div className="flex items-baseline gap-2">
-            <span className="text-3xl font-bold font-serif text-stone-900">{metrics.activeMentorships}</span>
-            <span className="text-xs text-stone-500 font-medium">active pairings</span>
-          </div>
-          <p className="text-[11px] text-stone-500">
-            {metrics.stalledMentorships > 0 ? (
-              <span className="text-rose-600 font-semibold flex items-center gap-1">
-                <span className="w-1.5 h-1.5 rounded-full bg-rose-500" />
-                <span>{metrics.stalledMentorships} relationship(s) stalled</span>
+      <section className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        {/* Left Action Box: Priority Pending Verifications */}
+        <div className="bg-white rounded-2xl border border-stone-200/90 p-4 sm:p-5 shadow-2xs space-y-3.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <span className="w-8 h-8 rounded-xl bg-amber-50 text-amber-800 border border-amber-200 flex items-center justify-center shrink-0">
+                <ShieldCheck className="w-4 h-4 text-amber-700" />
               </span>
-            ) : (
-              <span className="text-emerald-700 font-medium flex items-center gap-1">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                <span>100% active momentum</span>
-              </span>
-            )}
-          </p>
-        </div>
-
-        {/* Metric 3 */}
-        <div className="p-5 rounded-3xl bg-white border border-stone-200/90 shadow-xs space-y-2.5 hover:border-stone-300 transition-colors">
-          <div className="flex items-center justify-between text-xs font-semibold text-stone-600">
-            <span>Capacity Saturation</span>
-            <span className="w-8 h-8 rounded-xl bg-blue-50 text-blue-700 border border-blue-200 flex items-center justify-center">
-              <Users className="w-4 h-4" />
-            </span>
-          </div>
-          <div className="flex items-baseline gap-2">
-            <span className="text-3xl font-bold font-serif text-stone-900">{metrics.mentorSaturationRate}%</span>
-            <span className="text-xs text-stone-500 font-medium">capacity utilized</span>
-          </div>
-          <div className="space-y-1">
-            <div className="w-full bg-stone-100 rounded-full h-2 overflow-hidden">
-              <div
-                className={`h-full rounded-full transition-all duration-300 ${
-                  metrics.mentorSaturationRate > 85 ? "bg-rose-500" : metrics.mentorSaturationRate > 65 ? "bg-amber-500" : "bg-primary-600"
-                }`}
-                style={{ width: `${Math.min(100, metrics.mentorSaturationRate)}%` }}
-              />
+              <div className="min-w-0">
+                <h2 className="text-sm font-bold text-stone-900 truncate">
+                  Pending Verifications
+                </h2>
+                <p className="text-[11px] text-stone-500 truncate">
+                  {verificationsList.length} awaiting approval
+                </p>
+              </div>
             </div>
-            <p className="text-[10px] text-stone-400">Hard limit: Invariant 1 active</p>
+            <Link
+              href="/officer/verifications"
+              className="text-xs font-semibold text-primary-600 hover:underline flex items-center gap-1 shrink-0"
+            >
+              <span>View all</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </Link>
           </div>
+
+          {verificationsList.length === 0 ? (
+            <div className="px-4 py-3.5 rounded-xl border border-stone-200/70 bg-stone-50/70 flex items-center gap-2.5 text-xs text-stone-600">
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+              <span>All alumni credential verifications are reviewed.</span>
+            </div>
+          ) : (
+            <div className="space-y-2.5">
+              {verificationsList.slice(0, 3).map((v) => (
+                <div
+                  key={v.id}
+                  className="p-3 rounded-xl border border-stone-200/70 bg-stone-50/70 hover:bg-stone-50 transition-colors flex items-center justify-between gap-3"
+                >
+                  <div className="min-w-0 space-y-0.5">
+                    <p className="text-xs font-bold text-stone-900 truncate">{v.alumnusName}</p>
+                    <p className="text-[11px] text-stone-600 truncate">
+                      {v.degree} &bull; Class of {v.graduationYear} &bull;{" "}
+                      <span className="font-mono text-stone-500">{v.institutionalIdentifier}</span>
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => handleQuickApprove(v)}
+                      disabled={actingVerifId === v.id}
+                      className="px-2.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shadow-2xs transition-all flex items-center gap-1 disabled:opacity-50 cursor-pointer"
+                    >
+                      {actingVerifId === v.id ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                      )}
+                      <span>Approve</span>
+                    </button>
+                    <Link
+                      href="/officer/verifications"
+                      className="px-2.5 py-1.5 rounded-xl bg-white border border-stone-200 text-xs font-medium text-stone-700 hover:bg-stone-100 transition-colors"
+                    >
+                      Inspect
+                    </Link>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
 
-        {/* Metric 4 */}
-        <div className="p-5 rounded-3xl bg-white border border-stone-200/90 shadow-xs space-y-2.5 hover:border-stone-300 transition-colors">
-          <div className="flex items-center justify-between text-xs font-semibold text-stone-600">
-            <span>Governance Benchmark</span>
-            <span className="w-8 h-8 rounded-xl bg-purple-50 text-purple-700 border border-purple-200 flex items-center justify-center">
-              <Award className="w-4 h-4" />
-            </span>
+        {/* Right Action Box: Stalled Mentorships Requiring Nudge */}
+        <div className="bg-white rounded-2xl border border-stone-200/90 p-4 sm:p-5 shadow-2xs space-y-3.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <span className="w-8 h-8 rounded-xl bg-rose-50 text-rose-800 border border-rose-200 flex items-center justify-center shrink-0">
+                <Activity className="w-4 h-4 text-rose-600" />
+              </span>
+              <div className="min-w-0">
+                <h2 className="text-sm font-bold text-stone-900 truncate">
+                  Stalled Mentorships
+                </h2>
+                <p className="text-[11px] text-stone-500 truncate">
+                  {stalledPairings.length} inactive 14+ days
+                </p>
+              </div>
+            </div>
+            <Link
+              href="/officer/momentum"
+              className="text-xs font-semibold text-primary-600 hover:underline flex items-center gap-1 shrink-0"
+            >
+              <span>View all</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </Link>
           </div>
-          <div className="flex items-baseline gap-2">
-            <span className="text-3xl font-bold font-serif text-stone-900">
-              {metrics.satisfactionScore !== null &&
-              metrics.satisfactionScore !== undefined &&
-              (metrics.satisfactionCount ?? 0) > 0
-                ? metrics.satisfactionScore.toFixed(1)
-                : "—"}
-            </span>
-            <span className="text-xs text-stone-500 font-medium">/ 5.0 rating</span>
-          </div>
-          <p className="text-[11px] text-stone-500 flex items-center gap-1.5">
-            <TrendingUp className="w-3.5 h-3.5 text-emerald-600" />
-            <span>
-              {metrics.satisfactionScore !== null &&
-              metrics.satisfactionScore !== undefined &&
-              (metrics.satisfactionCount ?? 0) > 0
-                ? `${Math.round((metrics.satisfactionScore / 5) * 100)}% satisfaction (${metrics.satisfactionCount} ratings)`
-                : "No session ratings yet"}
-            </span>
-          </p>
+
+          {stalledPairings.length === 0 ? (
+            <div className="px-4 py-3.5 rounded-xl border border-stone-200/70 bg-stone-50/70 flex items-center gap-2.5 text-xs text-stone-600">
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+              <span>Zero stalled relationships; all pairings show recent activity.</span>
+            </div>
+          ) : (
+            <div className="space-y-2.5">
+              {stalledPairings.slice(0, 3).map((p) => {
+                const isNudging = nudgingId === p.id;
+
+                return (
+                  <div
+                    key={p.id}
+                    className="p-3 rounded-xl border border-rose-200/70 bg-rose-50/40 flex items-center justify-between gap-3"
+                  >
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <PairingParticipantChip
+                          roleType="student"
+                          name={p.studentName}
+                          compact
+                          onClick={() =>
+                            setSelectedParticipant({
+                              userId: p.studentId,
+                              name: p.studentName,
+                              roleType: "student",
+                            })
+                          }
+                        />
+                        <span className="text-stone-400 text-[11px]">&harr;</span>
+                        <PairingParticipantChip
+                          roleType="mentor"
+                          name={p.mentorName}
+                          compact
+                          onClick={() =>
+                            setSelectedParticipant({
+                              userId: p.mentorId,
+                              name: p.mentorName,
+                              roleType: "mentor",
+                            })
+                          }
+                        />
+                      </div>
+                      <p className="text-[11px] text-rose-700 font-semibold">
+                        {p.daysInactive}d inactive
+                      </p>
+                    </div>
+
+                    <div className="shrink-0">
+                      {p.canNudge ? (
+                        <button
+                          type="button"
+                          onClick={() => handleQuickNudge(p)}
+                          disabled={isNudging}
+                          className="px-3 py-1.5 rounded-xl bg-primary-600 hover:bg-primary-700 text-white text-xs font-semibold shadow-2xs transition-all flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
+                        >
+                          {isNudging ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <Send className="w-3.5 h-3.5" />
+                          )}
+                          <span>Nudge</span>
+                        </button>
+                      ) : (
+                        <span className="text-[11px] text-stone-500 bg-white px-2.5 py-1 rounded-lg border border-stone-200/80 font-medium">
+                          Cooldown ({p.cooldownRemainingDays}d)
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
       </section>
 
       {/* =====================================================================
-          3. DIAGRAMMATIC VISUAL REPORTS (CHARTS WITH RECHARTS)
+          3. COMPACT PROGRAM HEALTH & CAPACITY CHARTS
       ====================================================================== */}
-      <section className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+      <section className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         {/* Diagrammatic Report 1: Relationship Momentum Health */}
-        <div className="bg-white rounded-3xl border border-stone-200/90 p-6 sm:p-8 shadow-xs flex flex-col justify-between">
-          <div>
-            <div className="flex items-center justify-between mb-1">
-              <h2 className="text-base font-bold text-stone-900 flex items-center gap-2">
+        <div className="bg-white rounded-2xl border border-stone-200/90 p-4 sm:p-5 shadow-2xs flex flex-col justify-between gap-3">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-bold text-stone-900 flex items-center gap-2">
                 <Activity className="w-4 h-4 text-emerald-600" />
                 <span>Relationship Health Momentum</span>
               </h2>
-              <Link
-                href="/officer/momentum"
-                className="text-xs font-semibold text-primary-600 hover:underline flex items-center gap-1"
-              >
-                <span>Full Watchdog</span>
-                <ArrowRight className="w-3.5 h-3.5" />
-              </Link>
+              <p className="text-[11px] text-stone-500 mt-0.5">
+                Healthy &lt;8d, At-Risk 8–13d, Stalled 14+d
+              </p>
             </div>
-            <p className="text-xs text-stone-500 mb-6">
-              Classification of active pairings based on check-in recency (Healthy &lt;8d, At-Risk 8–13d, Stalled 14+d).
-            </p>
+            <Link
+              href="/officer/momentum"
+              className="text-xs font-semibold text-primary-600 hover:underline flex items-center gap-1 shrink-0"
+            >
+              <span>Watchdog</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </Link>
+          </div>
 
-            <div className="h-64 w-full flex items-center justify-center relative">
+          <div className="grid grid-cols-1 sm:grid-cols-5 gap-3 items-center">
+            <div className="sm:col-span-2 h-40 w-full relative">
               <ResponsiveContainer width="100%" height="100%">
                 <PieChart>
                   <Tooltip
@@ -402,7 +487,7 @@ export function OfficerDashboardView({
                       if (active && payload && payload.length) {
                         const d = payload[0].payload;
                         return (
-                          <div className="bg-white p-3 rounded-2xl border border-stone-200 shadow-md text-xs space-y-1">
+                          <div className="bg-white px-3 py-2 rounded-xl border border-stone-200 shadow-md text-xs">
                             <p className="font-semibold text-stone-900">{d.name}</p>
                             <p className="font-mono text-stone-600">{d.count} pairings</p>
                           </div>
@@ -417,8 +502,8 @@ export function OfficerDashboardView({
                     nameKey="name"
                     cx="50%"
                     cy="50%"
-                    innerRadius={60}
-                    outerRadius={90}
+                    innerRadius={44}
+                    outerRadius={66}
                     paddingAngle={4}
                   >
                     {momentumDistribution.map((entry, index) => (
@@ -428,323 +513,141 @@ export function OfficerDashboardView({
                 </PieChart>
               </ResponsiveContainer>
 
-              {/* Center Donut Label */}
               <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
-                <span className="text-2xl font-bold font-serif text-stone-900 leading-none">
+                <span className="text-xl font-bold font-serif text-stone-900 leading-none tabular-nums">
                   {totalMomentumPairs}
                 </span>
-                <span className="text-[10px] uppercase font-semibold text-stone-400 mt-1">
-                  Active Pairs
+                <span className="text-[10px] font-semibold text-stone-400 mt-0.5">
+                  Pairs
                 </span>
               </div>
             </div>
-          </div>
 
-          {/* Chart Legend & Summary Bar */}
-          <div className="grid grid-cols-3 gap-2 pt-4 border-t border-stone-100 text-center">
-            {momentumDistribution.map((item) => (
-              <div key={item.name} className="p-2.5 rounded-2xl bg-stone-50/80 border border-stone-100">
-                <div className="flex items-center justify-center gap-1.5 text-[11px] text-stone-600 font-medium">
-                  <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: item.fill }} />
-                  <span className="truncate">{item.name}</span>
+            <div className="sm:col-span-3 space-y-2">
+              {momentumDistribution.map((item) => (
+                <div
+                  key={item.name}
+                  className="px-3 py-2 rounded-xl bg-stone-50/90 border border-stone-200/60 flex items-center justify-between text-xs"
+                >
+                  <span className="flex items-center gap-2 text-stone-700 font-medium truncate">
+                    <span
+                      className="w-2.5 h-2.5 rounded-full shrink-0"
+                      style={{ backgroundColor: item.fill }}
+                    />
+                    <span className="truncate">{item.name}</span>
+                  </span>
+                  <span className="font-bold text-stone-900 tabular-nums shrink-0">
+                    {item.count}
+                  </span>
                 </div>
-                <p className="text-lg font-bold font-serif text-stone-900 mt-0.5">{item.count}</p>
-              </div>
-            ))}
+              ))}
+            </div>
           </div>
         </div>
 
         {/* Diagrammatic Report 2: Mentor Saturation & Capacity Load */}
-        <div className="bg-white rounded-3xl border border-stone-200/90 p-6 sm:p-8 shadow-xs flex flex-col justify-between">
-          <div>
-            <div className="flex items-center justify-between mb-1">
-              <h2 className="text-base font-bold text-stone-900 flex items-center gap-2">
+        <div className="bg-white rounded-2xl border border-stone-200/90 p-4 sm:p-5 shadow-2xs flex flex-col justify-between gap-3">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-bold text-stone-900 flex items-center gap-2">
                 <Users className="w-4 h-4 text-primary-600" />
-                <span>Mentor Capacity &amp; Saturation</span>
+                <span>Mentor Capacity Distribution</span>
               </h2>
-              <Link
-                href="/officer/capacity"
-                className="text-xs font-semibold text-primary-600 hover:underline flex items-center gap-1"
-              >
-                <span>Manage Limits</span>
-                <ArrowRight className="w-3.5 h-3.5" />
-              </Link>
-            </div>
-            <p className="text-xs text-stone-500 mb-6">
-              Distribution of alumni mentor workload guaranteeing Invariant 1 limits are never exceeded.
-            </p>
-
-            <div className="h-64 w-full">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart
-                  data={capacityDistribution}
-                  margin={{ top: 10, right: 10, left: -25, bottom: 20 }}
-                >
-                  <XAxis
-                    dataKey="status"
-                    tickLine={false}
-                    axisLine={{ stroke: "#e7e5e4" }}
-                    tick={{ fontSize: 11, fill: "#78716c", fontWeight: 500 }}
-                    interval={0}
-                  />
-                  <YAxis
-                    tickLine={false}
-                    axisLine={{ stroke: "#e7e5e4" }}
-                    tick={{ fontSize: 11, fill: "#78716c" }}
-                    allowDecimals={false}
-                  />
-                  <Tooltip
-                    content={({ active, payload }) => {
-                      if (active && payload && payload.length) {
-                        const d = payload[0].payload;
-                        return (
-                          <div className="bg-white p-3 rounded-2xl border border-stone-200 shadow-md text-xs space-y-1">
-                            <p className="font-semibold text-stone-900">{d.status}</p>
-                            <p className="font-mono text-stone-600">{d.count} alumni mentors</p>
-                          </div>
-                        );
-                      }
-                      return null;
-                    }}
-                  />
-                  <Bar dataKey="count" radius={[8, 8, 0, 0]} maxBarSize={48}>
-                    {capacityDistribution.map((entry, index) => (
-                      <Cell key={`cell-cap-${index}`} fill={entry.fill} />
-                    ))}
-                  </Bar>
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
-          </div>
-
-          {/* Capacity Safeguard Note */}
-          <div className="p-3.5 rounded-2xl bg-stone-50/80 border border-stone-100 flex items-center justify-between text-xs text-stone-600">
-            <span className="flex items-center gap-2">
-              <ShieldCheck className="w-4 h-4 text-emerald-600" />
-              <span>Invariant 1: Automated request throttling active</span>
-            </span>
-            <span className="font-bold text-stone-900">{metrics.totalMentors} mentors tracked</span>
-          </div>
-        </div>
-      </section>
-
-      {/* =====================================================================
-          4. PRIORITY ATTENTION ACTION FEEDS
-      ====================================================================== */}
-      <section className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* Left Action Box: Priority Pending Verifications */}
-        <div className="bg-white rounded-3xl border border-stone-200/90 p-6 sm:p-8 shadow-xs space-y-5">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-3">
-              <span className="w-9 h-9 rounded-xl bg-amber-50 text-amber-800 border border-amber-200 flex items-center justify-center shrink-0">
-                <ShieldCheck className="w-4 h-4 text-amber-700" />
-              </span>
-              <div>
-                <h3 className="text-sm font-bold text-stone-900">
-                  Priority Pending Verifications
-                </h3>
-                <p className="text-xs text-stone-500">
-                  {verificationsList.length} alumni awaiting credential accreditation
-                </p>
-              </div>
-            </div>
-            <Link
-              href="/officer/verifications"
-              className="text-xs font-semibold text-primary-600 hover:underline flex items-center gap-1"
-            >
-              <span>View All</span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </Link>
-          </div>
-
-          {verificationsList.length === 0 ? (
-            <div className="p-8 text-center border border-dashed border-stone-200 rounded-3xl bg-stone-50/50">
-              <CheckCircle2 className="w-8 h-8 text-emerald-600 mx-auto mb-2" />
-              <p className="text-xs font-medium text-stone-800">
-                All verification requests reviewed!
+              <p className="text-[11px] text-stone-500 mt-0.5">
+                Active workload across {metrics.totalMentors} mentors
               </p>
-              <p className="text-[11px] text-stone-400 mt-0.5">
-                New submissions will appear here automatically.
-              </p>
-            </div>
-          ) : (
-            <div className="space-y-3">
-              {verificationsList.slice(0, 3).map((v) => (
-                <div
-                  key={v.id}
-                  className="p-4 rounded-2xl border border-stone-100 bg-stone-50/60 hover:bg-stone-50 transition-colors flex items-center justify-between gap-3"
-                >
-                  <div className="min-w-0 space-y-0.5">
-                    <p className="text-xs font-bold text-stone-900 truncate">{v.alumnusName}</p>
-                    <p className="text-[11px] text-stone-600 truncate">
-                      {v.degree} &bull; Class of {v.graduationYear}
-                    </p>
-                    <span className="inline-block font-mono text-[10px] text-stone-400 bg-white px-1.5 py-0.5 rounded border border-stone-200/60">
-                      ID: {v.institutionalIdentifier}
-                    </span>
-                  </div>
-
-                  <div className="flex items-center gap-2 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => handleQuickApprove(v)}
-                      disabled={actingVerifId === v.id}
-                      className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shadow-2xs transition-all flex items-center gap-1.5 disabled:opacity-50"
-                    >
-                      {actingVerifId === v.id ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      ) : (
-                        <CheckCircle2 className="w-3.5 h-3.5" />
-                      )}
-                      <span>Approve</span>
-                    </button>
-                    <Link
-                      href="/officer/verifications"
-                      className="px-3 py-1.5 rounded-xl bg-white border border-stone-200 text-xs font-medium text-stone-700 hover:bg-stone-100 transition-colors shadow-2xs"
-                    >
-                      Inspect
-                    </Link>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-
-        {/* Right Action Box: Stalled Mentorships Requiring Nudge */}
-        <div className="bg-white rounded-3xl border border-stone-200/90 p-6 sm:p-8 shadow-xs space-y-5">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-3">
-              <span className="w-9 h-9 rounded-xl bg-rose-50 text-rose-800 border border-rose-200 flex items-center justify-center shrink-0">
-                <Activity className="w-4 h-4 text-rose-600" />
-              </span>
-              <div>
-                <h3 className="text-sm font-bold text-stone-900">
-                  Stalled Mentorship Action Feed
-                </h3>
-                <p className="text-xs text-stone-500">
-                  Relationships inactive for 14+ days requiring intervention
-                </p>
-              </div>
-            </div>
-            <Link
-              href="/officer/momentum"
-              className="text-xs font-semibold text-primary-600 hover:underline flex items-center gap-1"
-            >
-              <span>View All</span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </Link>
-          </div>
-
-          {pairingsList.filter((p) => p.health === "stalled").length === 0 ? (
-            <div className="p-8 text-center border border-dashed border-stone-200 rounded-3xl bg-stone-50/50">
-              <Activity className="w-8 h-8 text-emerald-600 mx-auto mb-2" />
-              <p className="text-xs font-medium text-stone-800">
-                Zero stalled mentorship relationships!
-              </p>
-              <p className="text-[11px] text-stone-400 mt-0.5">
-                All active pairings have recorded check-in activity within the last 13 days.
-              </p>
-            </div>
-          ) : (
-            <div className="space-y-3">
-              {pairingsList
-                .filter((p) => p.health === "stalled")
-                .slice(0, 3)
-                .map((p) => {
-                  const isNudging = nudgingId === p.id;
-
-                  return (
-                    <div
-                      key={p.id}
-                      className="p-4 rounded-2xl border border-rose-100 bg-rose-50/40 flex items-center justify-between gap-3"
-                    >
-                      <div className="min-w-0 space-y-0.5">
-                        <p className="text-xs font-bold text-stone-900 truncate">
-                          {p.studentName}{" "}
-                          <span className="text-stone-400 font-normal">&bull;</span>{" "}
-                          <span className="text-stone-700">{p.mentorName}</span>
-                        </p>
-                        <p className="text-[11px] text-rose-700 font-semibold flex items-center gap-1">
-                          <span className="w-1.5 h-1.5 rounded-full bg-rose-500" />
-                          <span>{p.daysInactive} days inactive</span>
-                        </p>
-                      </div>
-
-                      <div className="shrink-0">
-                        {p.canNudge ? (
-                          <button
-                            type="button"
-                            onClick={() => handleQuickNudge(p)}
-                            disabled={isNudging}
-                            className="px-3.5 py-1.5 rounded-xl bg-primary-600 hover:bg-primary-700 text-white text-xs font-semibold shadow-xs transition-all flex items-center gap-1.5 disabled:opacity-50"
-                          >
-                            {isNudging ? (
-                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                            ) : (
-                              <Send className="w-3.5 h-3.5" />
-                            )}
-                            <span>Trigger Nudge</span>
-                          </button>
-                        ) : (
-                          <span className="text-[11px] text-stone-500 bg-white px-2.5 py-1 rounded-lg border border-stone-200/80 font-medium">
-                            Cooldown ({p.cooldownRemainingDays}d)
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
-            </div>
-          )}
-        </div>
-      </section>
-
-      {/* =====================================================================
-          5. BOTTOM SECTION: CAPACITY LIMITS & LIVE AUDIT STREAM
-      ====================================================================== */}
-      <section className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Saturated Mentors Warning Card */}
-        <div className="bg-white rounded-3xl border border-stone-200/90 p-6 sm:p-8 shadow-xs space-y-4">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2.5">
-              <span className="w-8 h-8 rounded-xl bg-stone-100 text-stone-700 flex items-center justify-center shrink-0">
-                <Briefcase className="w-4 h-4 text-primary-600" />
-              </span>
-              <div>
-                <h3 className="text-sm font-bold text-stone-900">
-                  Capacity Watchdog
-                </h3>
-                <p className="text-xs text-stone-500">Mentors at declared limit ceiling</p>
-              </div>
             </div>
             <Link
               href="/officer/capacity"
-              className="text-xs font-semibold text-primary-600 hover:underline"
+              className="text-xs font-semibold text-primary-600 hover:underline flex items-center gap-1 shrink-0"
+            >
+              <span>Manage limits</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </Link>
+          </div>
+
+          <div className="h-40 w-full">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart
+                data={capacityDistribution}
+                margin={{ top: 8, right: 8, left: -28, bottom: 4 }}
+              >
+                <XAxis
+                  dataKey="status"
+                  tickLine={false}
+                  axisLine={{ stroke: "#e7e5e4" }}
+                  tick={{ fontSize: 11, fill: "#78716c", fontWeight: 500 }}
+                  interval={0}
+                />
+                <YAxis
+                  tickLine={false}
+                  axisLine={{ stroke: "#e7e5e4" }}
+                  tick={{ fontSize: 11, fill: "#78716c" }}
+                  allowDecimals={false}
+                />
+                <Tooltip
+                  content={({ active, payload }) => {
+                    if (active && payload && payload.length) {
+                      const d = payload[0].payload;
+                      return (
+                        <div className="bg-white px-3 py-2 rounded-xl border border-stone-200 shadow-md text-xs">
+                          <p className="font-semibold text-stone-900">{d.status}</p>
+                          <p className="font-mono text-stone-600">{d.count} mentors</p>
+                        </div>
+                      );
+                    }
+                    return null;
+                  }}
+                />
+                <Bar dataKey="count" radius={[6, 6, 0, 0]} maxBarSize={42}>
+                  {capacityDistribution.map((entry, index) => (
+                    <Cell key={`cell-cap-${index}`} fill={entry.fill} />
+                  ))}
+                </Bar>
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </div>
+      </section>
+
+      {/* =====================================================================
+          4. CAPACITY CEILING & RECENT AUDIT LOGS
+      ====================================================================== */}
+      <section className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+        {/* Saturated Mentors Warning Card */}
+        <div className="bg-white rounded-2xl border border-stone-200/90 p-4 sm:p-5 shadow-2xs space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-bold text-stone-900">At-Capacity Mentors</h3>
+              <p className="text-[11px] text-stone-500">Mentors at maximum mentee ceiling</p>
+            </div>
+            <Link
+              href="/officer/capacity"
+              className="text-xs font-semibold text-primary-600 hover:underline shrink-0"
             >
               Manage &rarr;
             </Link>
           </div>
 
           {saturatedMentors.length === 0 ? (
-            <p className="text-xs text-stone-400 text-center py-6">
-              No mentors are currently at maximum declared capacity.
+            <p className="text-xs text-stone-500 py-3 px-3 rounded-xl bg-stone-50 border border-stone-200/60">
+              No mentors are currently at maximum capacity.
             </p>
           ) : (
-            <div className="space-y-2.5">
-              {saturatedMentors.map((m) => (
+            <div className="space-y-2">
+              {saturatedMentors.slice(0, 4).map((m) => (
                 <div
                   key={m.id}
-                  className="p-3.5 rounded-2xl border border-stone-100 bg-stone-50/60 flex items-center justify-between text-xs"
+                  className="px-3 py-2.5 rounded-xl border border-stone-200/70 bg-stone-50/70 flex items-center justify-between gap-2 text-xs"
                 >
-                  <div className="min-w-0 space-y-0.5">
+                  <div className="min-w-0">
                     <p className="font-bold text-stone-900 truncate">{m.name}</p>
-                    <p className="text-[11px] text-stone-500">
-                      {m.activeMentees} of {m.maxMentees} active mentees
+                    <p className="text-[11px] text-stone-500 tabular-nums">
+                      {m.activeMentees}/{m.maxMentees} mentees
                     </p>
                   </div>
-                  <span className="px-2.5 py-0.5 rounded-full text-[10px] font-semibold bg-rose-100 text-rose-800 border border-rose-200/60 shrink-0">
-                    100% Saturated
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-rose-100 text-rose-800 border border-rose-200/60 shrink-0">
+                    Full
                   </span>
                 </div>
               ))}
@@ -753,31 +656,29 @@ export function OfficerDashboardView({
         </div>
 
         {/* Live Audit Log Stream */}
-        <div className="lg:col-span-2 bg-white rounded-3xl border border-stone-200/90 p-6 sm:p-8 shadow-xs space-y-4">
-          <div className="flex items-center justify-between">
+        <div className="lg:col-span-2 bg-white rounded-2xl border border-stone-200/90 p-4 sm:p-5 shadow-2xs space-y-3">
+          <div className="flex items-center justify-between gap-2">
             <div>
-              <h3 className="text-sm font-bold text-stone-900">
-                Recent Institutional Audit Stream
-              </h3>
-              <p className="text-xs text-stone-500">
-                Compliance trail for credential reviews and governance decisions
+              <h3 className="text-sm font-bold text-stone-900">Recent Audit Log</h3>
+              <p className="text-[11px] text-stone-500">
+                Latest governance and credential verification events
               </p>
             </div>
             <Link
               href="/officer/reports"
-              className="text-xs font-semibold text-primary-600 hover:underline"
+              className="text-xs font-semibold text-primary-600 hover:underline shrink-0"
             >
-              Full Audit Trail &rarr;
+              Full trail &rarr;
             </Link>
           </div>
 
           {auditLogs.length === 0 ? (
-            <p className="text-xs text-stone-400 text-center py-6">
+            <p className="text-xs text-stone-500 py-3 px-3 rounded-xl bg-stone-50 border border-stone-200/60">
               No audit events recorded yet.
             </p>
           ) : (
             <div className="divide-y divide-stone-100">
-              {auditLogs.slice(0, 5).map((log) => {
+              {auditLogs.slice(0, 4).map((log) => {
                 const isVerified = log.action === "ALUMNI_VERIFIED";
                 const isRejected = log.action === "ALUMNI_REJECTED";
                 const isTermination = log.action.includes("TERMINATED");
@@ -786,18 +687,18 @@ export function OfficerDashboardView({
                 return (
                   <div
                     key={log.id}
-                    className={`py-3 px-2 rounded-xl transition-colors space-y-1 ${
+                    className={`py-2.5 px-2 rounded-lg transition-colors space-y-0.5 ${
                       isTermination || isRejected
-                        ? "bg-rose-50/20 hover:bg-rose-50/40"
+                        ? "bg-rose-50/20"
                         : isVerified
-                        ? "bg-emerald-50/15 hover:bg-emerald-50/30"
-                        : "hover:bg-stone-50/60"
+                        ? "bg-emerald-50/15"
+                        : ""
                     }`}
                   >
                     <div className="flex items-center justify-between gap-3 text-xs">
-                      <div className="flex items-center gap-2.5 min-w-0 flex-wrap">
+                      <div className="flex items-center gap-2 min-w-0 flex-wrap">
                         <span
-                          className={`font-mono text-[11px] font-semibold px-2.5 py-0.5 rounded-lg shadow-2xs border ${
+                          className={`font-mono text-[10px] font-semibold px-2 py-0.5 rounded-md border ${
                             isVerified
                               ? "bg-emerald-50 text-emerald-800 border-emerald-200"
                               : isTermination || isRejected
@@ -818,28 +719,31 @@ export function OfficerDashboardView({
                     </div>
 
                     {isTermination && details?.reason ? (
-                      <p className="text-[11px] text-rose-900/90 pl-1 italic font-serif">
+                      <p className="text-[11px] text-rose-900/90 pl-0.5 italic">
                         &ldquo;{String(details.reason)}&rdquo;{" "}
-                        <span className="text-stone-500 font-sans not-italic text-[10px]">
-                          ({String(details.studentName || "Student")} &amp; {String(details.mentorName || "Mentor")})
+                        <span className="text-stone-500 not-italic text-[10px]">
+                          ({String(details.studentName || "Student")} &amp;{" "}
+                          {String(details.mentorName || "Mentor")})
                         </span>
                       </p>
                     ) : log.action.startsWith("ALUMNI_") && details ? (
-                      <p className="text-[11px] text-stone-600 pl-1 flex items-center gap-2 flex-wrap">
-                        <span>
-                          <strong className="text-stone-800">Alumnus:</strong>{" "}
-                          <span className="font-semibold text-stone-900">{String(details.alumnusName || "Alumnus")}</span>
+                      <p className="text-[11px] text-stone-600 pl-0.5 flex items-center gap-1.5 flex-wrap">
+                        <span className="font-semibold text-stone-900">
+                          {String(details.alumnusName || "Alumnus")}
                         </span>
-                        <span className="text-stone-300">•</span>
-                        <span>
-                          <strong className="text-stone-800">Status:</strong>{" "}
-                          <span className={isVerified ? "text-emerald-700 font-semibold capitalize" : "text-rose-700 font-semibold capitalize"}>
-                            {String(details.decision || (isVerified ? "Verified" : "Rejected"))}
-                          </span>
+                        <span className="text-stone-300">&bull;</span>
+                        <span
+                          className={
+                            isVerified
+                              ? "text-emerald-700 font-semibold capitalize"
+                              : "text-rose-700 font-semibold capitalize"
+                          }
+                        >
+                          {String(details.decision || (isVerified ? "Verified" : "Rejected"))}
                         </span>
                         {details.decidedBy ? (
                           <>
-                            <span className="text-stone-300">•</span>
+                            <span className="text-stone-300">&bull;</span>
                             <span className="text-stone-500">by {String(details.decidedBy)}</span>
                           </>
                         ) : null}
@@ -852,6 +756,11 @@ export function OfficerDashboardView({
           )}
         </div>
       </section>
+
+      <ParticipantProfileModal
+        target={selectedParticipant}
+        onClose={() => setSelectedParticipant(null)}
+      />
     </div>
   );
 }

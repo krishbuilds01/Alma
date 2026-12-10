@@ -8,6 +8,7 @@ export interface IRecommendedMentorItem {
     semantic: number;
     skillCoverage: number;
     careerRelevance: number;
+    interestAlignment?: number;
     mentoringCapability: number;
     seniority: number;
     availability: number;
@@ -36,6 +37,7 @@ const RecommendedMentorItemSchema = new Schema<IRecommendedMentorItem>(
       semantic: { type: Number, default: 0 },
       skillCoverage: { type: Number, default: 0 },
       careerRelevance: { type: Number, default: 0 },
+      interestAlignment: { type: Number, default: 0 },
       mentoringCapability: { type: Number, default: 0 },
       seniority: { type: Number, default: 0 },
       availability: { type: Number, default: 0 },

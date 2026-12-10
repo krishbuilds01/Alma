@@ -73,6 +73,16 @@
   *::before,
   *::after {
     box-sizing: border-box;
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+
+  *::-webkit-scrollbar,
+  html::-webkit-scrollbar,
+  body::-webkit-scrollbar {
+    display: none;
+    width: 0;
+    height: 0;
   }
 
   html {
@@ -81,6 +91,8 @@
     background: var(--page-bg);
     color: var(--body-text);
     color-scheme: light;
+    scrollbar-width: none;
+    -ms-overflow-style: none;
   }
 
   body {
@@ -91,6 +103,8 @@
     font-family: var(--font-body);
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+    scrollbar-width: none;
+    -ms-overflow-style: none;
   }
 
   h1,

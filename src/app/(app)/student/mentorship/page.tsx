@@ -1,6 +1,5 @@
 import React from "react";
 import Link from "next/link";
-import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import mongoose from "mongoose";
 import {
@@ -12,7 +11,9 @@ import {
   ShieldCheck,
   Send,
 } from "lucide-react";
-import { verifyAccess } from "@/lib/app-tokens";
+import { verifySessionUser } from "@/lib/dal";
+import { getOfficerBroadcastsForRecipient } from "@/actions/governance";
+import { isStudentRole } from "@/lib/token-verify";
 import { connectDB } from "@/lib/db";
 import { MentorProfile } from "@/lib/models/User";
 import { Mentorship, MentorshipRequest, Session } from "@/lib/models/Mentorship";
@@ -22,6 +23,10 @@ import { SharedNote } from "@/lib/models/Communication";
 import { Action } from "@/lib/models/Tasks";
 import { calculateSessionInterval } from "@/lib/utils/scheduling";
 import { evaluateSessionRatingWindow, type SessionRatingStatus } from "@/lib/utils/session-rating";
+import {
+  FormalGrievanceTriggerButton,
+} from "@/components/shared/formal-grievance-panel";
+import { OfficerAnnouncementsStrip } from "@/components/shared/officer-announcements-strip";
 import {
   StudentMentorshipHubView,
   ActiveMentorshipData,
@@ -34,9 +39,14 @@ export const metadata = {
 };
 
 export default async function StudentMentorshipPage() {
+  const session = await verifySessionUser();
+  if (!session || !isStudentRole(session.role)) {
+    redirect("/api/v1/auth/clear-session?next=%2Fstudent%2Fmentorship");
+  }
+
   await connectDB();
 
-  let studentId: string | null = null;
+  const studentId = session.userId;
   let activeMentorships: ActiveMentorshipData[] = [];
 
   interface PendingRequestItem {
@@ -51,13 +61,9 @@ export default async function StudentMentorshipPage() {
   let pendingRequests: PendingRequestItem[] = [];
 
   try {
-    const cookieStore = await cookies();
-    const token = cookieStore.get("access_token")?.value;
-    if (token) {
-      const payload = await verifyAccess(token);
-      if (payload?.sub) {
-        studentId = payload.sub;
-        const currentStudentId = payload.sub;
+    {
+      {
+        const currentStudentId = studentId;
 
         const studentObjectId = mongoose.Types.ObjectId.isValid(currentStudentId)
           ? new mongoose.Types.ObjectId(currentStudentId)
@@ -513,17 +519,28 @@ export default async function StudentMentorshipPage() {
   }
 
   if (!studentId) {
-    redirect("/login");
+    redirect("/api/v1/auth/clear-session?next=%2Fstudent%2Fmentorship");
   }
+
+  const officerBroadcastsRes = await getOfficerBroadcastsForRecipient();
 
   // Active mentorship view with Dropdown Context Switcher, Shared Notes, & Task Timeline
   if (activeMentorships.length > 0) {
-    return <StudentMentorshipHubView mentorships={activeMentorships} />;
+    return (
+      <StudentMentorshipHubView
+        mentorships={activeMentorships}
+        initialOfficerBroadcasts={officerBroadcastsRes.broadcasts}
+      />
+    );
   }
 
   // Enhanced, centered empty state with 3-step guidance pathway
   return (
     <div className="max-w-5xl mx-auto px-4 sm:px-6 py-10 sm:py-12 space-y-8">
+      <OfficerAnnouncementsStrip
+        initialBroadcasts={officerBroadcastsRes.broadcasts}
+        compact
+      />
       {/* =====================================================================
           MAIN HERO CARD
       ====================================================================== */}
@@ -566,6 +583,7 @@ export default async function StudentMentorshipPage() {
           >
             <span>Return to Dashboard</span>
           </Link>
+          <FormalGrievanceTriggerButton />
         </div>
       </section>
 

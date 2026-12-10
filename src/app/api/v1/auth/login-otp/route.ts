@@ -1,10 +1,12 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { connectDB } from "@/lib/db";
+import { connectDB, isDatabaseUnavailableError } from "@/lib/db";
 import { User, AuthEmailOtp } from "@/lib/models";
 import { signAccessToken, generateRefreshToken } from "@/lib/app-tokens";
-import { checkRateLimit, resetRateLimit } from "@/lib/auth-security";
+import { isAdminRole, shouldUseSecureCookies } from "@/lib/token-verify";
+import { checkOriginIfPresent, checkRateLimit, rateLimit, resetRateLimit } from "@/lib/auth-security";
 import { verifyRedisOtp } from "@/lib/redis";
+import { evaluateUserTerminationOnLogin } from "@/lib/utils/account-termination";
 
 export const runtime = "nodejs";
 
@@ -17,6 +19,17 @@ const loginOtpSchema = z
 
 export async function POST(request: Request) {
   try {
+    if (!checkOriginIfPresent(request)) {
+      return NextResponse.json({ error: "Untrusted request origin" }, { status: 403 });
+    }
+    const ipAllowed = await rateLimit(request, 20, 60);
+    if (!ipAllowed) {
+      return NextResponse.json(
+        { error: "Too many sign-in attempts. Please try again shortly." },
+        { status: 429 }
+      );
+    }
+
     const body = await request.json().catch(() => null);
     const parsed = loginOtpSchema.safeParse(body);
 
@@ -43,8 +56,28 @@ export async function POST(request: Request) {
     const user = await User.findOne({ email: normalizedEmail });
     if (!user) {
       return NextResponse.json(
-        { error: "No account found with this email. Please check your email or register." },
-        { status: 404 }
+        { error: "Invalid verification code or account." },
+        { status: 401 }
+      );
+    }
+
+    if (user.isSuspended) {
+      return NextResponse.json(
+        {
+          error:
+            "This account has been suspended by System Administration. Please contact your administrator.",
+        },
+        { status: 403 }
+      );
+    }
+
+    if (isAdminRole(user.role)) {
+      return NextResponse.json(
+        {
+          error:
+            "Passwordless OTP sign-in is disabled for System Administrators. Please sign in with your password and complete two-factor verification.",
+        },
+        { status: 403 }
       );
     }
 
@@ -66,8 +99,8 @@ export async function POST(request: Request) {
         );
       }
 
-      // 2. Fall back to MongoDB if not in Redis
-      const otpRecord = await AuthEmailOtp.findOne({ email: normalizedEmail });
+      // 2. Fall back to MongoDB scoped to login purpose if not in Redis
+      const otpRecord = await AuthEmailOtp.findOne({ email: normalizedEmail, purpose: "login" });
       if (!otpRecord) {
         return NextResponse.json(
           { error: "No active verification code found. Please request a new code." },
@@ -101,17 +134,31 @@ export async function POST(request: Request) {
       }
 
       // Consumed from MongoDB
-      await AuthEmailOtp.deleteMany({ email: normalizedEmail });
+      await AuthEmailOtp.deleteMany({ email: normalizedEmail, purpose: "login" });
     }
 
     // OTP is valid - clear rate limit
     await resetRateLimit(`login-otp:${normalizedEmail}`);
 
+    const terminationCheck = await evaluateUserTerminationOnLogin(user);
+    if (terminationCheck.expiredAndPurged) {
+      return NextResponse.json(
+        {
+          error:
+            "This account has been permanently deleted after its 7-day termination notice period.",
+        },
+        { status: 403 }
+      );
+    }
+
     const userId = String(user._id);
+    await User.updateOne({ _id: user._id }, { $set: { lastLoginAt: new Date() } });
+
     const accessToken = await signAccessToken({
       id: userId,
       email: user.email,
       role: user.role,
+      institutionId: user.institutionId,
     });
     const refreshToken = await generateRefreshToken(userId);
 
@@ -122,15 +169,18 @@ export async function POST(request: Request) {
         id: userId,
         email: user.email,
         role: user.role,
+        mustChangePassword: Boolean(user.mustChangePassword),
+        terminationPending: terminationCheck.terminationPending,
       },
     });
 
-    const isProduction = process.env.NODE_ENV === "production";
+    const secureCookie = shouldUseSecureCookies(request);
     const SESSION_MAX_AGE = 7 * 24 * 60 * 60; // 7 days (604,800 seconds)
+    const REFRESH_MAX_AGE = 30 * 24 * 60 * 60; // 30 days
 
     response.cookies.set("access_token", accessToken, {
       httpOnly: true,
-      secure: isProduction,
+      secure: secureCookie,
       sameSite: "lax",
       path: "/",
       maxAge: SESSION_MAX_AGE,
@@ -138,15 +188,21 @@ export async function POST(request: Request) {
 
     response.cookies.set("refresh_token", refreshToken, {
       httpOnly: true,
-      secure: isProduction,
+      secure: secureCookie,
       sameSite: "lax",
       path: "/",
-      maxAge: SESSION_MAX_AGE,
+      maxAge: REFRESH_MAX_AGE,
     });
 
     return response;
   } catch (error) {
     console.error("Login OTP error:", error);
+    if (isDatabaseUnavailableError(error)) {
+      return NextResponse.json(
+        { error: "Service temporarily unavailable due to a database connection issue. Please try again shortly." },
+        { status: 503 }
+      );
+    }
     return NextResponse.json(
       { error: "Internal server error during OTP verification" },
       { status: 500 }

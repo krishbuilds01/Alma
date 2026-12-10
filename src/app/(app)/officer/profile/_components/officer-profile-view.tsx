@@ -30,6 +30,23 @@ import {
   updateOfficerProfileDetails,
   updateInstitutionDetails,
 } from "@/actions/officer";
+import { presentOfficerAuditLog, type AuditTone } from "@/lib/utils/audit-presenter";
+
+const AUDIT_TONE_BADGE_CLASSES: Record<AuditTone, string> = {
+  emerald: "bg-emerald-50 text-emerald-800 border-emerald-200/90",
+  rose: "bg-rose-50 text-rose-800 border-rose-200/90",
+  amber: "bg-amber-50 text-amber-800 border-amber-200/90",
+  blue: "bg-blue-50 text-blue-800 border-blue-200/90",
+  stone: "bg-stone-100 text-stone-800 border-stone-200/90",
+};
+
+const AUDIT_TONE_DOT_CLASSES: Record<AuditTone, string> = {
+  emerald: "bg-emerald-500",
+  rose: "bg-rose-500",
+  amber: "bg-amber-500",
+  blue: "bg-blue-500",
+  stone: "bg-stone-400",
+};
 
 export interface OfficerProfileData {
   id: string;
@@ -913,30 +930,61 @@ export function OfficerProfileView({
           <div className="divide-y divide-stone-100">
             {recentActions.map((log) => {
               const auditTime = formatAuditTimestamp(log.timestamp);
+              const presented = presentOfficerAuditLog(log);
               return (
                 <div
                   key={log.id}
-                  className="py-3.5 px-2 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs hover:bg-stone-50/60 rounded-2xl transition-colors"
+                  className="py-4 px-3 flex flex-col sm:flex-row sm:items-start justify-between gap-3 text-xs hover:bg-stone-50/70 rounded-2xl transition-colors"
                 >
-                  <div className="space-y-1 min-w-0">
+                  <div className="space-y-1.5 min-w-0 flex-1">
                     <div className="flex items-center gap-2 flex-wrap">
-                      <span className="font-mono text-[11px] font-semibold text-stone-900 bg-stone-100 border border-stone-200/80 px-2.5 py-0.5 rounded-lg shadow-2xs">
-                        {log.action}
+                      <span
+                        className={`inline-flex items-center gap-1.5 text-[11px] font-semibold px-2.5 py-0.5 rounded-lg border shadow-2xs ${
+                          AUDIT_TONE_BADGE_CLASSES[presented.tone]
+                        }`}
+                      >
+                        <span
+                          className={`w-1.5 h-1.5 rounded-full ${
+                            AUDIT_TONE_DOT_CLASSES[presented.tone]
+                          }`}
+                        />
+                        <span>{presented.badgeLabel}</span>
                       </span>
-                      <span className="text-stone-500 font-medium text-[11px]">
-                        on {log.resource}
+                      <span className="text-stone-400 text-[11px] font-medium">
+                        {presented.resourceLabel}
                       </span>
                     </div>
-                    {log.details && Object.keys(log.details).length > 0 && (
-                      <p className="text-[11px] text-stone-500 font-mono truncate max-w-lg">
-                        {JSON.stringify(log.details)}
-                      </p>
+
+                    <p className="text-xs sm:text-[13px] font-medium text-stone-900 leading-snug">
+                      {presented.headline}
+                    </p>
+
+                    {presented.quoteText && (
+                      <div className="mt-1 px-3 py-2 rounded-xl bg-rose-50/70 border border-rose-200/70 text-[11px] text-rose-950 max-w-2xl">
+                        <span className="font-semibold text-rose-800 mr-1.5">
+                          {presented.quoteLabel || "Reason"}:
+                        </span>
+                        <span className="italic">&ldquo;{presented.quoteText}&rdquo;</span>
+                      </div>
+                    )}
+
+                    {presented.metaTags.length > 0 && (
+                      <div className="flex items-center gap-1.5 flex-wrap pt-0.5">
+                        {presented.metaTags.map((tag, idx) => (
+                          <span
+                            key={idx}
+                            className="inline-flex items-center px-2 py-0.5 rounded-md bg-stone-100/90 border border-stone-200/70 text-[11px] font-medium text-stone-600"
+                          >
+                            {tag}
+                          </span>
+                        ))}
+                      </div>
                     )}
                   </div>
 
                   {/* Improved Timestamp UI Pill */}
                   <div
-                    className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-stone-100/80 border border-stone-200/70 text-stone-600 text-xs font-medium shrink-0 shadow-2xs self-start sm:self-auto"
+                    className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-stone-100/80 border border-stone-200/70 text-stone-600 text-xs font-medium shrink-0 shadow-2xs self-start"
                     title={auditTime.full}
                   >
                     <Clock className="w-3.5 h-3.5 text-primary-600" />
@@ -1080,12 +1128,6 @@ export function OfficerProfileView({
                   className="w-full bg-white border border-stone-200 rounded-xl px-3.5 py-2.5 text-xs text-stone-900 placeholder:text-stone-400 focus:outline-none focus:ring-2 focus:ring-primary-600/15 focus:border-stone-400"
                 />
               </div>
-              <div className="hidden">
-                <input
-                  required
-                  className="w-full bg-white border border-stone-200 rounded-xl px-3.5 py-2.5 text-xs text-stone-900 placeholder:text-stone-400 focus:outline-none focus:ring-2 focus:ring-primary-600/15 focus:border-stone-400"
-                />
-              </div>
 
               <div className="pt-2 flex items-center justify-end gap-3">
                 <button
@@ -1143,7 +1185,7 @@ export function OfficerProfileView({
                   type="text"
                   value={instName}
                   onChange={(e) => setInstName(e.target.value)}
-                  placeholder="e.g. Apex Institute of Technology"
+                  placeholder="e.g. Lovely Professional University"
                   required
                   className="w-full bg-white border border-stone-200 rounded-xl px-3.5 py-2.5 text-xs text-stone-900 focus:outline-none focus:ring-2 focus:ring-primary-600/15 focus:border-stone-400"
                 />

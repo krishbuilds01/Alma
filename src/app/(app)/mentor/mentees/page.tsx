@@ -1,8 +1,8 @@
 import React from "react";
-import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import mongoose from "mongoose";
-import { verifyAccess } from "@/lib/app-tokens";
+import { verifySessionUser } from "@/lib/dal";
+import { isMentorRole } from "@/lib/token-verify";
 import { connectDB } from "@/lib/db";
 import { Mentorship, Session } from "@/lib/models/Mentorship";
 import { Action } from "@/lib/models/Tasks";
@@ -13,7 +13,13 @@ import {
   ActiveMenteeItem,
 } from "./_components/mentor-mentees-view";
 import { MenteeReportData } from "./_components/mentee-report-modal";
-import { StudentCareerProfileViewData } from "@/actions/profile";
+import {
+  serializeStudentProjects,
+  serializeStudentExperience,
+  serializeCodingProfiles,
+  serializeSocialLinks,
+  serializeOtherLinks,
+} from "@/lib/utils/profile-serialization";
 
 
 export const metadata = {
@@ -21,40 +27,20 @@ export const metadata = {
   description: "Manage your active student mentorships, assign tasks, and review career dossiers.",
 };
 
-interface RawExperienceItem {
-  role?: string;
-  company?: string;
-  startDate?: Date | string;
-  endDate?: Date | string;
-  current?: boolean;
-  description?: string;
-}
-
-function normalizeExperience(rawExpList?: unknown[]) {
-  if (!Array.isArray(rawExpList)) return [];
-  return (rawExpList as RawExperienceItem[]).map((exp) => ({
-    role: String(exp.role || ""),
-    company: String(exp.company || ""),
-    startDate: exp.startDate instanceof Date ? exp.startDate.toISOString() : (exp.startDate ? String(exp.startDate) : undefined),
-    endDate: exp.endDate instanceof Date ? exp.endDate.toISOString() : (exp.endDate ? String(exp.endDate) : undefined),
-    current: Boolean(exp.current),
-    description: exp.description ? String(exp.description) : undefined,
-  }));
-}
-
 export default async function MentorMenteesPage() {
+  const session = await verifySessionUser();
+  if (!session || !isMentorRole(session.role)) {
+    redirect("/api/v1/auth/clear-session?next=%2Fmentor%2Fmentees");
+  }
+
   await connectDB();
 
-  let mentorId = "";
+  const mentorId = session.userId;
   const menteesList: ActiveMenteeItem[] = [];
 
   try {
-    const cookieStore = await cookies();
-    const token = cookieStore.get("access_token")?.value;
-    if (token) {
-      const payload = await verifyAccess(token);
-      if (payload?.sub) {
-        mentorId = payload.sub;
+    {
+      {
 
         const rawMentorships = await Mentorship.find({
           mentorId,
@@ -149,19 +135,13 @@ export default async function MentorMenteesPage() {
             let cgpa = embedded.cgpa as number | undefined;
             let totalPoints = (embedded.totalPoints as number) || 0;
             let skills: string[] = (embedded.skills as string[]) || [];
-            let projects = (embedded.projects as Array<{
-              title: string;
-              description?: string;
-              liveLink?: string;
-              githubLink?: string;
-              techStack: string[];
-            }>) || [];
-            let experience = normalizeExperience(embedded.experience as unknown[]);
+            let projects = serializeStudentProjects(embedded.projects as unknown[]);
+            let experience = serializeStudentExperience(embedded.experience as unknown[]);
             let targetIndustries: string[] = (embedded.targetIndustries as string[]) || [];
             let skillsToDevelop: string[] = (embedded.skillsToDevelop as string[]) || [];
-            let codingProfiles = (embedded.codingProfiles as StudentCareerProfileViewData["codingProfiles"]) || [];
-            let socialLinks = (embedded.socialLinks as StudentCareerProfileViewData["socialLinks"]) || [];
-            let otherLinks = (embedded.otherLinks as StudentCareerProfileViewData["otherLinks"]) || [];
+            let codingProfiles = serializeCodingProfiles(embedded.codingProfiles as unknown[]);
+            let socialLinks = serializeSocialLinks(embedded.socialLinks as unknown[]);
+            let otherLinks = serializeOtherLinks(embedded.otherLinks as unknown[]);
 
             // Lookup standalone StudentProfile from batched map
             const sp = menteeProfileMap.get(studentUserId) || null;
@@ -174,15 +154,23 @@ export default async function MentorMenteesPage() {
               cgpa = (sp.cgpa as number) || cgpa;
               totalPoints = (sp.totalPoints as number) || totalPoints;
               skills = (sp.skills as string[]) || skills;
-              projects = (sp.projects as typeof projects) || projects;
+              if (Array.isArray(sp.projects)) {
+                projects = serializeStudentProjects(sp.projects as unknown[]);
+              }
               if (Array.isArray(sp.experience)) {
-                experience = normalizeExperience(sp.experience as unknown[]);
+                experience = serializeStudentExperience(sp.experience as unknown[]);
               }
               targetIndustries = (sp.targetIndustries as string[]) || targetIndustries;
               skillsToDevelop = (sp.skillsToDevelop as string[]) || skillsToDevelop;
-              codingProfiles = (sp.codingProfiles as typeof codingProfiles) || codingProfiles;
-              socialLinks = (sp.socialLinks as typeof socialLinks) || socialLinks;
-              otherLinks = (sp.otherLinks as typeof otherLinks) || otherLinks;
+              if (Array.isArray(sp.codingProfiles)) {
+                codingProfiles = serializeCodingProfiles(sp.codingProfiles as unknown[]);
+              }
+              if (Array.isArray(sp.socialLinks)) {
+                socialLinks = serializeSocialLinks(sp.socialLinks as unknown[]);
+              }
+              if (Array.isArray(sp.otherLinks)) {
+                otherLinks = serializeOtherLinks(sp.otherLinks as unknown[]);
+              }
             }
 
             // Filter strictly tasks assigned by THIS mentor to THIS mentee
@@ -308,7 +296,7 @@ export default async function MentorMenteesPage() {
   }
 
   if (!mentorId) {
-    redirect("/login");
+    redirect("/api/v1/auth/clear-session?next=%2Fmentor%2Fmentees");
   }
 
   return <MentorMenteesView mentees={menteesList} />;

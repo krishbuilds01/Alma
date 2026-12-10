@@ -1,12 +1,20 @@
 import React from "react";
-import { cookies } from "next/headers";
-import { verifyAccess } from "@/lib/app-tokens";
+import { redirect } from "next/navigation";
+import { verifySessionUser } from "@/lib/dal";
+import { isMentorRole } from "@/lib/token-verify";
 import { connectDB } from "@/lib/db";
 import { MentorshipRequest, MentorCapacity, Mentorship } from "@/lib/models";
 import { StudentProfile } from "@/lib/models/User";
 import { MAX_MENTEES_PER_MENTOR } from "@/lib/config";
 import { MentorRequestsList, PendingRequestItem } from "./_components/mentor-requests-list";
 import { StudentCareerProfileViewData } from "@/actions/profile";
+import {
+  serializeStudentProjects,
+  serializeStudentExperience,
+  serializeCodingProfiles,
+  serializeSocialLinks,
+  serializeOtherLinks,
+} from "@/lib/utils/profile-serialization";
 
 
 export const metadata = {
@@ -14,41 +22,31 @@ export const metadata = {
   description: "Review incoming student mentorship introductions and accept or decline requests.",
 };
 
-interface RawExperienceItem {
-  role?: string;
-  company?: string;
-  startDate?: Date | string;
-  endDate?: Date | string;
-  current?: boolean;
-  description?: string;
-}
-
-function normalizeExperience(rawExpList?: unknown[]) {
-  if (!Array.isArray(rawExpList)) return [];
-  return (rawExpList as RawExperienceItem[]).map((exp) => ({
-    role: String(exp.role || ""),
-    company: String(exp.company || ""),
-    startDate: exp.startDate instanceof Date ? exp.startDate.toISOString() : (exp.startDate ? String(exp.startDate) : undefined),
-    endDate: exp.endDate instanceof Date ? exp.endDate.toISOString() : (exp.endDate ? String(exp.endDate) : undefined),
-    current: Boolean(exp.current),
-    description: exp.description ? String(exp.description) : undefined,
-  }));
-}
-
 export default async function MentorRequestsPage() {
+  const session = await verifySessionUser();
+  if (!session || !isMentorRole(session.role)) {
+    redirect("/api/v1/auth/clear-session?next=%2Fmentor%2Frequests");
+  }
+
   await connectDB();
 
   const pendingRequests: PendingRequestItem[] = [];
   let activeMenteesCount = 0;
   let maxMenteesLimit = MAX_MENTEES_PER_MENTOR;
+  let isIntakePaused = false;
+  let intakeLock:
+    | {
+        stoppedByOfficer: boolean;
+        reason?: string;
+        stoppedByName?: string;
+        stoppedAt?: string;
+      }
+    | undefined;
 
   try {
-    const cookieStore = await cookies();
-    const token = cookieStore.get("access_token")?.value;
-    if (token) {
-      const payload = await verifyAccess(token);
-      if (payload?.sub) {
-        const mentorId = payload.sub;
+    {
+      {
+        const mentorId = session.userId;
 
         // 1. Fetch active capacity stats
         activeMenteesCount = await Mentorship.countDocuments({
@@ -59,6 +57,17 @@ export default async function MentorRequestsPage() {
         const capacity = await MentorCapacity.findOne({ mentorId }).lean();
         if (capacity?.maxMentees && capacity.maxMentees > 0) {
           maxMenteesLimit = Math.min(capacity.maxMentees, MAX_MENTEES_PER_MENTOR);
+        }
+        isIntakePaused = Boolean(
+          capacity && (capacity.acceptingRequests === false || capacity.status === "paused")
+        );
+        if (isIntakePaused && capacity?.pauseSource === "officer") {
+          intakeLock = {
+            stoppedByOfficer: true,
+            reason: capacity.pauseReason || undefined,
+            stoppedByName: capacity.pausedByName || undefined,
+            stoppedAt: capacity.pausedAt ? new Date(capacity.pausedAt).toISOString() : undefined,
+          };
         }
 
         // 2. Query pending requests for this mentor
@@ -100,14 +109,8 @@ export default async function MentorRequestsPage() {
           let cgpa: number | undefined;
           let totalPoints = 0;
           let skills: string[] = [];
-          let projects: Array<{
-            title: string;
-            description?: string;
-            liveLink?: string;
-            githubLink?: string;
-            techStack: string[];
-          }> = [];
-          let experience: ReturnType<typeof normalizeExperience> = [];
+          let projects: StudentCareerProfileViewData["projects"] = [];
+          let experience: StudentCareerProfileViewData["experience"] = [];
 
           let targetIndustries: string[] = [];
           let skillsToDevelop: string[] = [];
@@ -126,15 +129,23 @@ export default async function MentorRequestsPage() {
             cgpa = (sp?.cgpa as number) ?? (embedded.cgpa as number) ?? undefined;
             totalPoints = (sp?.totalPoints as number) ?? (embedded.totalPoints as number) ?? 0;
             skills = ((sp?.skills as string[]) || (embedded.skills as string[]) || []);
-            projects = ((sp?.projects as typeof projects) || (embedded.projects as typeof projects) || []);
-            experience = normalizeExperience(
+            projects = serializeStudentProjects(
+              (sp?.projects as unknown[]) || (embedded.projects as unknown[]) || []
+            );
+            experience = serializeStudentExperience(
               (sp?.experience as unknown[]) || (embedded.experience as unknown[]) || []
             );
             targetIndustries = ((sp?.targetIndustries as string[]) || (embedded.targetIndustries as string[]) || []);
             skillsToDevelop = ((sp?.skillsToDevelop as string[]) || (embedded.skillsToDevelop as string[]) || []);
-            codingProfiles = (sp?.codingProfiles as StudentCareerProfileViewData["codingProfiles"]) || (embedded.codingProfiles as StudentCareerProfileViewData["codingProfiles"]) || [];
-            socialLinks = (sp?.socialLinks as StudentCareerProfileViewData["socialLinks"]) || (embedded.socialLinks as StudentCareerProfileViewData["socialLinks"]) || [];
-            otherLinks = (sp?.otherLinks as StudentCareerProfileViewData["otherLinks"]) || (embedded.otherLinks as StudentCareerProfileViewData["otherLinks"]) || [];
+            codingProfiles = serializeCodingProfiles(
+              (sp?.codingProfiles as unknown[]) || (embedded.codingProfiles as unknown[]) || []
+            );
+            socialLinks = serializeSocialLinks(
+              (sp?.socialLinks as unknown[]) || (embedded.socialLinks as unknown[]) || []
+            );
+            otherLinks = serializeOtherLinks(
+              (sp?.otherLinks as unknown[]) || (embedded.otherLinks as unknown[]) || []
+            );
           }
 
           const studentName = (studentObj?.name as string) || "Student Mentee";
@@ -198,6 +209,8 @@ export default async function MentorRequestsPage() {
         initialRequests={pendingRequests}
         activeMenteesCount={activeMenteesCount}
         maxMenteesLimit={maxMenteesLimit}
+        isIntakePaused={isIntakePaused}
+        intakeLock={intakeLock}
       />
     </div>
   );

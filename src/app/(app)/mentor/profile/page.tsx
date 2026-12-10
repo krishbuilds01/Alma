@@ -1,12 +1,12 @@
 import React from "react";
-import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
-import { verifyAccess } from "@/lib/app-tokens";
+import { verifySessionUser } from "@/lib/dal";
+import { isMentorRole } from "@/lib/token-verify";
 import { connectDB } from "@/lib/db";
 import { User, MentorProfile } from "@/lib/models/User";
 import { MentorCapacity } from "@/lib/models";
 import { MAX_MENTEES_PER_MENTOR } from "@/lib/config";
-import { getMentorRatingSummary } from "@/actions/feedback";
+import { getMentorImpactStats, getMentorRatingSummary } from "@/lib/utils/mentor-stats";
 import { MentorProfileEditor, MentorProfileData } from "./_components/mentor-profile-editor";
 
 
@@ -16,23 +16,29 @@ export const metadata = {
 };
 
 export default async function MentorProfilePage() {
+  const session = await verifySessionUser();
+  if (!session || !isMentorRole(session.role)) {
+    redirect("/api/v1/auth/clear-session?next=%2Fmentor%2Fprofile");
+  }
+
   await connectDB();
 
   let profileData: MentorProfileData | null = null;
 
   try {
-    const cookieStore = await cookies();
-    const token = cookieStore.get("access_token")?.value;
-    if (token) {
-      const payload = await verifyAccess(token);
-      if (payload?.sub) {
-        const user = await User.findById(payload.sub).lean();
+    {
+      {
+        const user = await User.findById(session.userId).lean();
         if (user) {
           const [standalone, capacity, ratingSummary] = await Promise.all([
             MentorProfile.findOne({ userId: user._id }).lean() as Promise<Record<string, unknown> | null>,
             MentorCapacity.findOne({ mentorId: user._id }).lean(),
             getMentorRatingSummary(String(user._id)),
           ]);
+          const impactStats = await getMentorImpactStats(
+            String(user._id),
+            capacity?.activeMentees ?? 0
+          );
           const embedded = ((user.mentorProfile || {}) as Record<string, unknown>);
 
           const isStopped =
@@ -42,6 +48,10 @@ export default async function MentorProfilePage() {
             embedded.availability === "stopped" ||
             standalone?.availability === "waitlist" ||
             embedded.availability === "waitlist";
+
+          const isStoppedByOfficer = Boolean(
+            isStopped && capacity?.pauseSource === "officer"
+          );
 
           profileData = {
             name: user.name || user.email.split("@")[0] || "Mentor",
@@ -54,10 +64,19 @@ export default async function MentorProfilePage() {
             headline: (standalone?.headline as string) ?? (embedded.headline as string) ?? "",
             bio: (standalone?.bio as string) ?? (embedded.bio as string) ?? "",
             availability: isStopped ? "stopped" : "open",
+            intakeStoppedByOfficer: isStoppedByOfficer,
+            intakeStopReason: isStoppedByOfficer ? (capacity?.pauseReason as string | undefined) : undefined,
+            intakeStoppedAt:
+              isStoppedByOfficer && capacity?.pausedAt
+                ? new Date(capacity.pausedAt).toISOString()
+                : undefined,
+            intakeStoppedByName: isStoppedByOfficer
+              ? (capacity?.pausedByName as string | undefined)
+              : undefined,
             activeMentees: capacity?.activeMentees ?? 0,
             maxMentees: capacity?.maxMentees ?? MAX_MENTEES_PER_MENTOR,
-            sessionsCompleted: (standalone?.sessionsCompleted as number) ?? (embedded.sessionsCompleted as number) ?? 0,
-            totalMentees: (standalone?.totalMentees as number) ?? (embedded.totalMentees as number) ?? 0,
+            sessionsCompleted: impactStats.sessionsCompleted,
+            totalMentees: impactStats.totalMentees,
             averageRating: ratingSummary.averageRating,
             reviewCount: ratingSummary.reviewCount,
             skills: ((standalone?.skills as MentorProfileData["skills"]) || (embedded.skills as MentorProfileData["skills"]) || []),
@@ -73,10 +92,11 @@ export default async function MentorProfilePage() {
       throw err;
     }
     console.error("Error loading mentor profile:", err);
+    throw err;
   }
 
   if (!profileData) {
-    redirect("/login");
+    redirect("/api/v1/auth/clear-session?next=%2Fmentor%2Fprofile");
   }
 
   return (

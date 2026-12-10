@@ -1,15 +1,36 @@
-import { cookies } from "next/headers";
+import { redirect } from "next/navigation";
 import { connectDB } from "@/lib/db";
 import {
   User as UserModel,
   StudentProfile as StudentProfileModel,
   MentorshipRequest as MentorshipRequestModel,
 } from "@/lib/models";
-import { verifyAccess } from "@/lib/app-tokens";
-import { calculateMatchScore } from "@/lib/matching";
+import { matchMentors, type MentorProfileMatchInput } from "@/lib/utils/matching";
+import { isMlCircuitOpen } from "@/lib/recommendation/embedding";
 import { type Mentor } from "./_components/mentor-card";
 import { StudentMentorsDirectory } from "./_components/student-mentors-directory";
-import { getBaseMentorDirectory } from "@/lib/dal";
+import {
+  getBaseMentorDirectory,
+  getMentorDirectoryVersion,
+  verifySessionUser,
+} from "@/lib/dal";
+import { isStudentRole } from "@/lib/token-verify";
+
+const SCORED_DIRECTORY_CACHE_TTL_MS = 30_000;
+const MAX_SCORED_DIRECTORY_CACHE_ENTRIES = 200;
+
+interface ScoredDirectoryCacheEntry {
+  mentors: Mentor[];
+  expiresAt: number;
+}
+
+const globalForScoredMentors = globalThis as typeof globalThis & {
+  __almaScoredMentorsCache?: Map<string, ScoredDirectoryCacheEntry>;
+};
+
+const scoredMentorsCache =
+  globalForScoredMentors.__almaScoredMentorsCache ??
+  (globalForScoredMentors.__almaScoredMentorsCache = new Map());
 
 export const metadata = {
   title: "Mentor Discovery & Matching | Alma",
@@ -26,7 +47,7 @@ const DEMO_MENTORS: Mentor[] = [
     industry: "Financial Technology",
     expertiseTags: ["Distributed Systems", "Go", "Kafka", "PostgreSQL", "System Design"],
     capacity: { maxMentees: 5, activeMentees: 2, remainingSpots: 3 },
-    matchScore: 94,
+    matchScore: 0.94,
     matchRationale: "Strong fit for Financial Technology and Distributed Systems goals",
   },
   {
@@ -38,7 +59,7 @@ const DEMO_MENTORS: Mentor[] = [
     industry: "Cloud Infrastructure",
     expertiseTags: ["Cloud Infrastructure", "Kubernetes", "Docker", "DevOps", "AWS"],
     capacity: { maxMentees: 5, activeMentees: 3, remainingSpots: 2 },
-    matchScore: 89,
+    matchScore: 0.89,
     matchRationale: "Experienced with Kubernetes architecture & cloud transition",
   },
   {
@@ -50,7 +71,7 @@ const DEMO_MENTORS: Mentor[] = [
     industry: "Technology",
     expertiseTags: ["Microservices", "Reliability", "TypeScript", "Next.js", "Go"],
     capacity: { maxMentees: 4, activeMentees: 1, remainingSpots: 3 },
-    matchScore: 96,
+    matchScore: 0.96,
     matchRationale: "Aligned with your Next.js, TypeScript & Microservices pathway",
   },
   {
@@ -62,7 +83,7 @@ const DEMO_MENTORS: Mentor[] = [
     industry: "Artificial Intelligence",
     expertiseTags: ["Artificial Intelligence", "Machine Learning", "PyTorch", "Generative AI", "NLP"],
     capacity: { maxMentees: 3, activeMentees: 1, remainingSpots: 2 },
-    matchScore: 92,
+    matchScore: 0.92,
     matchRationale: "Research & applied guidance for Generative AI and ML engineering",
   },
   {
@@ -74,7 +95,7 @@ const DEMO_MENTORS: Mentor[] = [
     industry: "Product Management",
     expertiseTags: ["Product Management", "Product Strategy", "User Research", "Agile Roadmap"],
     capacity: { maxMentees: 4, activeMentees: 2, remainingSpots: 2 },
-    matchScore: 86,
+    matchScore: 0.86,
     matchRationale: "Industry expertise in tech product discovery and roadmap execution",
   },
   {
@@ -86,7 +107,7 @@ const DEMO_MENTORS: Mentor[] = [
     industry: "Design",
     expertiseTags: ["UI/UX Design", "Design Systems", "Figma", "User Experience", "Interaction Design"],
     capacity: { maxMentees: 4, activeMentees: 1, remainingSpots: 3 },
-    matchScore: 88,
+    matchScore: 0.88,
     matchRationale: "Portfolio reviews and design systems guidance from design leader",
   },
   {
@@ -98,7 +119,7 @@ const DEMO_MENTORS: Mentor[] = [
     industry: "Cybersecurity",
     expertiseTags: ["Cybersecurity", "Cloud Security", "Threat Modeling", "Zero Trust", "Penetration Testing"],
     capacity: { maxMentees: 5, activeMentees: 2, remainingSpots: 3 },
-    matchScore: 87,
+    matchScore: 0.87,
     matchRationale: "Direct mentorship for Cloud Security & InfoSec career pathways",
   },
   {
@@ -110,63 +131,84 @@ const DEMO_MENTORS: Mentor[] = [
     industry: "Data Science",
     expertiseTags: ["Data Science", "Recommendation Systems", "Python", "SQL", "Big Data"],
     capacity: { maxMentees: 4, activeMentees: 2, remainingSpots: 2 },
-    matchScore: 91,
+    matchScore: 0.91,
     matchRationale: "Strong technical alignment with Data Science and Big Data stacks",
   },
 ];
 
 interface StudentUserDoc {
   name?: string;
+  institutionId?: string;
   studentProfile?: {
     targetIndustries?: string[];
     skillsToDevelop?: string[];
     skills?: string[];
+    major?: string;
+    department?: string;
+    graduationYear?: number;
+    targetJobRole?: string;
+    careerGoals?: string;
+    bio?: string;
+    knowledgeGaps?: string[];
   };
 }
 
 export default async function StudentMentorsPage() {
+  const session = await verifySessionUser();
+  if (!session || !isStudentRole(session.role)) {
+    redirect("/api/v1/auth/clear-session?next=%2Fstudent%2Fmentors");
+  }
+
   await connectDB();
 
-  let studentUserId: string | null = null;
+  const studentUserId = session.userId;
+  const studentInstitutionId = session.institutionId || "INST-001";
   let studentUser: StudentUserDoc | null = null;
   let studentProfile: {
     targetIndustries?: string[];
     skillsToDevelop?: string[];
     skills?: string[];
+    major?: string;
+    department?: string;
+    graduationYear?: number;
+    targetJobRole?: string;
+    careerGoals?: string;
+    bio?: string;
+    knowledgeGaps?: string[];
   } | null = null;
-  try {
-    const cookieStore = await cookies();
-    const token = cookieStore.get("access_token")?.value;
-    if (token) {
-      const payload = await verifyAccess(token);
-      if (payload?.sub && typeof payload.sub === "string") {
-        studentUserId = payload.sub;
-      }
-    }
-  } catch (err) {
-    if (err && typeof err === "object" && "digest" in err) throw err;
-  }
 
-  // 1. Parallel Batch Fetching: Fetch student identity, profile, pending requests, and cached mentor directory concurrently
   const [fetchedUser, fetchedProfile, pendingRequests, baseMentors] = await Promise.all([
     studentUserId
-      ? (UserModel.findById(studentUserId).select("name studentProfile").lean() as Promise<StudentUserDoc | null>)
+      ? (UserModel.findById(studentUserId)
+          .select("name institutionId studentProfile")
+          .lean() as Promise<StudentUserDoc | null>)
       : Promise.resolve(null),
     studentUserId
       ? (StudentProfileModel.findOne({ userId: studentUserId }).lean() as Promise<{
           targetIndustries?: string[];
           skillsToDevelop?: string[];
           skills?: string[];
+          major?: string;
+          department?: string;
+          graduationYear?: number;
+          targetJobRole?: string;
+          careerGoals?: string;
+          bio?: string;
+          knowledgeGaps?: string[];
         } | null>)
       : Promise.resolve(null),
     studentUserId
-      ? MentorshipRequestModel.find({ studentId: studentUserId, status: "pending" }).select("mentorId").lean()
+      ? MentorshipRequestModel.find({ studentId: studentUserId, status: "pending" })
+          .select("mentorId")
+          .lean()
       : Promise.resolve([]),
-    getBaseMentorDirectory(),
+    getBaseMentorDirectory(studentInstitutionId),
   ]);
 
   studentUser = fetchedUser;
   studentProfile = fetchedProfile;
+  const resolvedInstitutionId =
+    studentUser?.institutionId || studentInstitutionId || "INST-001";
 
   const embeddedProfile = (studentUser?.studentProfile || {}) as Record<string, unknown>;
 
@@ -195,85 +237,152 @@ export default async function StudentMentorsPage() {
     ...((embeddedProfile.skills as string[]) || []),
   ];
 
-  const pendingMentorIds = new Set(
-    pendingRequests.map((r) => String(r.mentorId))
-  );
+  const pendingMentorIds = new Set(pendingRequests.map((r) => String(r.mentorId)));
 
-  // Filter out student themselves if registered as an alumni mentor
-  const eligibleMentors = studentUserId
+  const eligibleBaseMentors = studentUserId
     ? baseMentors.filter((m) => m.mentorId !== studentUserId)
     : baseMentors;
 
-  // 2. Calculate verified match scores and rationales
-  let mentors: Mentor[] = eligibleMentors.map((alumni) => {
-    const match = calculateMatchScore(
-      {
-        targetIndustries: studentTargets,
-        skillsToDevelop: studentSkills,
-        skills: studentAllSkills,
-      },
-      {
+  const studentMatchInput = {
+    studentId: studentUserId || "student-discovery",
+    institutionId: resolvedInstitutionId,
+    skills: studentAllSkills,
+    skillsToDevelop: studentSkills,
+    targetIndustries: studentTargets,
+    major: studentProfile?.major || (embeddedProfile.major as string) || undefined,
+    department: studentProfile?.department || (embeddedProfile.department as string) || undefined,
+    graduationYear:
+      studentProfile?.graduationYear || (embeddedProfile.graduationYear as number) || undefined,
+    targetRole:
+      studentProfile?.targetJobRole || (embeddedProfile.targetJobRole as string) || undefined,
+    careerGoals:
+      studentProfile?.careerGoals || (embeddedProfile.careerGoals as string) || undefined,
+    bio: studentProfile?.bio || (embeddedProfile.bio as string) || undefined,
+    knowledgeGaps:
+      studentProfile?.knowledgeGaps || (embeddedProfile.knowledgeGaps as string[]) || [],
+  };
+
+  let mentors: Mentor[] = [];
+
+  if (eligibleBaseMentors.length > 0) {
+    const dirVersion = getMentorDirectoryVersion();
+    const rosterSig = eligibleBaseMentors
+      .map((m) => `${m.mentorId}:${m.activeMentees}/${m.maxMentees}:${m.pendingReservations ?? 0}`)
+      .join(",");
+    const buildCacheKey = (mlHealthy: boolean) =>
+      JSON.stringify([
+        dirVersion,
+        mlHealthy,
+        studentMatchInput.studentId,
+        studentMatchInput.institutionId,
+        studentMatchInput.department || "",
+        studentMatchInput.targetRole || "",
+        studentMatchInput.careerGoals || "",
+        studentSkills.join("|"),
+        studentAllSkills.join("|"),
+        studentTargets.join("|"),
+        rosterSig,
+      ]);
+    const scoredCacheKey = buildCacheKey(!isMlCircuitOpen());
+
+    const cachedScored = scoredMentorsCache.get(scoredCacheKey);
+    let baseScoredMentors: Mentor[];
+    if (cachedScored && cachedScored.expiresAt > Date.now()) {
+      baseScoredMentors = cachedScored.mentors;
+    } else {
+      const matchInputs: MentorProfileMatchInput[] = eligibleBaseMentors.map((alumni) => ({
+        mentorId: alumni.mentorId,
+        name: alumni.name || "Alumni Mentor",
+        institutionId: alumni.institutionId || resolvedInstitutionId,
+        isVerified: true,
+        verificationStatus: "verified",
+        company: alumni.company,
+        jobTitle: alumni.jobTitle,
         industry: alumni.industry,
         expertiseTags: alumni.expertiseTags || [],
-        jobTitle: alumni.jobTitle,
-        company: alumni.company,
-      }
-    );
+        skills: (alumni.skills as MentorProfileMatchInput["skills"]) || [],
+        skillsCanTeach: alumni.skillsCanTeach,
+        topicsCanMentor: alumni.topicsCanMentor,
+        bio: alumni.bio,
+        headline: alumni.headline,
+        department: alumni.department,
+        graduationYear: alumni.graduationYear,
+        yearsOfExperience: alumni.yearsOfExperience,
+        availabilitySchedule: alumni.availabilitySchedule,
+        reliabilityStats: alumni.reliabilityStats,
+        maxMentees: alumni.maxMentees ?? 1,
+        activeMentees: alumni.activeMentees ?? 0,
+        pendingReservations: alumni.pendingReservations ?? 0,
+        availability: "open",
+      }));
 
-    const maxMentees = alumni.maxMentees ?? 1;
-    const activeMentees = alumni.activeMentees ?? 0;
-
-    return {
-      id: alumni.id,
-      mentorId: alumni.mentorId,
-      name: alumni.name || "Alumni Mentor",
-      company: alumni.company || "Independent",
-      jobTitle: alumni.jobTitle || "Mentor",
-      industry: alumni.industry || "Technology",
-      expertiseTags: alumni.expertiseTags || [],
-      capacity: {
-        maxMentees,
-        activeMentees,
-        remainingSpots: Math.max(0, maxMentees - activeMentees),
-      },
-      matchScore: match.score,
-      matchRationale: match.rationale,
-      hasPendingRequest: pendingMentorIds.has(alumni.mentorId),
-    };
-  });
-
-  // Fallback to high-quality demo mentors if database has none
-  if (mentors.length === 0) {
-    mentors = DEMO_MENTORS.map((m) => {
-      const match = calculateMatchScore(
-        {
-          targetIndustries: studentTargets,
-          skillsToDevelop: studentSkills,
-          skills: studentAllSkills,
+      const scored = await matchMentors(studentMatchInput, matchInputs);
+      baseScoredMentors = scored.map((m) => ({
+        id: m.mentorId,
+        mentorId: m.mentorId,
+        name: m.name || "Alumni Mentor",
+        company: m.company || "Independent",
+        jobTitle: m.jobTitle || "Mentor",
+        industry: m.industry || "Technology",
+        expertiseTags: m.expertiseTags || [],
+        capacity: {
+          maxMentees: m.maxMentees,
+          activeMentees: m.activeMentees,
+          remainingSpots: m.remainingSpots,
         },
-        {
-          industry: m.industry,
-          expertiseTags: m.expertiseTags || [],
-          jobTitle: m.jobTitle,
-          company: m.company,
-        }
-      );
+        matchScore: m.score,
+        matchRationale: m.rationale,
+      }));
 
+      if (scoredMentorsCache.size >= MAX_SCORED_DIRECTORY_CACHE_ENTRIES) {
+        const oldestKey = scoredMentorsCache.keys().next().value;
+        if (oldestKey) scoredMentorsCache.delete(oldestKey);
+      }
+      const postCallCacheKey = buildCacheKey(!isMlCircuitOpen());
+      scoredMentorsCache.set(postCallCacheKey, {
+        mentors: baseScoredMentors,
+        expiresAt: Date.now() + SCORED_DIRECTORY_CACHE_TTL_MS,
+      });
+    }
+
+    mentors = baseScoredMentors.map((m) => ({
+      ...m,
+      hasPendingRequest: pendingMentorIds.has(m.mentorId),
+    }));
+  }
+
+  if (mentors.length === 0) {
+    const demoInputs: MentorProfileMatchInput[] = DEMO_MENTORS.map((m) => ({
+      mentorId: m.mentorId,
+      name: m.name,
+      institutionId: resolvedInstitutionId,
+      company: m.company,
+      jobTitle: m.jobTitle,
+      industry: m.industry,
+      expertiseTags: m.expertiseTags,
+      maxMentees: m.capacity?.maxMentees ?? 5,
+      activeMentees: m.capacity?.activeMentees ?? 0,
+      availability: "open",
+    }));
+    const scoredDemos = await matchMentors(studentMatchInput, demoInputs);
+    const scoredDemoMap = new Map(scoredDemos.map((s) => [s.mentorId, s]));
+
+    mentors = DEMO_MENTORS.map((m) => {
+      const scored = scoredDemoMap.get(m.mentorId);
       return {
         ...m,
-        matchScore: match.score || m.matchScore,
-        matchRationale: match.rationale || m.matchRationale,
+        matchScore: scored ? scored.score : m.matchScore,
+        matchRationale: scored?.rationale || m.matchRationale,
         hasPendingRequest: pendingMentorIds.has(m.mentorId),
       };
     });
   }
 
-  // Sort by match score descending
   mentors.sort((a, b) => b.matchScore - a.matchScore);
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
-      {/* Page Header (Consistent with Mentor Workspace Design System) */}
+      {/* Page Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <span className="uppercase tracking-widest text-[10px] font-semibold text-primary-600 font-mono">
@@ -283,7 +392,7 @@ export default async function StudentMentorsPage() {
             Discover Mentors
           </h1>
           <p className="text-xs sm:text-sm text-stone-500 mt-1">
-            Find trusted alumni who match your goals, interests, and career trajectory. Every recommendation is explainable with visible capacity limits.
+            Find trusted alumni who align with your goals, interests, and career trajectory. Every recommendation is explainable with visible capacity limits.
           </p>
         </div>
       </div>

@@ -18,7 +18,7 @@ import {
   Layers,
   ArrowRight,
 } from "lucide-react";
-import { StudentAnalyticsOverview } from "@/lib/utils/analytics";
+import type { StudentAnalyticsOverview } from "@/lib/utils/analytics";
 
 interface StudentAnalyticsViewProps {
   analytics: StudentAnalyticsOverview;

@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
-import { connectDB } from "@/lib/db";
+import { connectDB, isDatabaseUnavailableError } from "@/lib/db";
 import { Mentorship } from "@/lib/models/Mentorship";
-import { extractAuthenticatedUser } from "@/lib/app-tokens";
+import { requireAuthenticatedDbUser } from "@/lib/app-tokens";
+import { isMentorRole } from "@/lib/token-verify";
 
 export const dynamic = "force-dynamic";
 
@@ -18,14 +19,16 @@ export async function GET(request: NextRequest) {
   try {
     await connectDB();
 
-    const authUser = await extractAuthenticatedUser(request);
-    if (!authUser) {
+    const dbAuth = await requireAuthenticatedDbUser(request);
+    if (!dbAuth) {
       return NextResponse.json({ error: "Authentication required" }, { status: 401 });
     }
 
-    const role = (authUser.role as string) || "student";
-    if (role !== "alumni" && role !== "mentor" && role !== "administrator") {
+    if (!isMentorRole(dbAuth.role)) {
       return NextResponse.json({ error: "Forbidden: Only mentors can access active mentees" }, { status: 403 });
+    }
+    if (!dbAuth.isVerified || dbAuth.verificationStatus !== "verified") {
+      return NextResponse.json({ error: "Forbidden: Mentor account must be verified" }, { status: 403 });
     }
 
     const searchParams = request.nextUrl.searchParams;
@@ -33,7 +36,7 @@ export async function GET(request: NextRequest) {
 
     // Query active, non-deleted mentorships for this mentor
     const activeMentorships = await Mentorship.find({
-      mentorId: authUser.sub,
+      mentorId: dbAuth.userId,
       status: "active",
       isDeleted: { $ne: true },
     })
@@ -78,6 +81,12 @@ export async function GET(request: NextRequest) {
     const mentees = Array.from(menteesMap.values());
     return NextResponse.json({ mentees });
   } catch (err: unknown) {
+    if (isDatabaseUnavailableError(err)) {
+      return NextResponse.json(
+        { error: "Database temporarily unavailable. Please retry in a moment." },
+        { status: 503 }
+      );
+    }
     const message = err instanceof Error ? err.message : "Internal server error";
     console.error("[GET /api/mentor/mentees] Error:", message);
     return NextResponse.json({ error: "Failed to retrieve mentees" }, { status: 500 });

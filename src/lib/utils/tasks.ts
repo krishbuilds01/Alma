@@ -10,7 +10,13 @@ export type TaskCategory = "ongoing" | "completed" | "missed";
  */
 export function isTaskExpired(dueDateInput: string | Date): boolean {
   if (!dueDateInput) return false;
-  const dueDateStr = typeof dueDateInput === "string" ? dueDateInput : dueDateInput.toISOString();
+  let dueDateStr: string;
+  if (typeof dueDateInput === "string") {
+    dueDateStr = dueDateInput;
+  } else {
+    if (Number.isNaN(dueDateInput.getTime())) return false;
+    dueDateStr = dueDateInput.toISOString();
+  }
   const parts = dueDateStr.split("T")[0].split("-");
   if (parts.length === 3) {
     const year = parseInt(parts[0], 10);

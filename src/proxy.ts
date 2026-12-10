@@ -4,10 +4,13 @@ import {
   verifyAccessToken,
   clearResponseAuthCookies,
   redirectToLoginWithCleanCookies,
+  hasAnyAuthCookie,
+  isAdminRole,
   isMentorRole,
   isOfficerRole,
   isStudentRole,
   getRoleDashboard,
+  getEffectiveRequestOrigin,
 } from "@/lib/token-verify";
 
 /**
@@ -36,6 +39,16 @@ const AUTH_ROUTES = new Set([
   "/verify-otp",
 ]);
 
+function isPublicMetadataPath(pathname: string): boolean {
+  if (pathname.startsWith("/.well-known/")) return true;
+  return (
+    pathname === "/robots.txt" ||
+    pathname === "/sitemap.xml" ||
+    pathname === "/manifest.json" ||
+    pathname === "/manifest.webmanifest"
+  );
+}
+
 function isPublicMarketingPath(pathname: string): boolean {
   if (PUBLIC_STATIC_ROUTES.has(pathname)) return true;
   // Dynamic sub-paths for journey marketing pages
@@ -57,6 +70,11 @@ function isPublicApiPath(pathname: string): boolean {
 export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
+  // 0. Skip browser/crawler metadata endpoints (e.g. Chrome DevTools /.well-known/)
+  if (isPublicMetadataPath(pathname)) {
+    return NextResponse.next();
+  }
+
   // 1. Skip public API authentication endpoints
   if (isPublicApiPath(pathname)) {
     return NextResponse.next();
@@ -73,7 +91,7 @@ export async function proxy(request: NextRequest) {
           { error: "Authentication session expired or invalid" },
           { status: 401 }
         );
-        clearResponseAuthCookies(response);
+        clearResponseAuthCookies(response, request);
         return response;
       }
     }
@@ -87,25 +105,33 @@ export async function proxy(request: NextRequest) {
   // Case A: User is visiting an Auth page (/login, /register, etc.)
   if (isAuthPath(pathname)) {
     if (!accessToken) {
-      // No token -> render auth page normally
+      // Purge any stale secondary cookies (refresh_token, better-auth.*, csrf_token)
+      if (hasAnyAuthCookie(request)) {
+        const response = NextResponse.next();
+        clearResponseAuthCookies(response, request);
+        return response;
+      }
       return NextResponse.next();
     }
 
-    // A token exists: verify it
+    // A token exists: verify signature/expiry and role claim
     const payload = await verifyAccessToken(accessToken);
-    if (!payload) {
-      // The cookie is corrupt/expired!
-      // CRITICAL: Delete the invalid cookie right now so the user sees a clean login page
-      // and does NOT get bounced back into a redirect loop!
+    const hasRecognizedRole =
+      Boolean(payload?.role) &&
+      (isStudentRole(payload?.role) ||
+        isMentorRole(payload?.role) ||
+        isOfficerRole(payload?.role) ||
+        isAdminRole(payload?.role));
+    if (!payload || !payload.sub || !hasRecognizedRole) {
+      // Corrupt/expired/unknown-role JWT: delete ALL cookies immediately so user renders /login cleanly
       const response = NextResponse.next();
-      clearResponseAuthCookies(response);
+      clearResponseAuthCookies(response, request);
       return response;
     }
 
-    // Token is valid and user is already authenticated!
-    // Redirect them to their respective role dashboard so they don't see login again.
-    const targetDashboard = getRoleDashboard(payload.role);
-    return NextResponse.redirect(new URL(targetDashboard, request.url));
+    // Defer authenticated redirect to (auth)/layout.tsx after live DB user verification
+    // so deleted/demoted user tokens never bounce /login -> /portal -> /clear-session.
+    return NextResponse.next();
   }
 
   // Case B: User is visiting a Public Marketing page (/, /features, /how-it-works, etc.)
@@ -131,53 +157,75 @@ export async function proxy(request: NextRequest) {
 
   const role = payload.role;
 
-  // 4. Role-based Route Protection & Dispatching
+  // 4. Strict Role-Based Portal Isolation (Zero Cross-Portal Redirections)
 
-  // Generic /dashboard: dispatch immediately to role workspace
+  // Generic /dashboard: dispatch strictly to authenticated role workspace (or clear & login on unknown role)
   if (pathname === "/dashboard" || pathname === "/dashboard/") {
+    if (
+      !isStudentRole(role) &&
+      !isMentorRole(role) &&
+      !isOfficerRole(role) &&
+      !isAdminRole(role)
+    ) {
+      return redirectToLoginWithCleanCookies(request, pathname);
+    }
     const targetDashboard = getRoleDashboard(role);
-    return NextResponse.redirect(new URL(targetDashboard, request.url));
+    return NextResponse.redirect(new URL(targetDashboard, getEffectiveRequestOrigin(request)));
   }
 
-  // Student routes (/student/*): only students (or administrator)
-  if (pathname.startsWith("/student")) {
-    if (isMentorRole(role)) {
-      return NextResponse.redirect(new URL("/mentor/dashboard", request.url));
-    }
-    if (isOfficerRole(role) && role !== "administrator") {
-      return NextResponse.redirect(new URL("/officer", request.url));
+  // Student routes (/student/* and legacy aliases): strictly student role only
+  if (
+    pathname === "/student" ||
+    pathname.startsWith("/student/") ||
+    pathname === "/mentors" ||
+    pathname === "/mentorship" ||
+    pathname === "/analytics"
+  ) {
+    if (!isStudentRole(role)) {
+      return redirectToLoginWithCleanCookies(request, pathname);
     }
     return NextResponse.next();
   }
 
-  // Mentor routes (/mentor/*): only mentors / alumni (or administrator)
-  if (pathname.startsWith("/mentor")) {
-    if (isStudentRole(role) && !isMentorRole(role) && !isOfficerRole(role)) {
-      return NextResponse.redirect(new URL("/student/dashboard", request.url));
-    }
-    if (isOfficerRole(role) && role !== "administrator") {
-      return NextResponse.redirect(new URL("/officer", request.url));
+  // Mentor routes (/mentor/*): strictly mentor / alumni roles only (no admin crossover)
+  if (pathname === "/mentor" || pathname.startsWith("/mentor/")) {
+    if (!isMentorRole(role)) {
+      return redirectToLoginWithCleanCookies(request, pathname);
     }
     return NextResponse.next();
   }
 
-  // Officer routes (/officer/*): only alumni relations officers / administrators
-  if (pathname.startsWith("/officer")) {
+  // Officer routes (/officer/*): strictly officer roles only (no admin crossover)
+  if (pathname === "/officer" || pathname.startsWith("/officer/")) {
     if (!isOfficerRole(role)) {
-      if (isMentorRole(role)) {
-        return NextResponse.redirect(new URL("/mentor/dashboard", request.url));
-      }
-      return NextResponse.redirect(new URL("/student/dashboard", request.url));
+      return redirectToLoginWithCleanCookies(request, pathname);
     }
     return NextResponse.next();
   }
 
-  // Public/shared profiles or any other authenticated pages
+  // System Admin routes (/admin/*): strictly administrator role only
+  if (pathname === "/admin" || pathname.startsWith("/admin/")) {
+    if (!isAdminRole(role)) {
+      return redirectToLoginWithCleanCookies(request, pathname);
+    }
+    return NextResponse.next();
+  }
+
+  // Mentor public discovery detail view (/profile/[id]): strictly student role only
+  if (pathname === "/profile" || pathname.startsWith("/profile/")) {
+    if (!isStudentRole(role)) {
+      return redirectToLoginWithCleanCookies(request, pathname);
+    }
+    return NextResponse.next();
+  }
+
+  // Any other authenticated page (e.g., unknown route hitting 404)
   return NextResponse.next();
 }
 
 export const config = {
   matcher: [
+    "/api/:path*",
     /*
      * Match all request paths except:
      * - _next/static (static files)

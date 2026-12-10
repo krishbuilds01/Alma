@@ -8,8 +8,14 @@ import {
   Send,
   Loader2,
   Calendar,
+  AlertCircle,
 } from "lucide-react";
 import { nudgeMentorship } from "@/actions/officer";
+import {
+  PairingParticipantChip,
+  ParticipantProfileModal,
+  type OfficerParticipantTarget,
+} from "./participant-profile-modal";
 
 export interface MomentumPairingItem {
   id: string;
@@ -35,6 +41,9 @@ export function RelationshipMomentum({ initialPairings }: RelationshipMomentumPr
   const [filter, setFilter] = useState<"all" | "stalled" | "at_risk" | "healthy">("all");
   const [nudgingId, setNudgingId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ type: "success" | "error"; text: string } | null>(null);
+  const [selectedParticipant, setSelectedParticipant] = useState<OfficerParticipantTarget | null>(
+    null
+  );
 
   const filteredPairings = pairings.filter((p) => {
     if (filter === "all") return true;
@@ -90,7 +99,11 @@ export function RelationshipMomentum({ initialPairings }: RelationshipMomentumPr
           }`}
         >
           <div className="flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+            {feedback.type === "success" ? (
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+            ) : (
+              <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+            )}
             <span>{feedback.text}</span>
           </div>
           <button
@@ -192,13 +205,29 @@ export function RelationshipMomentum({ initialPairings }: RelationshipMomentumPr
                 {/* Pairing Info */}
                 <div className="space-y-1.5 min-w-0">
                   <div className="flex items-center gap-2 flex-wrap">
-                    <span className="font-semibold text-sm text-stone-900">
-                      {pairing.studentName}
-                    </span>
+                    <PairingParticipantChip
+                      roleType="student"
+                      name={pairing.studentName}
+                      onClick={() =>
+                        setSelectedParticipant({
+                          userId: pairing.studentId,
+                          name: pairing.studentName,
+                          roleType: "student",
+                        })
+                      }
+                    />
                     <span className="text-stone-400 text-xs font-light">paired with</span>
-                    <span className="font-semibold text-sm text-stone-900">
-                      {pairing.mentorName}
-                    </span>
+                    <PairingParticipantChip
+                      roleType="mentor"
+                      name={pairing.mentorName}
+                      onClick={() =>
+                        setSelectedParticipant({
+                          userId: pairing.mentorId,
+                          name: pairing.mentorName,
+                          roleType: "mentor",
+                        })
+                      }
+                    />
 
                     {/* Health Tag */}
                     {pairing.health === "healthy" && (
@@ -280,6 +309,11 @@ export function RelationshipMomentum({ initialPairings }: RelationshipMomentumPr
           })}
         </div>
       )}
+
+      <ParticipantProfileModal
+        target={selectedParticipant}
+        onClose={() => setSelectedParticipant(null)}
+      />
     </div>
   );
 }

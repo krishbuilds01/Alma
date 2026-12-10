@@ -22,6 +22,7 @@ import {
   User as UserIcon,
   Globe,
   Link as LinkIcon,
+  Mail,
 } from "lucide-react";
 import { StudentCareerProfileViewData } from "@/actions/profile";
 
@@ -54,6 +55,8 @@ interface StudentCareerProfileModalProps {
   onDecline?: () => void;
   isProcessing?: boolean;
   isAtCapacity?: boolean;
+  acceptDisabledReason?: string;
+  officerContactEmail?: string;
 }
 
 export function StudentCareerProfileModal({
@@ -66,6 +69,8 @@ export function StudentCareerProfileModal({
   onDecline,
   isProcessing = false,
   isAtCapacity = false,
+  acceptDisabledReason,
+  officerContactEmail,
 }: StudentCareerProfileModalProps) {
   // Close on Escape key press
   useEffect(() => {
@@ -215,6 +220,12 @@ export function StudentCareerProfileModal({
                     {profile.major || "Software Developer"} &bull; Class of{" "}
                     {profile.graduationYear || 2028}
                   </p>
+                  {officerContactEmail && (
+                    <p className="text-xs text-stone-600 mt-1.5 inline-flex items-center gap-1.5 bg-stone-100/80 border border-stone-200/80 px-2.5 py-1 rounded-lg font-medium">
+                      <Mail className="w-3.5 h-3.5 text-stone-500" />
+                      <span>{officerContactEmail}</span>
+                    </p>
+                  )}
                 </div>
 
                 {/* Quick Stat Badges on Right */}
@@ -638,6 +649,8 @@ export function StudentCareerProfileModal({
             <span>
               {onAccept
                 ? "Shielded Contact: Personal details remain private. Communication unlocks inside Alma upon acceptance."
+                : officerContactEmail
+                ? "Officer Governance View • Verified Institutional Mentee Dossier"
                 : "Active Mentorship Relationship • Verified Academic Dossier"}
             </span>
           </div>
@@ -671,7 +684,11 @@ export function StudentCareerProfileModal({
                 ) : (
                   <CheckCircle2 className="w-3.5 h-3.5" />
                 )}
-                <span>{isAtCapacity ? "Capacity Reached" : "Accept Mentorship"}</span>
+                <span>
+                  {isAtCapacity
+                    ? acceptDisabledReason || "Capacity Reached"
+                    : "Accept Mentorship"}
+                </span>
               </button>
             ) : (
               <button

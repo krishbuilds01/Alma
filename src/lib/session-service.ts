@@ -1,4 +1,4 @@
-import { IMentorSession } from "./models/MentorSession";
+import type { IMentorSession } from "./models/MentorSession";
 
 // ============================================================================
 // MEETING LINK ALLOW-LIST & VALIDATOR
@@ -157,7 +157,11 @@ export function serializeSession(
       )
     : [];
 
-  const isMentor = mentorIdStr === viewerId || viewerRole === "administrator";
+  const viewerRoleLower = viewerRole?.toLowerCase();
+  const isMentor =
+    mentorIdStr === viewerId ||
+    viewerRoleLower === "administrator" ||
+    viewerRoleLower === "admin";
   const isMentee = menteeIdStrs.includes(viewerId);
 
   // If viewer is neither the mentor nor an included mentee, deny access

@@ -1,11 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import mongoose from "mongoose";
 import { z } from "zod";
-import { connectDB } from "@/lib/db";
+import { connectDB, isDatabaseUnavailableError } from "@/lib/db";
 import { MentorSession, MentorSessionSlot } from "@/lib/models/MentorSession";
 import { Mentorship } from "@/lib/models/Mentorship";
-import { extractAuthenticatedUser } from "@/lib/app-tokens";
+import { requireAuthenticatedDbUser } from "@/lib/app-tokens";
 import { checkOriginIfPresent } from "@/lib/auth-security";
+import { isMentorRole, isStudentRole } from "@/lib/token-verify";
 import { checkSessionOverlap } from "@/lib/utils/scheduling";
 import {
   validateMeetingLink,
@@ -57,15 +58,21 @@ export async function POST(request: NextRequest) {
 
     await connectDB();
 
-    const authUser = await extractAuthenticatedUser(request);
-    if (!authUser) {
+    const dbAuth = await requireAuthenticatedDbUser(request);
+    if (!dbAuth) {
       return NextResponse.json({ error: "Authentication required" }, { status: 401 });
     }
 
-    const role = (authUser.role as string) || "student";
-    if (role !== "alumni" && role !== "mentor" && role !== "administrator") {
+    const role = dbAuth.role;
+    if (!isMentorRole(role)) {
       return NextResponse.json(
-        { error: "Forbidden: Only mentors can schedule mentoring sessions" },
+        { error: "Forbidden: Only verified mentors can schedule mentoring sessions" },
+        { status: 403 }
+      );
+    }
+    if (!dbAuth.isVerified || dbAuth.verificationStatus !== "verified") {
+      return NextResponse.json(
+        { error: "Forbidden: Mentor verification is required to schedule mentoring sessions" },
         { status: 403 }
       );
     }
@@ -115,12 +122,12 @@ export async function POST(request: NextRequest) {
     // Check for idempotency via requestId
     if (requestId) {
       const existingRequestSession = await MentorSession.findOne({
-        mentorId: authUser.sub,
+        mentorId: dbAuth.userId,
         requestId,
       }).lean();
 
       if (existingRequestSession) {
-        const serialized = serializeSession(existingRequestSession, authUser.sub, role);
+        const serialized = serializeSession(existingRequestSession, dbAuth.userId, role);
         return NextResponse.json({ success: true, session: serialized }, { status: 200 });
       }
     }
@@ -141,7 +148,7 @@ export async function POST(request: NextRequest) {
     // Mentee is eligible if an active, non-deleted Mentorship exists with this mentor.
     // =========================================================================
     const activeMentorships = await Mentorship.find({
-      mentorId: authUser.sub,
+      mentorId: dbAuth.userId,
       studentId: { $in: menteeObjectIds },
       status: "active",
       isDeleted: { $ne: true },
@@ -170,7 +177,7 @@ export async function POST(request: NextRequest) {
     // Status must be "scheduled"
     // =========================================================================
     const conflictingSession = await MentorSession.findOne({
-      mentorId: authUser.sub,
+      mentorId: dbAuth.userId,
       status: "scheduled",
       startTime: { $lt: endTime },
       endTime: { $gt: startTime },
@@ -192,16 +199,12 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Also check legacy Session collection for overlapping scheduled calls
-    const timeStr = startTime.toLocaleTimeString("en-US", {
-      hour: "numeric",
-      minute: "2-digit",
-      hour12: true,
-    });
+    // Also check legacy Session collection for overlapping scheduled calls using the exact UTC instant
     const legacyOverlap = await checkSessionOverlap({
-      mentorId: authUser.sub,
+      mentorId: dbAuth.userId,
       date: startTime,
-      time: timeStr,
+      time: startTime.toISOString(),
+      exactStartTime: startTime,
       durationMinutes,
     });
 
@@ -222,7 +225,7 @@ export async function POST(request: NextRequest) {
     const sessionId = new mongoose.Types.ObjectId();
     const slotDates = generate5MinSlots(startTime, durationMinutes);
     const slotDocs = slotDates.map((slot) => ({
-      mentorId: new mongoose.Types.ObjectId(authUser.sub),
+      mentorId: new mongoose.Types.ObjectId(dbAuth.userId),
       slot,
       sessionId,
     }));
@@ -255,7 +258,7 @@ export async function POST(request: NextRequest) {
     try {
       const newSession = await MentorSession.create({
         _id: sessionId,
-        mentorId: new mongoose.Types.ObjectId(authUser.sub),
+        mentorId: new mongoose.Types.ObjectId(dbAuth.userId),
         menteeIds: menteeObjectIds,
         topic: topic || undefined,
         startTime,
@@ -266,7 +269,7 @@ export async function POST(request: NextRequest) {
         requestId: requestId || undefined,
       });
 
-      const serialized = serializeSession(newSession, authUser.sub, role);
+      const serialized = serializeSession(newSession, dbAuth.userId, role);
       return NextResponse.json({ success: true, session: serialized }, { status: 201 });
     } catch (createErr) {
       // Rollback inserted slots if creating MentorSession failed
@@ -274,6 +277,9 @@ export async function POST(request: NextRequest) {
       throw createErr;
     }
   } catch (err: unknown) {
+    if (isDatabaseUnavailableError(err)) {
+      return NextResponse.json({ error: "Database service temporarily unavailable" }, { status: 503 });
+    }
     const message = err instanceof Error ? err.message : "Internal error";
     console.error("[POST /api/sessions] Error:", message);
     return NextResponse.json({ error: "Failed to create session" }, { status: 500 });
@@ -290,12 +296,12 @@ export async function GET(request: NextRequest) {
   try {
     await connectDB();
 
-    const authUser = await extractAuthenticatedUser(request);
-    if (!authUser) {
+    const dbAuth = await requireAuthenticatedDbUser(request);
+    if (!dbAuth) {
       return NextResponse.json({ error: "Authentication required" }, { status: 401 });
     }
 
-    const role = (authUser.role as string) || "student";
+    const role = dbAuth.role;
     const searchParams = request.nextUrl.searchParams;
     const statusParam = searchParams.get("status");
     const fromParam = searchParams.get("from");
@@ -303,11 +309,11 @@ export async function GET(request: NextRequest) {
 
     const query: Record<string, unknown> = {};
 
-    if (role === "alumni" || role === "mentor") {
-      query.mentorId = authUser.sub;
-    } else if (role === "student") {
-      query.menteeIds = authUser.sub;
-    } else if (role !== "administrator") {
+    if (isMentorRole(role)) {
+      query.mentorId = dbAuth.userId;
+    } else if (isStudentRole(role)) {
+      query.menteeIds = dbAuth.userId;
+    } else {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
 
@@ -317,8 +323,20 @@ export async function GET(request: NextRequest) {
 
     if (fromParam || toParam) {
       const timeFilter: Record<string, Date> = {};
-      if (fromParam) timeFilter.$gte = new Date(fromParam);
-      if (toParam) timeFilter.$lte = new Date(toParam);
+      if (fromParam) {
+        const fromDate = new Date(fromParam);
+        if (Number.isNaN(fromDate.getTime())) {
+          return NextResponse.json({ error: "Invalid 'from' date parameter" }, { status: 400 });
+        }
+        timeFilter.$gte = fromDate;
+      }
+      if (toParam) {
+        const toDate = new Date(toParam);
+        if (Number.isNaN(toDate.getTime())) {
+          return NextResponse.json({ error: "Invalid 'to' date parameter" }, { status: 400 });
+        }
+        timeFilter.$lte = toDate;
+      }
       query.startTime = timeFilter;
     }
 
@@ -327,11 +345,14 @@ export async function GET(request: NextRequest) {
       .lean();
 
     const serializedSessions = sessions
-      .map((s) => serializeSession(s, authUser.sub, role))
+      .map((s) => serializeSession(s, dbAuth.userId, role))
       .filter((s): s is NonNullable<typeof s> => s !== null);
 
     return NextResponse.json({ sessions: serializedSessions });
   } catch (err: unknown) {
+    if (isDatabaseUnavailableError(err)) {
+      return NextResponse.json({ error: "Database service temporarily unavailable" }, { status: 503 });
+    }
     const message = err instanceof Error ? err.message : "Internal error";
     console.error("[GET /api/sessions] Error:", message);
     return NextResponse.json({ error: "Failed to retrieve sessions" }, { status: 500 });

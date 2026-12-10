@@ -1,4 +1,4 @@
-import { unstable_cache } from "next/cache";
+import { unstable_cache, revalidateTag } from "next/cache";
 import mongoose from "mongoose";
 import { connectDB } from "@/lib/db";
 import { Action } from "@/lib/models/Tasks";
@@ -315,6 +315,11 @@ export async function fetchStudent12MonthAnalytics(
  */
 export async function invalidateStudentAnalyticsCache(studentId: string): Promise<void> {
   await invalidateCache(`analytics:student:${studentId}`);
+  try {
+    revalidateTag("student-analytics", "max");
+  } catch {
+    // Ignore when called outside Next.js request context
+  }
 }
 
 /**

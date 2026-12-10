@@ -27,7 +27,8 @@ export function calculateSessionInterval(
   timeString: string,
   durationMinutes: number = 45
 ): SessionTimeInterval {
-  const baseDate = new Date(dateInput);
+  const rawDate = new Date(dateInput);
+  const baseDate = Number.isNaN(rawDate.getTime()) ? new Date(0) : rawDate;
 
   let hours = 12;
   let minutes = 0;
@@ -43,8 +44,10 @@ export function calculateSessionInterval(
       if (meridian === "PM" && h < 12) h += 12;
       if (meridian === "AM" && h === 12) h = 0;
 
-      hours = h;
-      minutes = m;
+      if (Number.isFinite(h) && h >= 0 && h <= 23 && Number.isFinite(m) && m >= 0 && m <= 59) {
+        hours = h;
+        minutes = m;
+      }
     }
   }
 
@@ -52,8 +55,9 @@ export function calculateSessionInterval(
   const start = new Date(baseDate);
   start.setHours(hours, minutes, 0, 0);
 
-  // Calculate end date based on durationMinutes (Step 1 requirement)
-  const durationMs = Math.max(durationMinutes, 15) * 60 * 1000;
+  // Calculate end date based on finite positive durationMinutes
+  const safeDuration = Number.isFinite(durationMinutes) ? Math.max(durationMinutes, 15) : 45;
+  const durationMs = safeDuration * 60 * 1000;
   const end = new Date(start.getTime() + durationMs);
 
   return { start, end };
@@ -71,17 +75,30 @@ export async function checkSessionOverlap(params: {
   menteeId?: string | null;
   date: Date | string;
   time: string;
+  exactStartTime?: Date;
   durationMinutes?: number;
   excludeSessionId?: string;
 }): Promise<OverlapValidationResult> {
+  if (!params.mentorId || !mongoose.Types.ObjectId.isValid(params.mentorId)) {
+    return { hasOverlap: false };
+  }
+
+  const parsedDate = new Date(params.date);
+  if (Number.isNaN(parsedDate.getTime())) {
+    return { hasOverlap: false };
+  }
+
   await connectDB();
 
   const duration = params.durationMinutes || 45;
-  const { start: newStart, end: newEnd } = calculateSessionInterval(
-    params.date,
-    params.time,
-    duration
-  );
+  const safeDuration = Number.isFinite(duration) ? Math.max(duration, 15) : 45;
+  const { start: newStart, end: newEnd } =
+    params.exactStartTime && !Number.isNaN(params.exactStartTime.getTime())
+      ? {
+          start: params.exactStartTime,
+          end: new Date(params.exactStartTime.getTime() + safeDuration * 60 * 1000),
+        }
+      : calculateSessionInterval(params.date, params.time, safeDuration);
 
   // Look for sessions on the same calendar day (+- 1 day buffer for timezones)
   const dayStart = new Date(newStart);
@@ -128,7 +145,9 @@ export async function checkSessionOverlap(params: {
           id: String(session._id),
           title: session.title,
           time: session.time,
-          date: session.date.toISOString(),
+          date: session.date && !Number.isNaN(new Date(session.date).getTime())
+            ? new Date(session.date).toISOString()
+            : "",
         },
         reason: `Scheduling conflict: Overlaps with an existing session "${session.title}" (${session.time}).`,
       };

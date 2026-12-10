@@ -38,6 +38,7 @@ export function TerminateMentorshipModal({
       window.addEventListener("keydown", handleKeyDown);
       setReason("");
       setErrorMessage(null);
+      setIsSubmitting(false);
     }
 
     return () => {
@@ -50,6 +51,7 @@ export function TerminateMentorshipModal({
 
   const handleConfirm = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmitting) return;
     setErrorMessage(null);
 
     const trimmedReason = reason.trim();
@@ -72,6 +74,7 @@ export function TerminateMentorshipModal({
         return;
       }
 
+      setIsSubmitting(false);
       onSuccess?.();
       onClose();
     } catch {

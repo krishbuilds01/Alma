@@ -1,11 +1,13 @@
 import React from "react";
-import { cookies } from "next/headers";
 import { redirect, notFound } from "next/navigation";
-import { verifyAccess } from "@/lib/app-tokens";
+import mongoose from "mongoose";
+import { verifySessionUser } from "@/lib/dal";
+import { isStudentRole } from "@/lib/token-verify";
 import { connectDB } from "@/lib/db";
 import { Mentorship } from "@/lib/models/Mentorship";
 import { Message } from "@/lib/models/Communication";
 import { User, MentorProfile } from "@/lib/models/User";
+import { getOfficerBroadcastsForRecipient } from "@/actions/governance";
 import { StudentChatView } from "./_components/student-chat-view";
 
 export const metadata = {
@@ -21,21 +23,16 @@ interface StudentChatPageProps {
 
 export default async function StudentChatPage({ params }: StudentChatPageProps) {
   const { mentorId } = await params;
+  if (!mongoose.Types.ObjectId.isValid(mentorId)) {
+    notFound();
+  }
   await connectDB();
 
-  let studentId = "";
-
-  const cookieStore = await cookies();
-  const token = cookieStore.get("access_token")?.value;
-  if (!token) {
-    redirect("/login");
+  const session = await verifySessionUser();
+  if (!session || !isStudentRole(session.role)) {
+    redirect(`/api/v1/auth/clear-session?next=${encodeURIComponent(`/student/mentorship/${mentorId}/chat`)}`);
   }
-
-  const payload = await verifyAccess(token);
-  if (!payload?.sub) {
-    redirect("/login");
-  }
-  studentId = payload.sub;
+  const studentId = session.userId;
 
   // Step 4 Verification: Ensure active mentorship contract exists between this student and mentorId
   const mentorship = await Mentorship.findOne({
@@ -49,10 +46,11 @@ export default async function StudentChatPage({ params }: StudentChatPageProps) 
     redirect("/student/mentorship");
   }
 
-  // Fetch mentor user and profile details
-  const [mentorUser, mp] = await Promise.all([
+  // Fetch mentor user, profile details, and official officer announcements
+  const [mentorUser, mp, officerBroadcastsRes] = await Promise.all([
     User.findById(mentorId).lean(),
     MentorProfile.findOne({ userId: mentorId }).lean(),
+    getOfficerBroadcastsForRecipient(),
   ]);
 
   if (!mentorUser) {
@@ -85,11 +83,11 @@ export default async function StudentChatPage({ params }: StudentChatPageProps) 
     fileName: m.fileName || undefined,
     fileType: m.fileType || undefined,
     fileSize: m.fileSize || undefined,
-    createdAt: m.createdAt.toISOString(),
+    createdAt: m.createdAt ? new Date(m.createdAt).toISOString() : new Date().toISOString(),
     isEdited: Boolean(m.isEdited),
-    editedAt: m.editedAt ? m.editedAt.toISOString() : undefined,
+    editedAt: m.editedAt ? new Date(m.editedAt).toISOString() : undefined,
     isDeleted: Boolean(m.isDeleted),
-    deletedAt: m.deletedAt ? m.deletedAt.toISOString() : undefined,
+    deletedAt: m.deletedAt ? new Date(m.deletedAt).toISOString() : undefined,
   }));
 
   return (
@@ -99,6 +97,7 @@ export default async function StudentChatPage({ params }: StudentChatPageProps) 
         mentor={mentorDetails}
         currentUserId={studentId}
         initialMessages={initialMessages}
+        initialOfficerBroadcasts={officerBroadcastsRes.broadcasts}
       />
     </div>
   );

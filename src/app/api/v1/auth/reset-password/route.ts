@@ -1,9 +1,9 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import bcrypt from "bcryptjs";
-import { connectDB } from "@/lib/db";
-import { User, AuthEmailOtp } from "@/lib/models";
-import { checkRateLimit, resetRateLimit } from "@/lib/auth-security";
+import { connectDB, isDatabaseUnavailableError } from "@/lib/db";
+import { User, AuthEmailOtp, AuthRefreshToken } from "@/lib/models";
+import { checkOriginIfPresent, checkRateLimit, rateLimit, resetRateLimit } from "@/lib/auth-security";
 import { verifyRedisOtp } from "@/lib/redis";
 
 export const runtime = "nodejs";
@@ -18,6 +18,17 @@ const resetPasswordSchema = z
 
 export async function POST(request: Request) {
   try {
+    if (!checkOriginIfPresent(request)) {
+      return NextResponse.json({ error: "Untrusted request origin" }, { status: 403 });
+    }
+    const ipAllowed = await rateLimit(request, 15, 60);
+    if (!ipAllowed) {
+      return NextResponse.json(
+        { error: "Too many reset attempts. Please try again shortly." },
+        { status: 429 }
+      );
+    }
+
     const body = await request.json().catch(() => null);
     const parsed = resetPasswordSchema.safeParse(body);
 
@@ -40,12 +51,19 @@ export async function POST(request: Request) {
 
     await connectDB();
 
-    // Verify user exists
+    // Verify user exists without exposing email existence selectively
     const user = await User.findOne({ email: normalizedEmail });
     if (!user) {
       return NextResponse.json(
-        { error: "No account found with this email address." },
-        { status: 404 }
+        { error: "Invalid email or verification code." },
+        { status: 400 }
+      );
+    }
+
+    if (user.isSuspended) {
+      return NextResponse.json(
+        { error: "This account is suspended. Please contact System Administration." },
+        { status: 403 }
       );
     }
 
@@ -67,8 +85,8 @@ export async function POST(request: Request) {
         );
       }
 
-      // 2. Fall back to MongoDB if not in Redis
-      const otpRecord = await AuthEmailOtp.findOne({ email: normalizedEmail });
+      // 2. Fall back to MongoDB scoped to reset-password purpose if not in Redis
+      const otpRecord = await AuthEmailOtp.findOne({ email: normalizedEmail, purpose: "reset-password" });
       if (!otpRecord) {
         return NextResponse.json(
           { error: "No active verification code found. Please request a new code." },
@@ -102,13 +120,19 @@ export async function POST(request: Request) {
       }
 
       // Consumed from MongoDB
-      await AuthEmailOtp.deleteMany({ email: normalizedEmail });
+      await AuthEmailOtp.deleteMany({ email: normalizedEmail, purpose: "reset-password" });
     }
 
-    // Hash new password securely
+    // Hash new password securely and revoke all active refresh token families
     const hashedPassword = await bcrypt.hash(newPassword, 12);
     user.password = hashedPassword;
+    user.mustChangePassword = false;
     await user.save();
+
+    await AuthRefreshToken.updateMany(
+      { userId: user._id, revokedAt: null },
+      { $set: { revokedAt: new Date() } }
+    );
 
     // Reset rate limits
     await resetRateLimit(`reset-pass:${normalizedEmail}`);
@@ -119,6 +143,12 @@ export async function POST(request: Request) {
     });
   } catch (error) {
     console.error("Reset password error:", error);
+    if (isDatabaseUnavailableError(error)) {
+      return NextResponse.json(
+        { error: "Service temporarily unavailable due to a database connection issue. Please try again shortly." },
+        { status: 503 }
+      );
+    }
     return NextResponse.json(
       { error: "Internal server error while resetting password" },
       { status: 500 }

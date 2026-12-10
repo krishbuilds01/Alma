@@ -50,7 +50,8 @@ export function extractCloudinaryPublicId(url?: string): string | undefined {
  * before saving a new one, preventing orphaned asset accumulation.
  */
 export async function purgeCloudinaryAsset(
-  publicId?: string
+  publicId?: string,
+  resourceType: "image" | "raw" | "video" = "image"
 ): Promise<{ success: boolean; result?: string; error?: string }> {
   if (!publicId || typeof publicId !== "string" || !publicId.trim()) {
     return { success: false, error: "No publicId provided for purge." };
@@ -75,10 +76,20 @@ export async function purgeCloudinaryAsset(
   }
 
   try {
-    const response = await cloudinary.uploader.destroy(cleanPublicId, {
+    let response = await cloudinary.uploader.destroy(cleanPublicId, {
       invalidate: true,
-      resource_type: "image",
+      resource_type: resourceType,
     });
+
+    if (response.result === "not found" && resourceType === "image") {
+      const rawResp = await cloudinary.uploader.destroy(cleanPublicId, {
+        invalidate: true,
+        resource_type: "raw",
+      });
+      if (rawResp.result === "ok") {
+        response = rawResp;
+      }
+    }
 
     return {
       success: response.result === "ok" || response.result === "not found",
@@ -118,6 +129,14 @@ export async function uploadChatAttachmentToCloudinary(
       .slice(0, 40) || "chat_asset";
 
   return new Promise((resolve) => {
+    let settled = false;
+    const finish = (res: { success: boolean; data?: CloudinaryUploadResult; error?: string }) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(res);
+    };
+
     const uploadStream = cloudinary.uploader.upload_stream(
       {
         folder: "alma_chat_attachments",
@@ -128,12 +147,12 @@ export async function uploadChatAttachmentToCloudinary(
         if (error || !result) {
           const errMsg = error?.message || "Failed to upload file to Cloudinary.";
           console.error("[Cloudinary] Upload failed:", errMsg);
-          return resolve({
+          return finish({
             success: false,
             error: errMsg,
           });
         }
-        resolve({
+        finish({
           success: true,
           data: {
             secure_url: result.secure_url,
@@ -145,6 +164,22 @@ export async function uploadChatAttachmentToCloudinary(
         });
       }
     );
+
+    const timer = setTimeout(() => {
+      try {
+        uploadStream.destroy(new Error("Cloudinary upload timed out"));
+      } catch {
+        // Ignore stream destroy error
+      }
+      finish({ success: false, error: "Upload timed out. Please try again." });
+    }, 25_000);
+
+    uploadStream.on("error", (err) => {
+      const errMsg = err instanceof Error ? err.message : "Cloudinary stream error";
+      console.error("[Cloudinary] Stream error:", errMsg);
+      finish({ success: false, error: errMsg });
+    });
+
     uploadStream.end(buffer);
   });
 }
@@ -171,6 +206,14 @@ export async function uploadVerificationDocumentToCloudinary(
     .slice(0, 40);
 
   return new Promise((resolve) => {
+    let settled = false;
+    const finish = (res: { success: boolean; data?: CloudinaryUploadResult; error?: string }) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(res);
+    };
+
     const uploadStream = cloudinary.uploader.upload_stream(
       {
         folder: "alma_verification_documents",
@@ -181,12 +224,12 @@ export async function uploadVerificationDocumentToCloudinary(
         if (error || !result) {
           const errMsg = error?.message || "Failed to upload verification document to Cloudinary.";
           console.error("[Cloudinary Verification] Upload failed:", errMsg);
-          return resolve({
+          return finish({
             success: false,
             error: errMsg,
           });
         }
-        resolve({
+        finish({
           success: true,
           data: {
             secure_url: result.secure_url,
@@ -198,6 +241,22 @@ export async function uploadVerificationDocumentToCloudinary(
         });
       }
     );
+
+    const timer = setTimeout(() => {
+      try {
+        uploadStream.destroy(new Error("Cloudinary verification upload timed out"));
+      } catch {
+        // Ignore stream destroy error
+      }
+      finish({ success: false, error: "Verification upload timed out." });
+    }, 25_000);
+
+    uploadStream.on("error", (err) => {
+      const errMsg = err instanceof Error ? err.message : "Cloudinary stream error";
+      console.error("[Cloudinary Verification] Stream error:", errMsg);
+      finish({ success: false, error: errMsg });
+    });
+
     uploadStream.end(buffer);
   });
 }

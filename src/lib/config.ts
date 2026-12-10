@@ -1,6 +1,13 @@
 import fs from "fs";
 import path from "path";
 import { z } from "zod";
+import {
+  DEFAULT_INSTITUTION_DOMAIN,
+  DEFAULT_INSTITUTION_NAME,
+  DEFAULT_LOCAL_APP_URL,
+  DEFAULT_PRODUCTION_APP_URL,
+  EMAIL_LOGO_PATH,
+} from "./constants";
 
 /**
  * Ensures .env.local or .env variables are loaded if executing in standalone scripts or tests
@@ -77,8 +84,9 @@ export const configSchema = z
     MAX_PENDING_REQUESTS_PER_STUDENT: thresholdValidator,
     MONGODB_URI: z.string().min(1, "MONGODB_URI is required").optional().default(process.env.MONGODB_URI || ""),
     BETTER_AUTH_SECRET: z.string().optional().default(process.env.BETTER_AUTH_SECRET || "default_development_secret_change_me"),
-    BETTER_AUTH_URL: z.string().optional().default(process.env.BETTER_AUTH_URL || "http://localhost:3000"),
-    AUTH_TRUSTED_ORIGINS: z.string().optional().default(process.env.AUTH_TRUSTED_ORIGINS || "http://localhost:3000"),
+    BETTER_AUTH_URL: z.string().optional().default(process.env.BETTER_AUTH_URL || DEFAULT_LOCAL_APP_URL),
+    PRODUCTION_APP_URL: z.string().optional().default(process.env.PRODUCTION_APP_URL || ""),
+    AUTH_TRUSTED_ORIGINS: z.string().optional().default(process.env.AUTH_TRUSTED_ORIGINS || DEFAULT_LOCAL_APP_URL),
     // Upstash Redis & Time Intervals
     UPSTASH_REDIS_REST_URL: z.string().optional().default(process.env.UPSTASH_REDIS_REST_URL || ""),
     UPSTASH_REDIS_REST_TOKEN: z.string().optional().default(process.env.UPSTASH_REDIS_REST_TOKEN || ""),
@@ -109,6 +117,7 @@ export function validateConfig(): AppConfig {
     MONGODB_URI: process.env.MONGODB_URI,
     BETTER_AUTH_SECRET: process.env.BETTER_AUTH_SECRET,
     BETTER_AUTH_URL: process.env.BETTER_AUTH_URL,
+    PRODUCTION_APP_URL: process.env.PRODUCTION_APP_URL,
     AUTH_TRUSTED_ORIGINS: process.env.AUTH_TRUSTED_ORIGINS,
     UPSTASH_REDIS_REST_URL: process.env.UPSTASH_REDIS_REST_URL,
     UPSTASH_REDIS_REST_TOKEN: process.env.UPSTASH_REDIS_REST_TOKEN,
@@ -162,5 +171,102 @@ export const {
   REDIS_MENTOR_LOCK_RETRY_COUNT,
   REDIS_MENTOR_LOCK_RETRY_DELAY_MS,
 } = config;
+
+function normalizeHttpUrl(raw?: string): string | null {
+  const trimmed = raw?.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      return null;
+    }
+    return `${parsed.origin}${parsed.pathname}`.replace(/\/+$/, "");
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Returns true when a URL targets localhost or a local loopback host.
+ */
+export function isLocalhostUrl(rawUrl: string): boolean {
+  try {
+    const { hostname } = new URL(rawUrl);
+    const host = hostname.toLowerCase();
+    return (
+      host === "localhost" ||
+      host === "127.0.0.1" ||
+      host === "0.0.0.0" ||
+      host === "::1" ||
+      host === "[::1]" ||
+      host.endsWith(".localhost")
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Resolves the application base URL: uses PRODUCTION_APP_URL in production
+ * when configured, otherwise falls back to localhost in local development.
+ */
+export function getAppBaseUrl(): string {
+  const prodUrl = normalizeHttpUrl(process.env.PRODUCTION_APP_URL);
+  const authUrl = normalizeHttpUrl(process.env.BETTER_AUTH_URL);
+  if (process.env.NODE_ENV === "production") {
+    return prodUrl || authUrl || DEFAULT_PRODUCTION_APP_URL;
+  }
+  return authUrl || prodUrl || DEFAULT_LOCAL_APP_URL;
+}
+
+/**
+ * Resolves the public base URL used inside emails (logo assets, buttons, links).
+ * Guarantees email URLs NEVER point to localhost/loopback addresses.
+ */
+export function getEmailBaseUrl(): string {
+  const candidates = [
+    process.env.PRODUCTION_APP_URL,
+    process.env.NEXT_PUBLIC_APP_URL,
+    process.env.APP_URL,
+    process.env.BETTER_AUTH_URL,
+  ];
+  for (const candidate of candidates) {
+    const normalized = normalizeHttpUrl(candidate);
+    if (normalized && !isLocalhostUrl(normalized)) {
+      return normalized;
+    }
+  }
+  return DEFAULT_PRODUCTION_APP_URL;
+}
+
+/**
+ * Builds an absolute, non-localhost URL for email links and hosted email images.
+ */
+export function buildEmailUrl(pathOrUrl = "/"): string {
+  const baseUrl = getEmailBaseUrl();
+  const trimmed = pathOrUrl.trim();
+  if (!trimmed || trimmed === "/") {
+    return baseUrl;
+  }
+  if (/^https?:\/\//i.test(trimmed)) {
+    try {
+      const parsed = new URL(trimmed);
+      const suffix = `${parsed.pathname}${parsed.search}${parsed.hash}`.replace(/^\/+/, "");
+      return suffix ? `${baseUrl}/${suffix}` : baseUrl;
+    } catch {
+      return baseUrl;
+    }
+  }
+  const normalizedPath = trimmed.startsWith("/") ? trimmed : `/${trimmed}`;
+  return `${baseUrl}${normalizedPath}`;
+}
+
+export {
+  DEFAULT_INSTITUTION_DOMAIN,
+  DEFAULT_INSTITUTION_NAME,
+  DEFAULT_LOCAL_APP_URL,
+  DEFAULT_PRODUCTION_APP_URL,
+  EMAIL_LOGO_PATH,
+};
 
 export default config;

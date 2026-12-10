@@ -21,6 +21,7 @@ import {
   X,
   Clock,
   ListChecks,
+  ShieldAlert,
 } from "lucide-react";
 import {
   toggleActionCompletion,
@@ -57,6 +58,13 @@ export interface MentorAdminTask {
   completedAt?: string;
 }
 
+export interface OfficerIntakeLockInfo {
+  stoppedByOfficer: boolean;
+  reason?: string;
+  stoppedByName?: string;
+  stoppedAt?: string;
+}
+
 interface MentorDashboardViewProps {
   mentorName: string;
   mentorHeadline?: string;
@@ -67,6 +75,7 @@ interface MentorDashboardViewProps {
   initialTasks: MentorAdminTask[];
   mentorId?: string;
   activeMentees?: ActiveMenteeOption[];
+  intakeLock?: OfficerIntakeLockInfo;
 }
 
 /**
@@ -136,6 +145,7 @@ export function MentorDashboardView({
   initialTasks,
   mentorId,
   activeMentees = [],
+  intakeLock,
 }: MentorDashboardViewProps) {
   const [tasks, setTasks] = useState<MentorAdminTask[]>(initialTasks);
   const [togglingId, setTogglingId] = useState<string | null>(null);
@@ -415,6 +425,51 @@ export function MentorDashboardView({
         </div>
       </div>
 
+      {/* Officer Intake Hold Notice */}
+      {intakeLock?.stoppedByOfficer && (
+        <div className="p-4 sm:p-5 rounded-2xl bg-rose-50 border border-rose-200/90 text-xs text-rose-950 flex flex-col sm:flex-row sm:items-start justify-between gap-4 shadow-2xs">
+          <div className="flex items-start gap-3 flex-1">
+            <div className="w-9 h-9 rounded-xl bg-rose-100 border border-rose-200 text-rose-600 flex items-center justify-center shrink-0">
+              <ShieldAlert className="w-4 h-4" />
+            </div>
+            <div className="space-y-1.5 flex-1">
+              <div className="flex items-center gap-2 flex-wrap">
+                <h2 className="text-sm font-bold text-rose-900">
+                  Mentorship Intake Stopped by Alumni Relations Officer
+                  {intakeLock.stoppedByName ? ` (${intakeLock.stoppedByName})` : ""}
+                </h2>
+                {intakeLock.stoppedAt && (
+                  <span className="text-[11px] font-mono text-rose-700/80">
+                    &bull;{" "}
+                    {new Date(intakeLock.stoppedAt).toLocaleDateString("en-US", {
+                      month: "short",
+                      day: "numeric",
+                      year: "numeric",
+                    })}
+                  </span>
+                )}
+              </div>
+              <p className="text-rose-800 leading-relaxed">
+                New student mentorship requests are paused and your availability toggle is locked until an officer revokes this hold. Your existing active mentees and scheduled sessions remain unaffected.
+              </p>
+              {intakeLock.reason && (
+                <div className="p-2.5 rounded-xl bg-white/90 border border-rose-200/80 mt-1">
+                  <span className="font-semibold text-rose-800">Reason given by officer: </span>
+                  <span className="text-stone-800">{intakeLock.reason}</span>
+                </div>
+              )}
+            </div>
+          </div>
+          <Link
+            href="/mentor/profile"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white border border-rose-200 text-rose-800 hover:bg-rose-100/60 font-semibold text-xs shrink-0 self-start transition-colors"
+          >
+            <span>View Profile Status</span>
+            <ArrowRight className="w-3.5 h-3.5" />
+          </Link>
+        </div>
+      )}
+
       {/* =====================================================================
           MAIN 2-COLUMN GRID: SESSIONS & ADMINISTRATIVE TASKS
       ====================================================================== */}
@@ -483,6 +538,7 @@ export function MentorDashboardView({
                         src={upcomingSession.menteeAvatarUrl}
                         alt={upcomingSession.menteeName}
                         fill
+                        sizes="40px"
                         className="object-cover"
                       />
                     ) : (

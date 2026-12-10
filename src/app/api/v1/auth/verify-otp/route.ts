@@ -1,8 +1,9 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { connectDB } from "@/lib/db";
+import { connectDB, isDatabaseUnavailableError } from "@/lib/db";
 import { AuthEmailOtp } from "@/lib/models";
-import { verifyRedisOtp } from "@/lib/redis";
+import { checkOriginIfPresent, rateLimit } from "@/lib/auth-security";
+import { setCached, verifyRedisOtp } from "@/lib/redis";
 
 export const runtime = "nodejs";
 
@@ -16,6 +17,14 @@ const verifyOtpSchema = z
 
 export async function POST(request: Request) {
   try {
+    if (!checkOriginIfPresent(request)) {
+      return NextResponse.json({ error: "Untrusted request origin" }, { status: 403 });
+    }
+    const allowed = await rateLimit(request, 15, 60);
+    if (!allowed) {
+      return NextResponse.json({ error: "Too many verification attempts. Please wait a moment." }, { status: 429 });
+    }
+
     const body = await request.json().catch(() => null);
     const parsed = verifyOtpSchema.safeParse(body);
 
@@ -31,6 +40,9 @@ export async function POST(request: Request) {
     const redisResult = await verifyRedisOtp(normalizedEmail, otp, purpose);
 
     if (redisResult.valid) {
+      if (purpose === "register") {
+        await setCached(`auth:email-verified:${normalizedEmail}`, true, 900);
+      }
       return NextResponse.json({
         success: true,
         message: "Email verified successfully",
@@ -54,9 +66,9 @@ export async function POST(request: Request) {
       );
     }
 
-    // 2. If not found or expired in Redis, check MongoDB fallback
+    // 2. If not found or expired in Redis, check MongoDB fallback scoped to purpose
     await connectDB();
-    const record = await AuthEmailOtp.findOne({ email: normalizedEmail });
+    const record = await AuthEmailOtp.findOne({ email: normalizedEmail, purpose });
 
     if (!record || record.expiresAt <= new Date()) {
       return NextResponse.json(
@@ -83,6 +95,9 @@ export async function POST(request: Request) {
 
     // OTP is valid in MongoDB! Delete record so it cannot be reused
     await AuthEmailOtp.deleteOne({ _id: record._id });
+    if (purpose === "register") {
+      await setCached(`auth:email-verified:${normalizedEmail}`, true, 900);
+    }
 
     return NextResponse.json({
       success: true,
@@ -90,6 +105,12 @@ export async function POST(request: Request) {
     });
   } catch (error) {
     console.error("Verify OTP error:", error);
+    if (isDatabaseUnavailableError(error)) {
+      return NextResponse.json(
+        { error: "Service temporarily unavailable due to a database connection issue. Please try again shortly." },
+        { status: 503 }
+      );
+    }
     return NextResponse.json(
       { error: "Internal server error verifying code" },
       { status: 500 }

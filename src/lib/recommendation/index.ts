@@ -6,7 +6,7 @@ import {
   DEFAULT_ENGINE_CONFIG,
 } from "./types";
 import { applyHardEligibilityFilters } from "./filters";
-import { retrieveCandidates } from "./retrieval";
+import { retrieveCandidates, EmbeddingProvider } from "./retrieval";
 import { rankCandidates } from "./ranking";
 import { applyMMRDiversity } from "./diversity";
 import { generateExplanations } from "./explanations";
@@ -26,6 +26,7 @@ export interface RecommendationFunnelMetrics {
   eligibleCandidates: number;
   retrievedCandidates: number;
   finalRecommendations: number;
+  mlServiceAvailable: boolean;
   timing: {
     filteringMs: number;
     retrievalMs: number;
@@ -42,13 +43,13 @@ export interface RecommendationResult {
 
 /**
  * Executes the complete 4-Stage Mentorship Recommendation Engine:
- * 
+ *
  * Stage 1: Hard Eligibility Filters & Available Capacity Calculation
- * Stage 2: Dense Semantic & Hybrid Retrieval
+ * Stage 2: BGE-small-en-v1.5 Semantic & Hybrid Retrieval
  * Stage 3: Multi-Factor Mentorship-Fit Ranking
  * Stage 4: MMR Diversity Reranking & Fact-Grounded Explanation Generation
  */
-export function recommendMentors(
+export async function recommendMentors(
   mentee: MenteeGoalInput,
   mentors: MentorCandidate[],
   options: {
@@ -57,8 +58,9 @@ export function recommendMentors(
     pendingMentorIds?: Set<string>;
     limit?: number;
     applyDiversity?: boolean;
+    embeddingProvider?: EmbeddingProvider;
   } = {}
-): RecommendationResult {
+): Promise<RecommendationResult> {
   const tStart = performance.now();
   const config: EngineConfig = {
     ...DEFAULT_ENGINE_CONFIG,
@@ -86,13 +88,17 @@ export function recommendMentors(
   const filteringMs = performance.now() - tFilterStart;
 
   // --------------------------------------------------------------------------
-  // STAGE 2: EMBEDDING & HYBRID RETRIEVAL
+  // STAGE 2: BGE SEMANTIC EMBEDDING & HYBRID RETRIEVAL
   // --------------------------------------------------------------------------
   const tRetrievalStart = performance.now();
-  const retrieved = retrieveCandidates(
+  const { candidates: retrieved, mlServiceAvailable } = await retrieveCandidates(
     mentee,
     eligibleMentors,
-    config.retrievalCandidatePoolSize
+    config.retrievalCandidatePoolSize,
+    {
+      embeddingProvider: options.embeddingProvider,
+      excludeMentorIds: [...activeIds, ...pendingIds],
+    }
   );
   const retrievalMs = performance.now() - tRetrievalStart;
 
@@ -101,7 +107,6 @@ export function recommendMentors(
   // --------------------------------------------------------------------------
   const tRankingStart = performance.now();
   const ranked = rankCandidates(mentee, retrieved, config);
-  // Sort descending by finalScore
   ranked.sort((a, b) => b.finalScore - a.finalScore);
   const rankingMs = performance.now() - tRankingStart;
 
@@ -109,9 +114,10 @@ export function recommendMentors(
   // STAGE 4: DIVERSITY RERANKING & FACT-GROUNDED EXPLANATIONS
   // --------------------------------------------------------------------------
   const tDiversityStart = performance.now();
-  const diversified = (options.applyDiversity ?? true)
-    ? applyMMRDiversity(ranked, limit, config.diversityLambda)
-    : ranked.slice(0, limit);
+  const diversified =
+    (options.applyDiversity ?? true)
+      ? applyMMRDiversity(ranked, limit, config.diversityLambda)
+      : ranked.slice(0, limit);
 
   const recommendations: ScoredRecommendation[] = diversified.map((candidate) =>
     generateExplanations(mentee, candidate, {
@@ -130,6 +136,7 @@ export function recommendMentors(
       eligibleCandidates: eligibleMentors.length,
       retrievedCandidates: retrieved.length,
       finalRecommendations: recommendations.length,
+      mlServiceAvailable,
       timing: {
         filteringMs: Number(filteringMs.toFixed(2)),
         retrievalMs: Number(retrievalMs.toFixed(2)),

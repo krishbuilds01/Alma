@@ -9,9 +9,158 @@ export interface VerifiedTokenPayload extends JWTPayload {
 }
 
 const DEFAULT_SECRET = "default_development_secret_change_me";
+const SAFE_HOST_PATTERN = /^(\[[0-9a-fA-F:]+\]|[a-zA-Z0-9.-]+)(:\d+)?$/;
+
+function getConfiguredTrustedHosts(): Set<string> {
+  const hosts = new Set<string>();
+  const rawOrigins = process.env.AUTH_TRUSTED_ORIGINS || "";
+  for (const raw of rawOrigins.split(",")) {
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    try {
+      hosts.add(new URL(trimmed).host.toLowerCase());
+    } catch {
+      hosts.add(trimmed.toLowerCase());
+    }
+  }
+  if (process.env.BETTER_AUTH_URL) {
+    try {
+      hosts.add(new URL(process.env.BETTER_AUTH_URL).host.toLowerCase());
+    } catch {
+      // Ignore malformed BETTER_AUTH_URL
+    }
+  }
+  return hosts;
+}
+
+function isTrustedForwardedHost(candidateHost: string, parsedUrlHost?: string): boolean {
+  if (!SAFE_HOST_PATTERN.test(candidateHost)) return false;
+  const normalized = candidateHost.toLowerCase();
+  if (parsedUrlHost && normalized === parsedUrlHost.toLowerCase()) return true;
+  const configured = getConfiguredTrustedHosts();
+  if (configured.has(normalized)) return true;
+  if (process.env.NODE_ENV !== "production" && !process.env.AUTH_TRUSTED_ORIGINS) {
+    return (
+      normalized.startsWith("localhost") ||
+      normalized.startsWith("127.0.0.1") ||
+      normalized.startsWith("[::1]")
+    );
+  }
+  return false;
+}
+
+export function getEffectiveRequestOrigins(request: Request): string[] {
+  const origins = new Set<string>();
+  let requestProtocol = "http:";
+  let parsedUrlHost: string | undefined;
+
+  try {
+    const parsedUrl = new URL(request.url);
+    requestProtocol = parsedUrl.protocol;
+    parsedUrlHost = parsedUrl.host;
+    origins.add(parsedUrl.origin);
+  } catch {
+    // Ignore malformed request.url
+  }
+
+  const forwardedProtoRaw = request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim().toLowerCase();
+  const effectiveProto =
+    forwardedProtoRaw === "http" || forwardedProtoRaw === "https"
+      ? `${forwardedProtoRaw}:`
+      : requestProtocol;
+
+  const hostHeader = request.headers.get("host")?.split(",")[0]?.trim();
+  if (hostHeader && SAFE_HOST_PATTERN.test(hostHeader)) {
+    origins.add(`${effectiveProto}//${hostHeader}`);
+    origins.add(`${requestProtocol}//${hostHeader}`);
+  }
+
+  const forwardedHost = request.headers.get("x-forwarded-host")?.split(",")[0]?.trim();
+  if (forwardedHost && isTrustedForwardedHost(forwardedHost, parsedUrlHost)) {
+    origins.add(`${effectiveProto}//${forwardedHost}`);
+  }
+
+  return Array.from(origins);
+}
+
+export function getEffectiveRequestOrigin(request: Request): string {
+  const forwardedProtoRaw = request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim().toLowerCase();
+  let requestProtocol = "http:";
+  let fallbackOrigin = "http://localhost:3000";
+  let parsedUrlHost: string | undefined;
+
+  try {
+    const parsedUrl = new URL(request.url);
+    requestProtocol = parsedUrl.protocol;
+    parsedUrlHost = parsedUrl.host;
+    fallbackOrigin = parsedUrl.origin;
+  } catch {
+    // Keep fallbackOrigin
+  }
+
+  const effectiveProto =
+    forwardedProtoRaw === "http" || forwardedProtoRaw === "https"
+      ? `${forwardedProtoRaw}:`
+      : requestProtocol;
+
+  const forwardedHost = request.headers.get("x-forwarded-host")?.split(",")[0]?.trim();
+  if (forwardedHost && isTrustedForwardedHost(forwardedHost, parsedUrlHost)) {
+    return `${effectiveProto}//${forwardedHost}`;
+  }
+
+  const hostHeader = request.headers.get("host")?.split(",")[0]?.trim();
+  if (hostHeader && SAFE_HOST_PATTERN.test(hostHeader)) {
+    return `${effectiveProto}//${hostHeader}`;
+  }
+
+  return fallbackOrigin;
+}
+
+export function isSecureRequest(request?: Request): boolean {
+  if (!request) {
+    return process.env.BETTER_AUTH_URL?.startsWith("https://") ?? true;
+  }
+
+  const forwardedProto = request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim().toLowerCase();
+  if (forwardedProto === "https") return true;
+  if (forwardedProto === "http") return false;
+
+  try {
+    if (new URL(request.url).protocol === "https:") return true;
+  } catch {
+    // Ignore malformed request.url
+  }
+
+  const betterAuthUrl = process.env.BETTER_AUTH_URL;
+  if (betterAuthUrl?.startsWith("https://")) {
+    try {
+      const configuredHost = new URL(betterAuthUrl).host;
+      const incomingHost =
+        request.headers.get("x-forwarded-host")?.split(",")[0]?.trim() ||
+        request.headers.get("host")?.split(",")[0]?.trim();
+      if (incomingHost && incomingHost === configuredHost) {
+        return true;
+      }
+    } catch {
+      // Ignore malformed BETTER_AUTH_URL
+    }
+  }
+
+  return false;
+}
+
+export function shouldUseSecureCookies(request?: Request): boolean {
+  return process.env.NODE_ENV === "production" && isSecureRequest(request);
+}
 
 function getSecretKey(): Uint8Array {
-  const secret = process.env.BETTER_AUTH_SECRET || DEFAULT_SECRET;
+  const secret = process.env.BETTER_AUTH_SECRET;
+  if (!secret) {
+    if (process.env.NODE_ENV === "production") {
+      throw new Error("BETTER_AUTH_SECRET must be configured in production.");
+    }
+    return new TextEncoder().encode(DEFAULT_SECRET);
+  }
   return new TextEncoder().encode(secret);
 }
 
@@ -33,10 +182,16 @@ function getCachedTokenPayload(token: string): VerifiedTokenPayload | null | und
 }
 
 function setCachedTokenPayload(token: string, payload: VerifiedTokenPayload | null, ttlMs = 60_000): void {
-  if (verifiedTokenCache.size > 2000) {
+  if (ttlMs <= 0) return;
+  if (verifiedTokenCache.size >= 2000) {
     const now = Date.now();
     for (const [k, v] of verifiedTokenCache.entries()) {
       if (v.expiresAt <= now) verifiedTokenCache.delete(k);
+    }
+    while (verifiedTokenCache.size >= 2000) {
+      const oldest = verifiedTokenCache.keys().next().value;
+      if (oldest === undefined) break;
+      verifiedTokenCache.delete(oldest);
     }
   }
   verifiedTokenCache.set(token, {
@@ -79,59 +234,91 @@ export async function verifyAccessToken(token: string | undefined | null): Promi
     const expMs = typeof verified.exp === "number" ? Math.max(0, verified.exp * 1000 - Date.now()) : 60_000;
     setCachedTokenPayload(token, verified, Math.min(expMs, 60_000));
     return verified;
-  } catch (err: unknown) {
-    // If expired or signature failed, don't retry fallback - it's permanently invalid!
-    const code = (err as { code?: string })?.code;
-    if (code === "ERR_JWT_EXPIRED" || code === "ERR_JWS_SIGNATURE_VERIFICATION_FAILED" || code === "ERR_JWS_INVALID") {
-      setCachedTokenPayload(token, null, 10_000);
-      return null;
-    }
-
-    // Only retry if issuer or audience mismatch
-    try {
-      const { payload } = await jwtVerify(token, key, {
-        audience: "alumni-api",
-      });
-
-      if (payload && payload.sub && typeof payload.sub === "string") {
-        const verified = payload as VerifiedTokenPayload;
-        setCachedTokenPayload(token, verified, 60_000);
-        return verified;
-      }
-    } catch {
-      try {
-        const { payload } = await jwtVerify(token, key);
-        if (payload && payload.sub && typeof payload.sub === "string") {
-          const verified = payload as VerifiedTokenPayload;
-          setCachedTokenPayload(token, verified, 60_000);
-          return verified;
-        }
-      } catch {}
-    }
-
+  } catch {
+    // Reject tokens failing issuer, audience, expiration, or signature verification
     setCachedTokenPayload(token, null, 10_000);
     return null;
   }
 }
 
+export const ADMIN_2FA_COOKIE_NAME = "admin_2fa_challenge";
+
+const AUTH_COOKIE_NAMES = [
+  "access_token",
+  "refresh_token",
+  ADMIN_2FA_COOKIE_NAME,
+  "better-auth.session_token",
+  "better-auth.session_data",
+  "better-auth.two_factor",
+  "__Secure-better-auth.session_token",
+  "__Secure-better-auth.session_data",
+  "__Secure-better-auth.two_factor",
+  "csrf_token",
+] as const;
+
+export function hasAnyAuthCookie(request: NextRequest | Request): boolean {
+  if ("cookies" in request && typeof request.cookies?.get === "function") {
+    return AUTH_COOKIE_NAMES.some((name) => Boolean(request.cookies.get(name)?.value));
+  }
+  const cookieHeader = request.headers.get("cookie") || "";
+  if (!cookieHeader) return false;
+  return AUTH_COOKIE_NAMES.some((name) =>
+    cookieHeader.split(";").some((part) => {
+      const [rawName, ...rest] = part.trim().split("=");
+      return rawName === name && rest.join("=").length > 0;
+    })
+  );
+}
+
 /**
- * Purges all authentication session cookies from an outgoing HTTP response.
+ * Purges all authentication session and CSRF cookies from an outgoing HTTP response.
  * Sets maxAge=0 and expires in the past with path=/ to ensure the browser discards them.
  */
-export function clearResponseAuthCookies(response: NextResponse): void {
-  const isProduction = process.env.NODE_ENV === "production";
-  const clearCookieOptions = {
+export function clearResponseAuthCookies(response: NextResponse, request?: Request): void {
+  const secure = shouldUseSecureCookies(request);
+  const clearHttpOnlyOptions = {
     path: "/",
     maxAge: 0,
     expires: new Date(0),
     httpOnly: true,
     sameSite: "lax" as const,
-    secure: isProduction,
+    secure,
   };
 
-  response.cookies.set("access_token", "", clearCookieOptions);
-  response.cookies.set("refresh_token", "", clearCookieOptions);
-  response.cookies.set("better-auth.session_token", "", clearCookieOptions);
+  response.cookies.set("access_token", "", clearHttpOnlyOptions);
+  response.cookies.set("refresh_token", "", clearHttpOnlyOptions);
+  response.cookies.set(ADMIN_2FA_COOKIE_NAME, "", clearHttpOnlyOptions);
+  response.cookies.set("better-auth.session_token", "", clearHttpOnlyOptions);
+  response.cookies.set("better-auth.session_data", "", clearHttpOnlyOptions);
+  response.cookies.set("better-auth.two_factor", "", clearHttpOnlyOptions);
+  response.cookies.set("csrf_token", "", {
+    path: "/",
+    maxAge: 0,
+    expires: new Date(0),
+    httpOnly: false,
+    sameSite: "lax" as const,
+    secure,
+  });
+
+  // Always emit __Secure- prefixed deletions in production or when connection/host supports Secure cookies
+  let isLocalhost = false;
+  if (request) {
+    try {
+      isLocalhost = new URL(getEffectiveRequestOrigin(request)).hostname === "localhost";
+    } catch {
+      isLocalhost = false;
+    }
+  }
+
+  if (process.env.NODE_ENV === "production" || secure || isSecureRequest(request) || isLocalhost) {
+    const clearSecureOptions = {
+      ...clearHttpOnlyOptions,
+      secure: true,
+    };
+    response.cookies.set("__Secure-better-auth.session_token", "", clearSecureOptions);
+    response.cookies.set("__Secure-better-auth.session_data", "", clearSecureOptions);
+    response.cookies.set("__Secure-better-auth.two_factor", "", clearSecureOptions);
+  }
 }
 
 /**
@@ -142,13 +329,13 @@ export function redirectToLoginWithCleanCookies(
   request: NextRequest,
   callbackPath?: string
 ): NextResponse {
-  const redirectUrl = new URL("/login", request.url);
+  const redirectUrl = new URL("/login", getEffectiveRequestOrigin(request));
   if (callbackPath && callbackPath !== "/" && callbackPath !== "/dashboard") {
     redirectUrl.searchParams.set("callbackUrl", callbackPath);
   }
 
   const response = NextResponse.redirect(redirectUrl);
-  clearResponseAuthCookies(response);
+  clearResponseAuthCookies(response, request);
   return response;
 }
 
@@ -165,19 +352,23 @@ export function isMentorRole(role?: string): boolean {
   );
 }
 
+export function isAdminRole(role?: string): boolean {
+  if (!role) return false;
+  const normalized = role.toLowerCase();
+  return normalized === "administrator" || normalized === "admin";
+}
+
 export function isOfficerRole(role?: string): boolean {
   if (!role) return false;
   const normalized = role.toLowerCase();
   return (
     normalized === "alumni_relations_officer" ||
-    normalized === "administrator" ||
-    normalized === "admin" ||
     normalized === "placement_officer"
   );
 }
 
 export function isStudentRole(role?: string): boolean {
-  if (!role) return true; // Default role is student
+  if (!role) return false;
   const normalized = role.toLowerCase();
   return normalized === "student";
 }
@@ -186,6 +377,9 @@ export function isStudentRole(role?: string): boolean {
  * Returns the canonical dashboard route for a given user role.
  */
 export function getRoleDashboard(role?: string): string {
+  if (isAdminRole(role)) {
+    return "/admin";
+  }
   if (isMentorRole(role)) {
     return "/mentor/dashboard";
   }

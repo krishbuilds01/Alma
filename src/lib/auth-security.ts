@@ -2,6 +2,7 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import { connectDB } from "@/lib/db";
 import { AuthRateLimit } from "@/lib/models";
 import { verifyAccess, getUserById } from "@/lib/app-tokens";
+import { getEffectiveRequestOrigins } from "@/lib/token-verify";
 import { checkRedisRateLimit, resetRedisRateLimit } from "@/lib/redis";
 import {
   AUTH_RATE_LIMIT_MAX_ATTEMPTS,
@@ -22,15 +23,41 @@ export function checkRequest(request: Request) {
   return checkOrigin(request) && checkCsrf(request);
 }
 
-/** Validates the request origin against the AUTH_TRUSTED_ORIGINS allow-list. */
+/** Validates the request origin against AUTH_TRUSTED_ORIGINS, BETTER_AUTH_URL, and effective request host origins. */
 export function checkOrigin(request: Request) {
-  const allowed = new Set((process.env.AUTH_TRUSTED_ORIGINS || "http://localhost:3000").split(",").filter(Boolean));
+  const rawOrigins = process.env.AUTH_TRUSTED_ORIGINS ?? (process.env.NODE_ENV === "production" ? "" : "http://localhost:3000");
+  const allowed = new Set(
+    rawOrigins
+      .split(",")
+      .map((origin) => origin.trim())
+      .filter(Boolean)
+      .map((origin) => {
+        try {
+          return new URL(origin).origin;
+        } catch {
+          return origin;
+        }
+      })
+  );
+
+  for (const envUrl of [process.env.BETTER_AUTH_URL, process.env.PRODUCTION_APP_URL]) {
+    if (!envUrl) continue;
+    try {
+      allowed.add(new URL(envUrl).origin);
+    } catch {
+      // Ignore malformed origin URLs
+    }
+  }
+
+  for (const effectiveOrigin of getEffectiveRequestOrigins(request)) {
+    allowed.add(effectiveOrigin);
+  }
+
   const source = request.headers.get("origin") || request.headers.get("referer");
   if (!source) return false;
   try {
     const sourceOrigin = new URL(source).origin;
-    const requestOrigin = new URL(request.url).origin;
-    if (!allowed.has(sourceOrigin) && sourceOrigin !== requestOrigin) return false;
+    if (!allowed.has(sourceOrigin)) return false;
   } catch {
     return false;
   }
@@ -56,8 +83,11 @@ export function checkOriginIfPresent(request: Request): boolean {
 function checkCsrf(request: Request) {
   const cookie = request.headers.get("cookie")?.match(/(?:^|;\s*)csrf_token=([^;]+)/)?.[1];
   const header = request.headers.get("x-csrf-token");
-  if (!cookie || !header || cookie.length !== header.length) return false;
-  return timingSafeEqual(Buffer.from(cookie), Buffer.from(header));
+  if (!cookie || !header) return false;
+  const cookieBuf = Buffer.from(cookie);
+  const headerBuf = Buffer.from(header);
+  if (cookieBuf.byteLength !== headerBuf.byteLength) return false;
+  return timingSafeEqual(cookieBuf, headerBuf);
 }
 
 /** Extracts and verifies the current user from the access_token cookie. */
@@ -94,28 +124,42 @@ export async function checkRateLimit(
     return redisResult;
   }
 
-  // 2. Fail-safe fallback to MongoDB AuthRateLimit collection
+  // 2. Fail-safe atomic fallback to MongoDB AuthRateLimit collection
   await connectDB();
   const normalizedKey = key.toLowerCase().trim();
   const now = new Date();
-  const bucket = await AuthRateLimit.findOne({ key: normalizedKey });
+  const nextResetAt = new Date(now.getTime() + windowSeconds * 1000);
 
-  if (!bucket || bucket.resetAt <= now) {
-    await AuthRateLimit.findOneAndUpdate(
-      { key: normalizedKey },
-      { attempts: 1, resetAt: new Date(now.getTime() + windowSeconds * 1000) },
-      { upsert: true, returnDocument: "after" }
-    );
+  // Atomically reset an expired bucket if one exists
+  const resetDoc = await AuthRateLimit.findOneAndUpdate(
+    { key: normalizedKey, resetAt: { $lte: now } },
+    { $set: { attempts: 1, resetAt: nextResetAt } },
+    { returnDocument: "after" }
+  );
+  if (resetDoc) {
     return true;
   }
 
-  if (bucket.attempts >= limit) {
-    return false;
+  // Atomically increment active bucket or upsert new bucket
+  try {
+    const updated = await AuthRateLimit.findOneAndUpdate(
+      { key: normalizedKey },
+      {
+        $inc: { attempts: 1 },
+        $setOnInsert: { resetAt: nextResetAt },
+      },
+      { upsert: true, returnDocument: "after" }
+    );
+    return (updated?.attempts ?? 1) <= limit;
+  } catch {
+    // Handle concurrent first-insert E11000 by retrying atomic increment
+    const retried = await AuthRateLimit.findOneAndUpdate(
+      { key: normalizedKey },
+      { $inc: { attempts: 1 } },
+      { returnDocument: "after" }
+    );
+    return (retried?.attempts ?? 1) <= limit;
   }
-
-  bucket.attempts += 1;
-  await bucket.save();
-  return true;
 }
 
 /**
@@ -142,7 +186,16 @@ export async function rateLimit(
   limit = 10,
   windowSeconds = 60
 ) {
-  const ip = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
+  const realIp = request.headers.get("x-real-ip")?.trim();
+  const forwarded = request.headers.get("x-forwarded-for");
+  const lastForwarded = forwarded
+    ? forwarded
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .pop()
+    : undefined;
+  const ip = realIp || lastForwarded || "unknown";
   const key = `${new URL(request.url).pathname}:${ip}`;
   return checkRateLimit(key, limit, windowSeconds);
 }

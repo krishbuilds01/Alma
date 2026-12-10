@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import {
   Users,
   AlertCircle,
@@ -11,6 +11,9 @@ import {
   Building2,
   Briefcase,
   Search,
+  Lock,
+  X,
+  Mail,
 } from "lucide-react";
 import { toggleMentorAcceptance } from "@/actions/officer";
 
@@ -27,6 +30,10 @@ export interface MentorCapacityItem {
   isAtCapacity: boolean;
   acceptingRequests: boolean;
   status: string;
+  pauseSource?: "officer" | "mentor" | null;
+  pauseReason?: string;
+  pausedAt?: string;
+  pausedByName?: string;
 }
 
 interface CapacityWatchdogProps {
@@ -38,6 +45,28 @@ export function CapacityWatchdog({ initialMentors }: CapacityWatchdogProps) {
   const [searchTerm, setSearchTerm] = useState("");
   const [togglingId, setTogglingId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ type: "success" | "error"; text: string } | null>(null);
+
+  // Officer Pause Reason Modal state
+  const [pauseModalMentor, setPauseModalMentor] = useState<MentorCapacityItem | null>(null);
+  const [pauseReason, setPauseReason] = useState("");
+  const [pauseModalError, setPauseModalError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setMentors(initialMentors);
+  }, [initialMentors]);
+
+  useEffect(() => {
+    if (!pauseModalMentor) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !togglingId) {
+        setPauseModalMentor(null);
+        setPauseReason("");
+        setPauseModalError(null);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [pauseModalMentor, togglingId]);
 
   const filteredMentors = mentors.filter((m) => {
     const q = searchTerm.toLowerCase();
@@ -54,31 +83,99 @@ export function CapacityWatchdog({ initialMentors }: CapacityWatchdogProps) {
   const saturatedMentorsCount = mentors.filter((m) => m.isAtCapacity).length;
   const overallUtilization = totalCapacity > 0 ? Math.round((totalActive / totalCapacity) * 100) : 0;
 
-  const handleToggle = async (mentor: MentorCapacityItem) => {
-    setTogglingId(mentor.mentorId);
+  const openPauseModal = (mentor: MentorCapacityItem) => {
     setFeedback(null);
-    const newStatus = !mentor.acceptingRequests;
+    setPauseModalError(null);
+    setPauseReason("");
+    setPauseModalMentor(mentor);
+  };
+
+  const closePauseModal = () => {
+    if (togglingId) return;
+    setPauseModalMentor(null);
+    setPauseReason("");
+    setPauseModalError(null);
+  };
+
+  const handleConfirmPause = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!pauseModalMentor) return;
+
+    const trimmed = pauseReason.trim();
+    if (trimmed.length < 5) {
+      setPauseModalError("Please provide a clear reason (at least 5 characters) for stopping intake.");
+      return;
+    }
+
+    const mentor = pauseModalMentor;
+    setTogglingId(mentor.mentorId);
+    setPauseModalError(null);
+    setFeedback(null);
 
     try {
-      const res = await toggleMentorAcceptance(mentor.mentorId, newStatus);
+      const res = await toggleMentorAcceptance(mentor.mentorId, false, trimmed);
       if (res.success) {
         setMentors((prev) =>
           prev.map((m) =>
             m.mentorId === mentor.mentorId
               ? {
                   ...m,
-                  acceptingRequests: newStatus,
-                  status: newStatus ? (m.isAtCapacity ? "at_capacity" : "available") : "paused",
+                  acceptingRequests: false,
+                  status: "paused",
+                  pauseSource: "officer",
+                  pauseReason: res.pauseState?.pauseReason ?? trimmed,
+                  pausedAt: res.pauseState?.pausedAt ?? new Date().toISOString(),
+                  pausedByName: res.pauseState?.pausedByName,
+                }
+              : m
+          )
+        );
+        setPauseModalMentor(null);
+        setPauseReason("");
+        setFeedback({
+          type: "success",
+          text:
+            res.message ||
+            `Mentor intake for ${mentor.name} has been stopped and the alumni has been notified.`,
+        });
+      } else {
+        setPauseModalError(res.error || "Failed to stop mentor intake.");
+      }
+    } catch {
+      setPauseModalError("Network error occurred while pausing intake.");
+    } finally {
+      setTogglingId(null);
+    }
+  };
+
+  const handleResume = async (mentor: MentorCapacityItem) => {
+    setTogglingId(mentor.mentorId);
+    setFeedback(null);
+
+    try {
+      const res = await toggleMentorAcceptance(mentor.mentorId, true);
+      if (res.success) {
+        setMentors((prev) =>
+          prev.map((m) =>
+            m.mentorId === mentor.mentorId
+              ? {
+                  ...m,
+                  acceptingRequests: true,
+                  status: m.isAtCapacity ? "at_capacity" : "available",
+                  pauseSource: null,
+                  pauseReason: undefined,
+                  pausedAt: undefined,
+                  pausedByName: undefined,
                 }
               : m
           )
         );
         setFeedback({
           type: "success",
-          text: `Mentor intake for ${mentor.name} is now ${newStatus ? "resumed" : "paused"}.`,
+          text: res.message || `Mentor intake for ${mentor.name} is now resumed.`,
         });
       } else {
-        setFeedback({ type: "error", text: res.error || "Failed to update intake status." });
+        setFeedback({ type: "error", text: res.error || "Failed to resume intake." });
       }
     } catch {
       setFeedback({ type: "error", text: "Network error occurred." });
@@ -185,6 +282,8 @@ export function CapacityWatchdog({ initialMentors }: CapacityWatchdogProps) {
         ) : (
           filteredMentors.map((m) => {
             const isToggling = togglingId === m.mentorId;
+            const isOfficerPaused = !m.acceptingRequests && m.pauseSource === "officer";
+            const isSelfPaused = !m.acceptingRequests && m.pauseSource !== "officer";
             const initials = m.name
               .split(/\s+/)
               .map((p) => p[0])
@@ -195,14 +294,18 @@ export function CapacityWatchdog({ initialMentors }: CapacityWatchdogProps) {
             return (
               <div
                 key={m.id}
-                className="p-5 bg-white rounded-2xl border border-stone-200/80 shadow-2xs hover:border-stone-300 transition-all flex flex-col md:flex-row md:items-center justify-between gap-4"
+                className={`p-5 bg-white rounded-2xl border shadow-2xs transition-all flex flex-col md:flex-row md:items-center justify-between gap-4 ${
+                  isOfficerPaused
+                    ? "border-rose-200/90 bg-rose-50/15 hover:border-rose-300"
+                    : "border-stone-200/80 hover:border-stone-300"
+                }`}
               >
                 {/* Left: Mentor Details */}
-                <div className="flex items-start sm:items-center gap-3.5 min-w-0">
-                  <span className="w-10 h-10 rounded-xl bg-stone-100 text-stone-700 font-semibold text-sm flex items-center justify-center shrink-0">
+                <div className="flex items-start gap-3.5 min-w-0 flex-1">
+                  <span className="w-10 h-10 rounded-xl bg-stone-100 text-stone-700 font-semibold text-sm flex items-center justify-center shrink-0 mt-0.5">
                     {initials}
                   </span>
-                  <div className="min-w-0">
+                  <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2 flex-wrap">
                       <h4 className="font-semibold text-stone-900 text-sm truncate">{m.name}</h4>
 
@@ -212,9 +315,15 @@ export function CapacityWatchdog({ initialMentors }: CapacityWatchdogProps) {
                           At Capacity (100%)
                         </span>
                       )}
-                      {!m.acceptingRequests && (
-                        <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-stone-200 text-stone-700">
-                          Intake Paused
+                      {isOfficerPaused && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-rose-100 text-rose-800 border border-rose-200/80">
+                          <Lock className="w-2.5 h-2.5" />
+                          <span>Stopped by Officer</span>
+                        </span>
+                      )}
+                      {isSelfPaused && (
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-100 text-amber-800 border border-amber-200/80">
+                          Self-Paused by Mentor
                         </span>
                       )}
                       {m.acceptingRequests && !m.isAtCapacity && (
@@ -235,6 +344,16 @@ export function CapacityWatchdog({ initialMentors }: CapacityWatchdogProps) {
                       </span>
                       <span className="text-stone-400 text-[11px]">• {m.industry}</span>
                     </div>
+
+                    {isOfficerPaused && m.pauseReason && (
+                      <div className="mt-2.5 px-3 py-2 rounded-xl bg-rose-50/80 border border-rose-200/70 text-[11px] text-rose-900 max-w-2xl">
+                        <span className="font-semibold text-rose-800">Officer Reason: </span>
+                        <span className="text-stone-700">{m.pauseReason}</span>
+                        {m.pausedByName && (
+                          <span className="text-stone-400 ml-1.5">— {m.pausedByName}</span>
+                        )}
+                      </div>
+                    )}
                   </div>
                 </div>
 
@@ -262,38 +381,164 @@ export function CapacityWatchdog({ initialMentors }: CapacityWatchdogProps) {
                     </div>
                   </div>
 
-                  {/* Toggle Intake Button */}
-                  <button
-                    onClick={() => handleToggle(m)}
-                    disabled={isToggling || (!m.acceptingRequests && m.isAtCapacity)}
-                    title={
-                      !m.acceptingRequests && m.isAtCapacity
-                        ? "Cannot resume intake: Mentor is at declared max limit"
-                        : m.acceptingRequests
-                        ? "Click to pause incoming requests"
-                        : "Click to resume requests"
-                    }
-                    className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-all flex items-center gap-1.5 disabled:opacity-50 ${
-                      m.acceptingRequests
-                        ? "bg-stone-100 hover:bg-stone-200/80 text-stone-700"
-                        : "bg-emerald-600 hover:bg-emerald-700 text-white shadow-2xs"
-                    }`}
-                  >
-                    {isToggling ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    ) : m.acceptingRequests ? (
-                      <PauseCircle className="w-3.5 h-3.5 text-stone-500" />
-                    ) : (
-                      <PlayCircle className="w-3.5 h-3.5" />
-                    )}
-                    <span>{m.acceptingRequests ? "Pause Intake" : "Resume Intake"}</span>
-                  </button>
+                  {/* Action Button */}
+                  {isOfficerPaused ? (
+                    <button
+                      type="button"
+                      onClick={() => handleResume(m)}
+                      disabled={isToggling}
+                      title="Revoke officer stop and reopen mentor intake"
+                      className="px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-all flex items-center gap-1.5 disabled:opacity-50 bg-emerald-600 hover:bg-emerald-700 text-white shadow-2xs cursor-pointer"
+                    >
+                      {isToggling ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <PlayCircle className="w-3.5 h-3.5" />
+                      )}
+                      <span>Resume Intake</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => openPauseModal(m)}
+                      disabled={isToggling}
+                      title={
+                        isSelfPaused
+                          ? "Mentor self-paused intake — click to lock and record an officer reason"
+                          : "Click to pause incoming requests with an officer reason"
+                      }
+                      className="px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-all flex items-center gap-1.5 disabled:opacity-50 bg-stone-100 hover:bg-rose-50 hover:text-rose-700 hover:border-rose-200 border border-stone-200/80 text-stone-700 cursor-pointer"
+                    >
+                      {isToggling ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <PauseCircle className="w-3.5 h-3.5 text-stone-500" />
+                      )}
+                      <span>{isSelfPaused ? "Lock & Pause Intake" : "Pause Intake"}</span>
+                    </button>
+                  )}
                 </div>
               </div>
             );
           })
         )}
       </div>
+
+      {/* Officer Pause Reason Modal */}
+      {pauseModalMentor && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-stone-950/50 backdrop-blur-[2px]"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="pause-intake-modal-title"
+          onClick={closePauseModal}
+        >
+          <div
+            className="w-full max-w-lg rounded-3xl bg-white border border-stone-200 shadow-xl overflow-hidden animate-in fade-in zoom-in-95 duration-150"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-6 py-5 border-b border-stone-100 flex items-start justify-between gap-4">
+              <div className="flex items-start gap-3">
+                <div className="w-10 h-10 rounded-xl bg-rose-50 border border-rose-200 text-rose-600 flex items-center justify-center shrink-0">
+                  <PauseCircle className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3
+                    id="pause-intake-modal-title"
+                    className="text-base font-bold font-serif text-stone-900"
+                  >
+                    Pause Mentor Intake
+                  </h3>
+                  <p className="text-xs text-stone-500 mt-0.5">
+                    {pauseModalMentor.name} &bull; {pauseModalMentor.jobTitle} at{" "}
+                    {pauseModalMentor.company}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={closePauseModal}
+                disabled={Boolean(togglingId)}
+                className="p-1.5 rounded-lg text-stone-400 hover:text-stone-700 hover:bg-stone-100 transition-colors disabled:opacity-50"
+                aria-label="Close modal"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleConfirmPause} className="p-6 space-y-4">
+              {pauseModalError && (
+                <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800 flex items-start gap-2">
+                  <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                  <span>{pauseModalError}</span>
+                </div>
+              )}
+
+              <div>
+                <label
+                  htmlFor="officer-pause-reason"
+                  className="block text-xs font-semibold text-stone-800 mb-1.5"
+                >
+                  Reason for stopping mentorship intake <span className="text-rose-500">*</span>
+                </label>
+                <textarea
+                  id="officer-pause-reason"
+                  rows={4}
+                  required
+                  maxLength={1000}
+                  value={pauseReason}
+                  onChange={(e) => {
+                    setPauseReason(e.target.value);
+                    if (pauseModalError) setPauseModalError(null);
+                  }}
+                  placeholder="Provide a clear reason (e.g., High active workload, temporary administrative review, or scheduled break requested by department)..."
+                  className="w-full rounded-xl border border-stone-200 bg-stone-50/70 p-3 text-xs text-stone-900 placeholder:text-stone-400 focus:outline-none focus:ring-2 focus:ring-rose-500/20 focus:border-rose-400 transition-all"
+                  autoFocus
+                />
+                <div className="flex items-center justify-between mt-1.5 text-[11px] text-stone-400">
+                  <span>Minimum 5 characters. Visible to the alumni mentor.</span>
+                  <span className="font-mono">{pauseReason.trim().length} / 1000</span>
+                </div>
+              </div>
+
+              <div className="p-3.5 rounded-xl bg-amber-50/80 border border-amber-200/80 text-[11px] text-amber-900 space-y-1">
+                <p className="font-semibold flex items-center gap-1.5">
+                  <Mail className="w-3.5 h-3.5 text-amber-700" />
+                  <span>What happens when you confirm:</span>
+                </p>
+                <ul className="list-disc list-inside space-y-0.5 text-amber-800">
+                  <li>Mentor profile availability switches to <strong>Stopped</strong> and locks against mentor self-toggling.</li>
+                  <li>This reason is displayed on the mentor&apos;s Profile, Dashboard, and Requests pages.</li>
+                  <li>An official email containing this reason is sent to the alumni mentor.</li>
+                </ul>
+              </div>
+
+              <div className="flex items-center justify-end gap-2.5 pt-2">
+                <button
+                  type="button"
+                  onClick={closePauseModal}
+                  disabled={Boolean(togglingId)}
+                  className="px-4 py-2 rounded-xl border border-stone-200 bg-white hover:bg-stone-50 text-xs font-semibold text-stone-700 transition-colors disabled:opacity-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={Boolean(togglingId) || pauseReason.trim().length < 5}
+                  className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold shadow-2xs transition-all flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+                >
+                  {togglingId === pauseModalMentor.mentorId ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <PauseCircle className="w-3.5 h-3.5" />
+                  )}
+                  <span>Confirm &amp; Pause Intake</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

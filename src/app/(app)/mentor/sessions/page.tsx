@@ -1,8 +1,8 @@
 import React from "react";
-import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { connectDB } from "@/lib/db";
-import { verifyAccess } from "@/lib/app-tokens";
+import { verifySessionUser } from "@/lib/dal";
+import { isMentorRole } from "@/lib/token-verify";
 import { Session, Mentorship } from "@/lib/models/Mentorship";
 import { SharedNote } from "@/lib/models/Communication";
 import { MentorSession } from "@/lib/models/MentorSession";
@@ -21,19 +21,20 @@ export const metadata = {
 };
 
 export default async function MentorSessionsPage() {
+  const session = await verifySessionUser();
+  if (!session || !isMentorRole(session.role)) {
+    redirect("/api/v1/auth/clear-session?next=%2Fmentor%2Fsessions");
+  }
+
   await connectDB();
 
-  let mentorId = "";
+  const mentorId = session.userId;
   const initialSessions: MentorSessionItem[] = [];
   const activeMentees: MentorMenteeOption[] = [];
 
   try {
-    const cookieStore = await cookies();
-    const token = cookieStore.get("access_token")?.value;
-    if (token) {
-      const payload = await verifyAccess(token);
-      if (payload?.sub) {
-        mentorId = payload.sub;
+    {
+      {
 
         // 1. Fetch active mentorships to populate the mentee roster dropdown
         const rawMentorships = await Mentorship.find({
@@ -153,7 +154,9 @@ export default async function MentorSessionsPage() {
             menteeMajor,
             menteeAvatarUrl,
             title: s.title,
-            date: s.date.toISOString(),
+            date: s.date && !Number.isNaN(new Date(s.date).getTime())
+              ? new Date(s.date).toISOString()
+              : new Date().toISOString(),
             time: s.time,
             durationMinutes: s.durationMinutes || 45,
             location: s.location || "https://meet.alma.edu/session",
@@ -190,7 +193,9 @@ export default async function MentorSessionsPage() {
           const addCount = ms.menteeIds.length - 1;
           const firstMenteeName = (firstMentee?.name as string) || "Mentee";
 
-          const msCutoffMs = ms.endTime.getTime() + ONE_HOUR_MS;
+          const msEnd = ms.endTime ? new Date(ms.endTime) : new Date();
+          const msStart = ms.startTime ? new Date(ms.startTime) : new Date();
+          const msCutoffMs = (Number.isNaN(msEnd.getTime()) ? Date.now() : msEnd.getTime()) + ONE_HOUR_MS;
           const canEditMaterials = nowMs <= msCutoffMs && ms.status !== "cancelled";
 
           initialSessions.push({
@@ -208,8 +213,8 @@ export default async function MentorSessionsPage() {
               ? undefined
               : ((firstMentee?.avatarUrl as string) || (embeddedSp.avatarUrl as string | undefined)),
             title: ms.topic || (isCohort ? "Cohort Mentoring Session" : "1:1 Mentoring Consultation"),
-            date: ms.startTime.toISOString(),
-            time: ms.startTime.toLocaleTimeString("en-US", {
+            date: Number.isNaN(msStart.getTime()) ? new Date().toISOString() : msStart.toISOString(),
+            time: (Number.isNaN(msStart.getTime()) ? new Date() : msStart).toLocaleTimeString("en-US", {
               hour: "numeric",
               minute: "2-digit",
               hour12: true,
@@ -235,7 +240,7 @@ export default async function MentorSessionsPage() {
   }
 
   if (!mentorId) {
-    redirect("/login");
+    redirect("/api/v1/auth/clear-session?next=%2Fmentor%2Fsessions");
   }
 
   return (

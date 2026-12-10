@@ -1,11 +1,11 @@
 "use server";
 
-import { cookies } from "next/headers";
 import mongoose from "mongoose";
-import { verifyAccess } from "@/lib/app-tokens";
 import { connectDB } from "@/lib/db";
+import { verifySessionUser } from "@/lib/dal";
 import { Message, SharedNote, IMessage } from "@/lib/models/Communication";
 import { Mentorship } from "@/lib/models/Mentorship";
+import { isMentorRole, isStudentRole } from "@/lib/token-verify";
 import { broadcastMessage } from "@/lib/pusher-server";
 import { uploadChatAttachmentToCloudinary } from "@/lib/cloudinary";
 import {
@@ -56,15 +56,12 @@ export interface SendMessageOptions {
 }
 
 async function getAuthenticatedUser(): Promise<string | null> {
-  try {
-    const cookieStore = await cookies();
-    const token = cookieStore.get("access_token")?.value;
-    if (!token) return null;
-    const payload = await verifyAccess(token);
-    return (payload?.sub as string) || null;
-  } catch {
+  const session = await verifySessionUser();
+  if (!session) return null;
+  if (!isStudentRole(session.role) && !isMentorRole(session.role)) {
     return null;
   }
+  return session.userId;
 }
 
 /**
@@ -261,10 +258,11 @@ export async function fetchMessagesAction(
       return { success: false, error: "Forbidden." };
     }
 
-    // High performance index-backed query
+    // High performance index-backed query (bounded limit)
+    const safeLimit = Math.max(1, Math.min(200, Math.floor(Number(limit) || 100)));
     const rawMessages = await Message.find({ mentorshipId: new mongoose.Types.ObjectId(mentorshipId) })
       .sort({ createdAt: -1 })
-      .limit(limit)
+      .limit(safeLimit)
       .lean();
 
     // Reverse to chronological order for client UI display
@@ -278,7 +276,7 @@ export async function fetchMessagesAction(
       fileName: m.fileName || undefined,
       fileType: m.fileType || undefined,
       fileSize: m.fileSize || undefined,
-      createdAt: m.createdAt.toISOString(),
+      createdAt: m.createdAt ? new Date(m.createdAt).toISOString() : new Date().toISOString(),
       isEdited: Boolean(m.isEdited),
       editedAt: m.editedAt ? new Date(m.editedAt).toISOString() : undefined,
       isDeleted: Boolean(m.isDeleted),
@@ -463,9 +461,12 @@ export async function uploadSessionAttachmentAction(
 }> {
   try {
     await connectDB();
-    const userId = await getAuthenticatedUser();
-    if (!userId) {
+    const session = await verifySessionUser();
+    if (!session) {
       return { success: false, error: "Authentication required to upload files." };
+    }
+    if (!isMentorRole(session.role) || !session.isVerified || session.verificationStatus !== "verified") {
+      return { success: false, error: "Forbidden: Only verified mentors can upload session attachments." };
     }
 
     const file = formData.get("file") as File | null;
@@ -532,11 +533,30 @@ export async function fetchSharedNotesAction(
       return { success: false, error: "Invalid mentorship start date." };
     }
 
+    // Verify caller is the mentor OR has a legitimate mentorship with this mentor, and anchor to DB startDate
+    let effectiveStartDate = startDate;
+    if (userId !== mentorId) {
+      const mentorship = await Mentorship.findOne({
+        mentorId: new mongoose.Types.ObjectId(mentorId),
+        studentId: new mongoose.Types.ObjectId(userId),
+        status: { $in: ["active", "completed"] },
+      })
+        .select("startDate")
+        .lean();
+
+      if (!mentorship) {
+        return { success: false, error: "Forbidden: You do not have access to this mentor's shared notes." };
+      }
+      if (mentorship.startDate && mentorship.startDate > effectiveStartDate) {
+        effectiveStartDate = mentorship.startDate;
+      }
+    }
+
     // Validation Check: Strictly filter out any notes created before Mentorship.startDate
     // and isolate 1-on-1 notes vs cohort notes
     const rawNotes = await SharedNote.find({
       mentorId: new mongoose.Types.ObjectId(mentorId),
-      createdAt: { $gte: startDate },
+      createdAt: { $gte: effectiveStartDate },
       $or: [
         { menteeId: new mongoose.Types.ObjectId(userId) },
         { isAllMentees: true },
@@ -594,9 +614,24 @@ export async function createSharedNoteAction(
 }> {
   try {
     await connectDB();
-    const userId = await getAuthenticatedUser();
-    if (!userId) {
+    const session = await verifySessionUser();
+    if (!session) {
       return { success: false, error: "Authentication required." };
+    }
+    if (!isMentorRole(session.role) || !session.isVerified || session.verificationStatus !== "verified") {
+      return { success: false, error: "Forbidden: Only verified mentors can author shared guidance notes." };
+    }
+    const userId = session.userId;
+
+    if (options?.menteeId && mongoose.Types.ObjectId.isValid(options.menteeId)) {
+      const activeMentorship = await Mentorship.findOne({
+        mentorId: new mongoose.Types.ObjectId(userId),
+        studentId: new mongoose.Types.ObjectId(options.menteeId),
+        status: "active",
+      }).lean();
+      if (!activeMentorship) {
+        return { success: false, error: "Forbidden: Selected mentee is not in your active cohort." };
+      }
     }
 
     if (!title?.trim() && !options?.fileName) {

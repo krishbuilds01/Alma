@@ -1,7 +1,7 @@
 import React from "react";
-import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
-import { verifyAccess } from "@/lib/app-tokens";
+import { verifySessionUser } from "@/lib/dal";
+import { isStudentRole } from "@/lib/token-verify";
 import { connectDB } from "@/lib/db";
 import { User } from "@/lib/models/User";
 import {
@@ -16,30 +16,15 @@ export const metadata = {
 };
 
 export default async function StudentAnalyticsPage() {
+  const session = await verifySessionUser();
+  if (!session || !isStudentRole(session.role)) {
+    redirect("/api/v1/auth/clear-session?next=%2Fstudent%2Fanalytics");
+  }
+
   await connectDB();
 
-  let studentName = "Student";
-  let studentId = "";
-
-  try {
-    const cookieStore = await cookies();
-    const token = cookieStore.get("access_token")?.value;
-    if (token) {
-      const payload = await verifyAccess(token);
-      if (payload?.sub) {
-        studentId = payload.sub;
-      }
-    }
-  } catch (err) {
-    if (err && typeof err === "object" && "digest" in err) {
-      throw err;
-    }
-    console.error("Error reading student session for analytics:", err);
-  }
-
-  if (!studentId) {
-    redirect("/login");
-  }
+  let studentName = session.name ? session.name.split(" ")[0] : "Student";
+  const studentId = session.userId;
 
   const [user, analyticsData] = await Promise.all([
     User.findById(studentId).select("name email").lean() as Promise<{ name?: string; email?: string } | null>,

@@ -8,15 +8,20 @@ import {
 } from "@/lib/recommendation";
 
 export interface StudentProfileMatchInput {
+  studentId?: string;
+  institutionId?: string;
   skills?: string[];
   skillsToDevelop?: string[];
   targetIndustries?: string[];
   major?: string;
   department?: string;
+  graduationYear?: number;
   bio?: string;
   targetRole?: string;
   careerGoals?: string;
   knowledgeGaps?: string[];
+  interests?: string[];
+  rawQuery?: string;
   preferredLanguage?: string;
   meetingPreference?: "remote" | "in_person" | "hybrid";
 }
@@ -24,19 +29,28 @@ export interface StudentProfileMatchInput {
 export interface MentorProfileMatchInput {
   mentorId: string;
   name: string;
+  institutionId?: string;
+  isVerified?: boolean;
+  verificationStatus?: string;
   avatarUrl?: string;
   headline?: string;
+  bio?: string;
   company?: string;
   jobTitle?: string;
   industry?: string;
+  department?: string;
+  graduationYear?: number;
   expertiseTags?: string[];
   skills?: Array<{ name: string; endorsements?: number } | string>;
   activeMentees: number;
   maxMentees?: number;
+  pendingReservations?: number;
   availability?: "open" | "waitlist" | "stopped";
   yearsOfExperience?: number;
   skillsCanTeach?: string[];
   topicsCanMentor?: string[];
+  interests?: string[];
+  careerGoals?: string;
   preferredMentoringStyle?: string;
   languages?: string[];
   meetingPreference?: "remote" | "in_person" | "hybrid";
@@ -72,7 +86,6 @@ export interface ScoredMentorMatch {
   hasIndustryFit: boolean;
   hasRoleFit: boolean;
   isAtCapacity: boolean;
-  // Enhanced attributes from upgraded recommendation engine
   scoreBreakdown?: ScoreBreakdown;
   reasons?: string[];
   canTeachSkills?: string[];
@@ -80,18 +93,17 @@ export interface ScoredMentorMatch {
   yearsOfExperience?: number;
 }
 
-/**
- * Normalizes a list of strings to lowercase trimmed values.
- */
 function normalizeList(items?: string[]): string[] {
   if (!items || !Array.isArray(items)) return [];
-  return items.map((i) => i.trim().toLowerCase()).filter(Boolean);
+  return items
+    .filter((i): i is string => typeof i === "string")
+    .map((i) => i.trim().toLowerCase())
+    .filter(Boolean);
 }
 
-/**
- * Extracts a normalized list of skill names from mentor skill representations.
- */
-function extractMentorSkills(skills?: Array<{ name: string; endorsements?: number } | string>): string[] {
+function extractMentorSkills(
+  skills?: Array<{ name: string; endorsements?: number } | string>
+): string[] {
   if (!skills || !Array.isArray(skills)) return [];
   return skills
     .map((s) => (typeof s === "string" ? s : s?.name))
@@ -99,8 +111,8 @@ function extractMentorSkills(skills?: Array<{ name: string; endorsements?: numbe
 }
 
 /**
- * Calculates a 100-point affinity score and rationale between a student and a mentor:
- * Backward-compatible single-pair match evaluator powered by canonical skill normalization.
+ * Deterministic single-pair metadata match evaluator normalized to [0.0, 1.0].
+ * Does not claim accuracy or percentage probabilities.
  */
 export function calculateMatchScore(
   student: StudentProfileMatchInput,
@@ -115,7 +127,6 @@ export function calculateMatchScore(
 } {
   let score = 0;
 
-  // 1. Industry / Role Fit Evaluation (+60 points)
   const studentIndustries = normalizeList(student.targetIndustries);
   const studentMajor = (student.major || student.department || "").trim().toLowerCase();
   const mentorIndustry = (mentor.industry || "").trim().toLowerCase();
@@ -134,10 +145,9 @@ export function calculateMatchScore(
   );
 
   if (hasIndustryFit || hasRoleFit) {
-    score += 60;
+    score += 0.55;
   }
 
-  // 2. Shared Skills Evaluation (Up to +40 points, using Canonical Taxonomy)
   const studentSkills = [
     ...(student.skills || []),
     ...(student.skillsToDevelop || []),
@@ -151,36 +161,35 @@ export function calculateMatchScore(
   ];
 
   const matchedSkills = canonicalSkillOverlap(studentSkills, mentorSkillList);
-  const skillPoints = Math.min(40, matchedSkills.length * 10);
-  score += skillPoints;
+  const skillScore = Math.min(0.45, matchedSkills.length * 0.12);
+  score += skillScore;
 
-  const finalScore = Math.min(100, Math.max(0, score));
+  const finalScore = Number(Math.min(1.0, Math.max(0.0, score)).toFixed(4));
 
-  // 3. Truthful Rationale Formulation
   const reasons: string[] = [];
   let rationale = "";
   const sharedCount = matchedSkills.length;
 
   if (hasIndustryFit && sharedCount > 0) {
-    rationale = `Industry match and ${sharedCount} shared skill${sharedCount > 1 ? "s" : ""}`;
-    reasons.push(`Industry fit in ${mentor.industry}`);
-    reasons.push(`Can help you develop ${matchedSkills.slice(0, 3).join(", ")}`);
+    rationale = `Industry alignment in ${mentor.industry} and ${sharedCount} matching skill${sharedCount > 1 ? "s" : ""}`;
+    reasons.push(`Industry experience in ${mentor.industry}`);
+    reasons.push(`Offers skills matching your goals: ${matchedSkills.slice(0, 3).join(", ")}`);
   } else if (hasRoleFit && sharedCount > 0) {
-    rationale = `Role alignment and ${sharedCount} shared skill${sharedCount > 1 ? "s" : ""}`;
+    rationale = `Role alignment as ${mentor.jobTitle} and ${sharedCount} matching skill${sharedCount > 1 ? "s" : ""}`;
     reasons.push(`Career pathway alignment as ${mentor.jobTitle}`);
     reasons.push(`Overlapping technical skills: ${matchedSkills.slice(0, 3).join(", ")}`);
   } else if (hasIndustryFit) {
-    rationale = `Industry fit in ${mentor.industry || "Technology"}`;
+    rationale = `Industry experience in ${mentor.industry || "Technology"}`;
     reasons.push(`Industry experience in ${mentor.industry}`);
   } else if (hasRoleFit) {
-    rationale = `Career pathway fit in ${mentor.jobTitle || "Engineering"}`;
-    reasons.push(`Practical experience in ${mentor.jobTitle}`);
+    rationale = `Career pathway experience as ${mentor.jobTitle || "Mentor"}`;
+    reasons.push(`Practical experience as ${mentor.jobTitle}`);
   } else if (sharedCount > 0) {
-    rationale = `${sharedCount} shared skill${sharedCount > 1 ? "s" : ""} in tech stack`;
+    rationale = `${sharedCount} shared technical skill${sharedCount > 1 ? "s" : ""}`;
     reasons.push(`Shared tech stack in ${matchedSkills.slice(0, 3).join(", ")}`);
   } else {
-    rationale = "General academic alignment";
-    reasons.push("Aligned with broader technology discipline");
+    rationale = "Verified alumni mentor with open availability";
+    reasons.push("Verified alumni mentor with open mentorship capacity");
   }
 
   return {
@@ -194,37 +203,39 @@ export function calculateMatchScore(
 }
 
 /**
- * Algorithmic Matching Utility:
- * Powered by the 4-Stage Mentorship Recommendation Engine (Filtering -> Hybrid Retrieval -> Multi-Factor Ranking -> MMR Diversity).
- *
- * Fully backward compatible with existing frontend callers while adding:
- * - Deterministic, explainable scoring
- * - Multi-factor score breakdowns
- * - MMR company diversification
- * - Compatible meeting windows
+ * Unified async Mentor Matching Utility powered by the 4-Stage BGE Recommendation Engine.
  */
-export function matchMentors(
+export async function matchMentors(
   studentProfile: StudentProfileMatchInput,
   mentors: MentorProfileMatchInput[]
-): ScoredMentorMatch[] {
+): Promise<ScoredMentorMatch[]> {
+  if (!Array.isArray(mentors) || mentors.length === 0) return [];
   const effectiveMaxThreshold = MAX_MENTEES_PER_MENTOR;
 
-  // 1. Strict Capacity and Stopped Filtering
   const availableMentors = mentors.filter((m) => {
-    const declaredMax = m.maxMentees && m.maxMentees > 0 ? m.maxMentees : effectiveMaxThreshold;
+    const declaredMax = m.maxMentees !== undefined ? m.maxMentees : effectiveMaxThreshold;
     const capacityLimit = Math.min(declaredMax, effectiveMaxThreshold);
-    return m.activeMentees < capacityLimit && m.availability !== "waitlist" && m.availability !== "stopped";
+    const pendingRes = Math.max(0, m.pendingReservations ?? 0);
+    return (
+      capacityLimit > 0 &&
+      m.activeMentees + pendingRes < capacityLimit &&
+      m.availability !== "waitlist" &&
+      m.availability !== "stopped"
+    );
   });
 
   if (availableMentors.length === 0) return [];
 
-  // 2. Map Student Profile to MenteeGoalInput
   const menteeGoal: MenteeGoalInput = {
-    studentId: "student-current",
+    studentId: studentProfile.studentId || "student-current",
+    institutionId: studentProfile.institutionId,
     department: studentProfile.department || studentProfile.major,
+    graduationYear: studentProfile.graduationYear,
     targetRole: studentProfile.targetRole,
     targetIndustry: studentProfile.targetIndustries?.[0],
     careerGoal: studentProfile.careerGoals || studentProfile.bio,
+    rawQuery: studentProfile.rawQuery,
+    interests: studentProfile.interests,
     currentSkills: studentProfile.skills,
     skillsToLearn: studentProfile.skillsToDevelop,
     knowledgeGaps: studentProfile.knowledgeGaps,
@@ -232,9 +243,8 @@ export function matchMentors(
     meetingPreference: studentProfile.meetingPreference,
   };
 
-  // 3. Map Mentors to MentorCandidate[]
   const candidates: MentorCandidate[] = availableMentors.map((m) => {
-    const declaredMax = m.maxMentees && m.maxMentees > 0 ? m.maxMentees : effectiveMaxThreshold;
+    const declaredMax = m.maxMentees !== undefined ? m.maxMentees : effectiveMaxThreshold;
     const capacityLimit = Math.min(declaredMax, effectiveMaxThreshold);
     const extractedSkills = extractMentorSkills(m.skills);
     const rawSkills = Array.from(new Set([...extractedSkills, ...(m.expertiseTags || [])]));
@@ -242,20 +252,29 @@ export function matchMentors(
     return {
       mentorId: m.mentorId,
       name: m.name,
+      institutionId: m.institutionId,
+      isVerified: m.isVerified ?? false,
+      verificationStatus: m.verificationStatus || "verified",
       avatarUrl: m.avatarUrl,
       headline: m.headline,
-      company: m.company || "Independent",
-      jobTitle: m.jobTitle || "Mentor",
-      industry: m.industry || "Technology",
-      yearsOfExperience: m.yearsOfExperience || 4,
+      bio: m.bio,
+      company: m.company || "",
+      jobTitle: m.jobTitle || "",
+      industry: m.industry || "",
+      department: m.department,
+      graduationYear: m.graduationYear,
+      yearsOfExperience: m.yearsOfExperience || 0,
       skills: rawSkills,
       skillsCanTeach: m.skillsCanTeach || rawSkills,
       topicsCanMentor: m.topicsCanMentor || m.expertiseTags || [],
+      interests: m.interests || m.topicsCanMentor || m.expertiseTags || [],
+      careerGoals: m.careerGoals,
       preferredMentoringStyle: m.preferredMentoringStyle,
       languages: m.languages,
       meetingPreference: m.meetingPreference,
       maxMentees: capacityLimit,
       activeMentees: m.activeMentees,
+      pendingReservations: Math.max(0, m.pendingReservations ?? 0),
       acceptingRequests: true,
       availability: m.availability || "open",
       availabilitySchedule: m.availabilitySchedule,
@@ -266,19 +285,18 @@ export function matchMentors(
     };
   });
 
-  // 4. Run the 4-Stage Mentorship Recommendation Engine
-  const { recommendations } = recommendMentors(menteeGoal, candidates, {
+  const { recommendations } = await recommendMentors(menteeGoal, candidates, {
     limit: candidates.length,
     applyDiversity: true,
   });
 
   const recommendationMap = new Map(recommendations.map((r) => [r.mentorId, r]));
 
-  // 5. Annotate & Return Scored Matches
   const scoredMatches: ScoredMentorMatch[] = availableMentors.map((m) => {
-    const declaredMax = m.maxMentees && m.maxMentees > 0 ? m.maxMentees : effectiveMaxThreshold;
+    const declaredMax = m.maxMentees !== undefined ? m.maxMentees : effectiveMaxThreshold;
     const capacityLimit = Math.min(declaredMax, effectiveMaxThreshold);
-    const remainingSpots = Math.max(0, capacityLimit - m.activeMentees);
+    const pendingRes = Math.max(0, m.pendingReservations ?? 0);
+    const remainingSpots = Math.max(0, capacityLimit - m.activeMentees - pendingRes);
 
     const rec = recommendationMap.get(m.mentorId);
     if (rec) {
@@ -305,7 +323,7 @@ export function matchMentors(
         maxMentees: capacityLimit,
         remainingSpots,
         score: rec.finalScore,
-        rationale: rec.reasons[0] || "Strong technical and career alignment",
+        rationale: rec.reasons[0] || "Aligned with your career goals and skills",
         sharedSkills: rec.sharedSkills,
         hasIndustryFit,
         hasRoleFit,
@@ -318,7 +336,6 @@ export function matchMentors(
       };
     }
 
-    // Fallback if candidate was filtered out of top recommendations
     const { score, rationale, sharedSkills, hasIndustryFit, hasRoleFit, reasons } =
       calculateMatchScore(studentProfile, m);
 
@@ -344,7 +361,6 @@ export function matchMentors(
     };
   });
 
-  // Sort descending by recommendation score, tie-breaker by remainingSpots
   return scoredMatches.sort((a, b) => {
     if (b.score !== a.score) {
       return b.score - a.score;

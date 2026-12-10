@@ -1,8 +1,14 @@
 import React from "react";
 import Link from "next/link";
-import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
-import { verifyAccess } from "@/lib/app-tokens";
+import { verifySessionUser } from "@/lib/dal";
+import {
+  getRoleDashboard,
+  isAdminRole,
+  isMentorRole,
+  isOfficerRole,
+  isStudentRole,
+} from "@/lib/token-verify";
 import {
   ShieldCheck,
   Users,
@@ -29,34 +35,21 @@ export default async function HomePage(props: {
 
   let userDashboardUrl: string | null = null;
   try {
-    const cookieStore = await cookies();
-    const token = cookieStore.get("access_token")?.value;
-    if (token) {
-      const payload = await verifyAccess(token);
-      if (payload?.sub) {
-        if (
-          payload.role === "alumni" ||
-          payload.role === "mentor" ||
-          payload.role === "alumni_mentor"
-        ) {
-          userDashboardUrl = "/mentor/dashboard";
-        } else if (payload.role === "alumni_relations_officer") {
-          userDashboardUrl = "/officer";
-        } else if (
-          payload.role === "administrator" ||
-          payload.role === "admin" ||
-          payload.role === "placement_officer"
-        ) {
-          userDashboardUrl = "/officer";
-        } else {
-          userDashboardUrl = "/student/dashboard";
-        }
-      }
+    const session = await verifySessionUser();
+    if (
+      session &&
+      (isStudentRole(session.role) ||
+        isMentorRole(session.role) ||
+        isOfficerRole(session.role) ||
+        isAdminRole(session.role))
+    ) {
+      userDashboardUrl = getRoleDashboard(session.role);
     }
   } catch (err) {
     if (err && typeof err === "object" && "digest" in err) {
       throw err;
     }
+    // Keep public landing page reachable during transient DB unavailability
   }
 
   // Automatic login routing: if session cookie is active and valid, take user straight to their workspace

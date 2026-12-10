@@ -3,47 +3,47 @@ import Image from "next/image";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
-import { verifyAccess } from "@/lib/app-tokens";
+import { verifySessionUser } from "@/lib/dal";
+import {
+  getRoleDashboard,
+  isAdminRole,
+  isMentorRole,
+  isOfficerRole,
+  isStudentRole,
+} from "@/lib/token-verify";
 
 export default async function AuthLayout({
   children,
 }: {
   children: React.ReactNode;
 }) {
-  // If user already has an active session, redirect directly to their dashboard
+  // Verify DB session before bouncing signed-in users away from auth pages
   try {
     const cookieStore = await cookies();
     const token = cookieStore.get("access_token")?.value;
     if (token) {
-      const payload = await verifyAccess(token);
-      if (payload?.sub) {
-        if (
-          payload.role === "alumni" ||
-          payload.role === "mentor" ||
-          payload.role === "alumni_mentor"
-        ) {
-          redirect("/mentor/dashboard");
-        } else if (
-          payload.role === "alumni_relations_officer" ||
-          payload.role === "administrator" ||
-          payload.role === "admin" ||
-          payload.role === "placement_officer"
-        ) {
-          redirect("/officer");
-        } else {
-          redirect("/student/dashboard");
-        }
-      } else {
-        // Token exists but failed verification: purge corrupt cookies immediately to avoid loops
-        cookieStore.delete("access_token");
-        cookieStore.delete("refresh_token");
-        cookieStore.delete("better-auth.session_token");
+      const session = await verifySessionUser({ allowPendingTermination: true });
+      if (!session) {
+        redirect("/api/v1/auth/clear-session?next=%2Flogin");
       }
+      if (session.terminationStatus === "pending_termination") {
+        redirect("/account-notice");
+      }
+      if (
+        isStudentRole(session.role) ||
+        isMentorRole(session.role) ||
+        isOfficerRole(session.role) ||
+        isAdminRole(session.role)
+      ) {
+        redirect(getRoleDashboard(session.role));
+      }
+      redirect("/api/v1/auth/clear-session?next=%2Flogin");
     }
   } catch (err) {
     if (err && typeof err === "object" && "digest" in err) {
       throw err;
     }
+    // Keep /login and /register reachable during transient DB outages
   }
 
   return (

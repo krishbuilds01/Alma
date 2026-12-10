@@ -96,22 +96,30 @@ export function PublicMentorView({
 
   const handleSendRequest = (e: React.FormEvent) => {
     e.preventDefault();
+    if (isPending || requestStatus?.success) return;
     setRequestStatus(null);
 
     const goalToUse = selectedGoal === "custom" ? customGoal.trim() : selectedGoal;
     const fullMessage = `[Primary Goal: ${goalToUse}]\n\n${introMessage.trim()}`;
 
     startTransition(async () => {
-      const res = await requestMentorship(mentor.id, fullMessage);
-      if (res.success) {
-        setRequestStatus({
-          success: true,
-          message: res.message || "Mentorship request sent successfully! The mentor has been notified.",
-        });
-      } else {
+      try {
+        const res = await requestMentorship(mentor.id, fullMessage);
+        if (res.success) {
+          setRequestStatus({
+            success: true,
+            message: res.message || "Mentorship request sent successfully! The mentor has been notified.",
+          });
+        } else {
+          setRequestStatus({
+            success: false,
+            error: res.error || "Failed to send request. Please try again.",
+          });
+        }
+      } catch {
         setRequestStatus({
           success: false,
-          error: res.error || "Failed to send request. Please try again.",
+          error: "Network error while sending request. Please try again.",
         });
       }
     });
@@ -130,6 +138,7 @@ export function PublicMentorView({
               src={mentor.bannerUrl}
               alt={`${mentor.name} banner`}
               fill
+              sizes="100vw"
               className="object-cover opacity-85"
               priority
             />
@@ -482,7 +491,7 @@ export function PublicMentorView({
                       ))}
                     </div>
                   )}
-                  {work.link && (
+                  {work.link && /^https?:\/\//i.test(work.link) && (
                     <a
                       href={work.link}
                       target="_blank"
@@ -514,7 +523,7 @@ export function PublicMentorView({
                 className="p-4 rounded-xl border border-stone-200 bg-stone-50/60 flex flex-col justify-between"
               >
                 <div className="flex items-center gap-1 mb-2">
-                  {[...Array(rev.rating || 5)].map((_, sIdx) => (
+                  {[...Array(Math.max(1, Math.min(5, Math.round(rev.rating || 5))))].map((_, sIdx) => (
                     <Star key={sIdx} className="w-4 h-4 fill-amber-400 text-amber-400" />
                   ))}
                 </div>

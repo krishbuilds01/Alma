@@ -1,49 +1,24 @@
 import { redirect } from "next/navigation";
-import { cookies } from "next/headers";
-import { verifyAccess } from "@/lib/app-tokens";
-
+import { verifySessionUser } from "@/lib/dal";
+import {
+  getRoleDashboard,
+  isAdminRole,
+  isMentorRole,
+  isOfficerRole,
+  isStudentRole,
+} from "@/lib/token-verify";
 
 export default async function DashboardPage() {
-  try {
-    const cookieStore = await cookies();
-    const token = cookieStore.get("access_token")?.value;
-    if (token) {
-      const payload = await verifyAccess(token);
-      if (
-        payload?.role === "alumni" ||
-        payload?.role === "mentor" ||
-        payload?.role === "alumni_mentor"
-      ) {
-        redirect("/mentor/dashboard");
-      }
-      if (
-        payload?.role === "alumni_relations_officer" ||
-        payload?.role === "administrator" ||
-        payload?.role === "admin" ||
-        payload?.role === "placement_officer"
-      ) {
-        redirect("/officer");
-      }
-      if (payload?.sub) {
-        redirect("/student/dashboard");
-      }
-
-      // If token failed verification or has no sub, delete corrupt cookies
-      cookieStore.delete("access_token");
-      cookieStore.delete("refresh_token");
-      cookieStore.delete("better-auth.session_token");
-    } else {
-      // Clear any leftover auth tokens to ensure clean state
-      cookieStore.delete("access_token");
-      cookieStore.delete("refresh_token");
-      cookieStore.delete("better-auth.session_token");
-    }
-  } catch (err) {
-    // If NEXT_REDIRECT, rethrow
-    if (err && typeof err === "object" && "digest" in err) {
-      throw err;
-    }
+  const session = await verifySessionUser();
+  if (
+    session &&
+    (isStudentRole(session.role) ||
+      isMentorRole(session.role) ||
+      isOfficerRole(session.role) ||
+      isAdminRole(session.role))
+  ) {
+    redirect(getRoleDashboard(session.role));
   }
 
-  redirect("/login");
+  redirect("/api/v1/auth/clear-session");
 }

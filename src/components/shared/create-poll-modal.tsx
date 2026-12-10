@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { X, Plus, Trash2, BarChart2, Loader2, AlertCircle, Check } from "lucide-react";
 import { createBroadcastAction, BroadcastItem } from "@/actions/broadcast";
 
@@ -18,28 +18,49 @@ export function CreatePollModal({ isOpen, onClose, onSuccess }: CreatePollModalP
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && isOpen && !isSubmitting) {
-        onClose();
-      }
-    };
+  const onCloseRef = useRef(onClose);
+  const isSubmittingRef = useRef(isSubmitting);
+  const wasOpenRef = useRef(false);
 
-    if (isOpen) {
-      document.body.style.overflow = "hidden";
-      window.addEventListener("keydown", handleKeyDown);
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
+
+  useEffect(() => {
+    isSubmittingRef.current = isSubmitting;
+  }, [isSubmitting]);
+
+  // Reset form state strictly on a false -> true open transition (never on parent re-renders or submit errors)
+  useEffect(() => {
+    if (isOpen && !wasOpenRef.current) {
       setQuestion("");
       setOptions(["", ""]);
       setAllowMultipleAnswers(false);
       setAnnouncementText("");
       setErrorMessage(null);
+      setIsSubmitting(false);
     }
+    wasOpenRef.current = isOpen;
+  }, [isOpen]);
+
+  // Manage body scroll lock and Escape key dismissal independently
+  useEffect(() => {
+    if (!isOpen) return;
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !isSubmittingRef.current) {
+        onCloseRef.current();
+      }
+    };
+
+    document.body.style.overflow = "hidden";
+    window.addEventListener("keydown", handleKeyDown);
 
     return () => {
       document.body.style.overflow = "";
       window.removeEventListener("keydown", handleKeyDown);
     };
-  }, [isOpen, isSubmitting, onClose]);
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
@@ -64,6 +85,7 @@ export function CreatePollModal({ isOpen, onClose, onSuccess }: CreatePollModalP
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmitting) return;
     setErrorMessage(null);
 
     const trimmedQuestion = question.trim();
@@ -96,6 +118,7 @@ export function CreatePollModal({ isOpen, onClose, onSuccess }: CreatePollModalP
         return;
       }
 
+      setIsSubmitting(false);
       onSuccess?.(res.broadcast);
       onClose();
     } catch {
@@ -127,7 +150,7 @@ export function CreatePollModal({ isOpen, onClose, onSuccess }: CreatePollModalP
                 MENTOR BROADCAST
               </span>
               <h2 className="text-lg font-bold font-serif text-stone-900 leading-snug">
-                Create WhatsApp-Style Poll
+                Create Poll
               </h2>
             </div>
           </div>

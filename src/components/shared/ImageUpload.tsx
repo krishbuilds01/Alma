@@ -206,9 +206,34 @@ export function ImageUpload({
     }
   };
 
+  const ALLOWED_MANUAL_IMAGE_HOSTS = [
+    "res.cloudinary.com",
+    "images.unsplash.com",
+    "avatars.githubusercontent.com",
+    "lh3.googleusercontent.com",
+  ];
+
   const handleManualUrlSave = async () => {
     const trimmed = manualUrl.trim();
     if (!trimmed) return;
+    try {
+      const parsed = new URL(trimmed);
+      const host = parsed.hostname.toLowerCase();
+      const isAllowed =
+        parsed.protocol === "https:" &&
+        (ALLOWED_MANUAL_IMAGE_HOSTS.includes(host) || host.endsWith(".cloudinary.com"));
+      if (!isAllowed) {
+        setUploadError(
+          "Please use an HTTPS URL from Cloudinary, Unsplash, GitHub, or Google."
+        );
+        return;
+      }
+    } catch {
+      setUploadError("Please enter a valid HTTPS image URL.");
+      return;
+    }
+
+    setUploadError(null);
     setIsUploading(true);
     try {
       setPreviewUrl(trimmed);
@@ -217,6 +242,7 @@ export function ImageUpload({
       setManualUrl("");
     } catch (err) {
       console.error("Manual URL error:", err);
+      setUploadError("Failed to save image URL.");
     } finally {
       setIsUploading(false);
     }

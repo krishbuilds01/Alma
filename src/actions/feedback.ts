@@ -1,19 +1,19 @@
 "use server";
 
-import { cookies } from "next/headers";
 import { revalidatePath } from "next/cache";
 import mongoose from "mongoose";
 import { z } from "zod";
 import { connectDB } from "@/lib/db";
-import { verifyAccess } from "@/lib/app-tokens";
 import { Feedback } from "@/lib/models/Feedback";
 import { Mentorship, Session } from "@/lib/models/Mentorship";
 import { MentorSession } from "@/lib/models/MentorSession";
 import { User, MentorProfile } from "@/lib/models/User";
 import { calculateSessionInterval } from "@/lib/utils/scheduling";
 import { evaluateSessionRatingWindow } from "@/lib/utils/session-rating";
-import { invalidateMentorDirectoryCache } from "@/lib/dal";
+import { getMentorRatingSummary } from "@/lib/utils/mentor-stats";
+import { invalidateMentorDirectoryCache, verifySessionUser } from "@/lib/dal";
 import { invalidateCache } from "@/lib/redis";
+import { isStudentRole } from "@/lib/token-verify";
 
 const ratingInputSchema = z.object({
   mentorshipId: z.string().trim().min(1, "Mentorship ID is required"),
@@ -37,75 +37,6 @@ export interface SubmitSessionRatingResult {
   };
   mentorAverageRating?: number | null;
   mentorReviewCount?: number;
-}
-
-/**
- * Computes the true average session rating for a mentor directly from submitted Feedback records.
- * Returns { averageRating: null, reviewCount: 0 } if zero student ratings exist.
- */
-export async function getMentorRatingSummary(
-  mentorId: string
-): Promise<{ averageRating: number | null; reviewCount: number }> {
-  if (!mentorId || !mongoose.Types.ObjectId.isValid(mentorId)) {
-    return { averageRating: null, reviewCount: 0 };
-  }
-
-  await connectDB();
-  const mentorObjectId = new mongoose.Types.ObjectId(mentorId);
-
-  const [mentorMentorships, feedbackAgg] = await Promise.all([
-    Mentorship.find({ mentorId: mentorObjectId }).select("_id").lean(),
-    Feedback.aggregate<{ _id: null; avgRating: number; count: number }>([
-      {
-        $match: {
-          mentorId: mentorObjectId,
-          submittedByRole: "student",
-        },
-      },
-      {
-        $group: {
-          _id: null,
-          avgRating: { $avg: "$rating" },
-          count: { $sum: 1 },
-        },
-      },
-    ]),
-  ]);
-
-  if (feedbackAgg.length > 0 && feedbackAgg[0].count > 0) {
-    return {
-      averageRating: Math.round(feedbackAgg[0].avgRating * 10) / 10,
-      reviewCount: feedbackAgg[0].count,
-    };
-  }
-
-  // Backward-compatibility check for any historical Feedback docs without mentorId
-  if (mentorMentorships.length > 0) {
-    const legacyAgg = await Feedback.aggregate<{ _id: null; avgRating: number; count: number }>([
-      {
-        $match: {
-          mentorshipId: { $in: mentorMentorships.map((m) => m._id) },
-          submittedByRole: "student",
-        },
-      },
-      {
-        $group: {
-          _id: null,
-          avgRating: { $avg: "$rating" },
-          count: { $sum: 1 },
-        },
-      },
-    ]);
-
-    if (legacyAgg.length > 0 && legacyAgg[0].count > 0) {
-      return {
-        averageRating: Math.round(legacyAgg[0].avgRating * 10) / 10,
-        reviewCount: legacyAgg[0].count,
-      };
-    }
-  }
-
-  return { averageRating: null, reviewCount: 0 };
 }
 
 /**
@@ -146,18 +77,15 @@ export async function submitSessionRatingAction(input: {
 
     await connectDB();
 
-    const cookieStore = await cookies();
-    const token = cookieStore.get("access_token")?.value;
-    if (!token) {
+    const session = await verifySessionUser();
+    if (!session) {
       return { success: false, error: "Authentication required to rate a session." };
     }
-
-    const payload = await verifyAccess(token);
-    if (!payload?.sub) {
-      return { success: false, error: "Your session has expired. Please sign in again." };
+    if (!isStudentRole(session.role)) {
+      return { success: false, error: "Forbidden: Only students can submit session ratings." };
     }
 
-    const studentId = payload.sub;
+    const studentId = session.userId;
     const studentObjectId = new mongoose.Types.ObjectId(studentId);
     const mentorshipObjectId = new mongoose.Types.ObjectId(mentorshipId);
     const sessionObjectId = new mongoose.Types.ObjectId(sessionId);
@@ -260,7 +188,7 @@ export async function submitSessionRatingAction(input: {
     }
 
     const cleanComments = comments?.trim() || undefined;
-    const institutionId = (payload as { institutionId?: string }).institutionId || "INST-001";
+    const institutionId = session.institutionId || "INST-001";
     const submittedAt = new Date();
 
     // 5. Persist Feedback document
@@ -312,11 +240,11 @@ export async function submitSessionRatingAction(input: {
       }),
     ]);
 
-    // 7. Invalidate distributed caches and revalidate affected pages
+    // 7. Invalidate distributed caches and revalidate affected pages (non-fatal post-commit)
     await Promise.all([
-      invalidateMentorDirectoryCache(),
+      invalidateMentorDirectoryCache(institutionId),
       invalidateCache(`officer:dashboard:${institutionId}`, "officer:dashboard:INST-001"),
-    ]);
+    ]).catch(() => {});
 
     revalidatePath("/student/mentorship");
     revalidatePath("/mentor/profile");

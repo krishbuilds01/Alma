@@ -42,3 +42,15 @@ yarn-error.log*
 *.tsbuildinfo
 next-env.d.ts
 scratch_*.js
+
+# Python ML Backend & Model Cache
+backend/.venv/
+backend/models_cache/
+backend/data/
+backend/**/__pycache__/
+**/__pycache__/
+*.pyc
+.pytest_cache/
+*.db
+*.db-wal
+*.db-shm

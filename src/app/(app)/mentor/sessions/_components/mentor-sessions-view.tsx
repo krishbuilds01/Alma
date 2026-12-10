@@ -102,7 +102,9 @@ export function MentorSessionsView({
   const [durationMinutes, setDurationMinutes] = useState(45);
   const [location, setLocation] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [updatingSessionId, setUpdatingSessionId] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
+  const [statusError, setStatusError] = useState<string | null>(null);
   const [successBanner, setSuccessBanner] = useState<string | null>(null);
 
   // Share Notes Attachment Form State
@@ -356,6 +358,9 @@ export function MentorSessionsView({
     sessionId: string,
     newStatus: "completed" | "cancelled"
   ) => {
+    if (updatingSessionId) return;
+    setUpdatingSessionId(sessionId);
+    setStatusError(null);
     try {
       if (newStatus === "cancelled") {
         const patchRes = await fetch(`/api/sessions/${sessionId}/cancel`, {
@@ -365,6 +370,8 @@ export function MentorSessionsView({
           setSessions((prev) =>
             prev.map((s) => (s.id === sessionId ? { ...s, status: newStatus } : s))
           );
+          setSuccessBanner("Session cancelled.");
+          setTimeout(() => setSuccessBanner(null), 4000);
           return;
         }
       }
@@ -374,9 +381,17 @@ export function MentorSessionsView({
         setSessions((prev) =>
           prev.map((s) => (s.id === sessionId ? { ...s, status: newStatus } : s))
         );
+        setSuccessBanner(
+          newStatus === "completed" ? "Session marked as completed." : "Session updated."
+        );
+        setTimeout(() => setSuccessBanner(null), 4000);
+      } else {
+        setStatusError(res.error || "Failed to update session status. Please try again.");
       }
     } catch {
-      // Degrade gracefully
+      setStatusError("Network error while updating session status. Please try again.");
+    } finally {
+      setUpdatingSessionId(null);
     }
   };
 
@@ -438,6 +453,22 @@ export function MentorSessionsView({
             type="button"
             onClick={() => setSuccessBanner(null)}
             className="text-emerald-600 hover:text-emerald-900"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
+      {statusError && (
+        <div className="p-4 rounded-2xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-semibold flex items-center justify-between animate-in fade-in">
+          <div className="flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 shrink-0" />
+            <span>{statusError}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setStatusError(null)}
+            className="text-rose-600 hover:text-rose-900"
           >
             <X className="w-4 h-4" />
           </button>
@@ -778,11 +809,12 @@ export function MentorSessionsView({
 
                       <button
                         type="button"
+                        disabled={updatingSessionId === session.id}
                         onClick={() => handleUpdateStatus(session.id, "completed")}
-                        className="px-3 py-2 rounded-xl border border-stone-200 bg-white hover:bg-stone-50 text-xs font-semibold text-stone-700 transition-colors cursor-pointer"
+                        className="px-3 py-2 rounded-xl border border-stone-200 bg-white hover:bg-stone-50 disabled:opacity-50 text-xs font-semibold text-stone-700 transition-colors cursor-pointer"
                         title="Mark session complete"
                       >
-                        Mark Done
+                        {updatingSessionId === session.id ? "Updating..." : "Mark Done"}
                       </button>
                     </>
                   )}

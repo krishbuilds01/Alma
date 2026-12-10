@@ -13,6 +13,8 @@ import {
   Sparkles,
   ArrowRight,
   GraduationCap,
+  Lock,
+  ShieldAlert,
 } from "lucide-react";
 import {
   acceptMentorshipRequest,
@@ -37,12 +39,21 @@ interface MentorRequestsListProps {
   initialRequests: PendingRequestItem[];
   activeMenteesCount: number;
   maxMenteesLimit: number;
+  isIntakePaused?: boolean;
+  intakeLock?: {
+    stoppedByOfficer: boolean;
+    reason?: string;
+    stoppedByName?: string;
+    stoppedAt?: string;
+  };
 }
 
 export function MentorRequestsList({
   initialRequests,
   activeMenteesCount,
   maxMenteesLimit,
+  isIntakePaused = false,
+  intakeLock,
 }: MentorRequestsListProps) {
   const [requests, setRequests] = useState<PendingRequestItem[]>(initialRequests);
   const [activeCount, setActiveCount] = useState(activeMenteesCount);
@@ -56,49 +67,74 @@ export function MentorRequestsList({
   } | null>(null);
 
   const isAtCapacity = activeCount >= maxMenteesLimit;
+  const isStoppedByOfficer = Boolean(intakeLock?.stoppedByOfficer);
+  const acceptDisabled = isAtCapacity || isIntakePaused || isStoppedByOfficer;
+  const acceptDisabledLabel = isStoppedByOfficer
+    ? "Stopped by Officer"
+    : isIntakePaused
+    ? "Intake Paused"
+    : "Capacity Reached";
 
   const handleAccept = (requestId: string) => {
+    if (isPending || activeActionId) return;
     setActiveActionId(requestId);
     setNotification(null);
 
     startTransition(async () => {
-      const result = await acceptMentorshipRequest(requestId);
-      if (result.success) {
-        setNotification({
-          type: "success",
-          message: result.message || "Mentorship request accepted!",
-        });
-        setRequests((prev) => prev.filter((r) => r.id !== requestId));
-        setActiveCount((c) => c + 1);
-      } else {
+      try {
+        const result = await acceptMentorshipRequest(requestId);
+        if (result.success) {
+          setNotification({
+            type: "success",
+            message: result.message || "Mentorship request accepted!",
+          });
+          setRequests((prev) => prev.filter((r) => r.id !== requestId));
+          setActiveCount((c) => c + 1);
+        } else {
+          setNotification({
+            type: "error",
+            message: result.error || "Failed to accept request.",
+          });
+        }
+      } catch {
         setNotification({
           type: "error",
-          message: result.error || "Failed to accept request.",
+          message: "Network error while accepting request.",
         });
+      } finally {
+        setActiveActionId(null);
       }
-      setActiveActionId(null);
     });
   };
 
   const handleDecline = (requestId: string) => {
+    if (isPending || activeActionId) return;
     setActiveActionId(requestId);
     setNotification(null);
 
     startTransition(async () => {
-      const result = await declineMentorshipRequest(requestId);
-      if (result.success) {
-        setNotification({
-          type: "success",
-          message: "Mentorship request declined.",
-        });
-        setRequests((prev) => prev.filter((r) => r.id !== requestId));
-      } else {
+      try {
+        const result = await declineMentorshipRequest(requestId);
+        if (result.success) {
+          setNotification({
+            type: "success",
+            message: "Mentorship request declined.",
+          });
+          setRequests((prev) => prev.filter((r) => r.id !== requestId));
+        } else {
+          setNotification({
+            type: "error",
+            message: result.error || "Failed to decline request.",
+          });
+        }
+      } catch {
         setNotification({
           type: "error",
-          message: result.error || "Failed to decline request.",
+          message: "Network error while declining request.",
         });
+      } finally {
+        setActiveActionId(null);
       }
-      setActiveActionId(null);
     });
   };
 
@@ -124,16 +160,53 @@ export function MentorRequestsList({
 
         <div className="flex items-center gap-2">
           <span
-            className={`px-3 py-1 rounded-full text-xs font-semibold border ${
-              isAtCapacity
+            className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold border ${
+              isStoppedByOfficer
+                ? "bg-rose-50 text-rose-700 border-rose-200"
+                : isIntakePaused
+                ? "bg-amber-50 text-amber-800 border-amber-200"
+                : isAtCapacity
                 ? "bg-rose-50 text-rose-700 border-rose-200"
                 : "bg-emerald-50 text-emerald-700 border-emerald-200"
             }`}
           >
-            {isAtCapacity ? "Full Capacity" : "Accepting Intros"}
+            {isStoppedByOfficer && <Lock className="w-3 h-3" />}
+            <span>
+              {isStoppedByOfficer
+                ? "Stopped by Officer"
+                : isIntakePaused
+                ? "Intake Paused"
+                : isAtCapacity
+                ? "Full Capacity"
+                : "Accepting Intros"}
+            </span>
           </span>
         </div>
       </div>
+
+      {/* Officer Intake Stop Banner */}
+      {isStoppedByOfficer && (
+        <div className="p-4 rounded-2xl bg-rose-50 border border-rose-200/90 text-xs text-rose-950 space-y-2 shadow-2xs">
+          <div className="flex items-start gap-2.5">
+            <ShieldAlert className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+            <div className="space-y-1 flex-1">
+              <p className="font-bold text-rose-900">
+                Intake Stopped by Alumni Relations Officer
+                {intakeLock?.stoppedByName ? ` (${intakeLock.stoppedByName})` : ""}
+              </p>
+              <p className="text-rose-800 leading-relaxed">
+                Accepting new mentorship requests is locked until an Alumni Relations Officer revokes this hold. You can still review incoming profiles or decline requests.
+              </p>
+            </div>
+          </div>
+          {intakeLock?.reason && (
+            <div className="p-3 rounded-xl bg-white/90 border border-rose-200/80">
+              <span className="font-semibold text-rose-800">Reason given by officer: </span>
+              <span className="text-stone-800">{intakeLock.reason}</span>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Action Notification Alert */}
       {notification && (
@@ -254,7 +327,7 @@ export function MentorRequestsList({
 
                   <button
                     type="button"
-                    disabled={isPending || isAtCapacity}
+                    disabled={isPending || acceptDisabled}
                     onClick={(e) => {
                       e.stopPropagation();
                       handleAccept(req.id);
@@ -266,7 +339,7 @@ export function MentorRequestsList({
                     ) : (
                       <CheckCircle2 className="w-3.5 h-3.5" />
                     )}
-                    <span>{isAtCapacity ? "Capacity Reached" : "Accept Intro"}</span>
+                    <span>{acceptDisabled ? acceptDisabledLabel : "Accept Intro"}</span>
                   </button>
                 </div>
               </div>
@@ -306,7 +379,8 @@ export function MentorRequestsList({
             setSelectedRequestForProfile(null);
           }}
           isProcessing={isPending && activeActionId === selectedRequestForProfile.id}
-          isAtCapacity={isAtCapacity}
+          isAtCapacity={acceptDisabled}
+          acceptDisabledReason={acceptDisabled ? acceptDisabledLabel : undefined}
         />
       )}
     </div>

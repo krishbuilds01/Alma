@@ -13,7 +13,10 @@ export default async function OfficerProfilePage() {
   const res = await getOfficerProfileData();
 
   if (!res.success || !res.officer || !res.institution) {
-    redirect("/officer");
+    if (!res.success && (res.errorCode === "UNAUTHORIZED" || res.errorCode === "FORBIDDEN")) {
+      redirect("/api/v1/auth/clear-session?next=%2Fofficer%2Fprofile");
+    }
+    throw new Error((!res.success && res.error) || "Unable to load officer profile right now.");
   }
 
   return (

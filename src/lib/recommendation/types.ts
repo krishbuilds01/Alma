@@ -12,6 +12,8 @@ export interface MenteeGoalInput {
   targetRole?: string;
   targetIndustry?: string;
   careerGoal?: string;
+  rawQuery?: string;
+  interests?: string[];
   currentSkills?: string[];
   skillsToLearn?: string[];
   knowledgeGaps?: string[];
@@ -48,6 +50,9 @@ export interface MentorCandidate {
   skills: string[];
   skillsCanTeach: string[];
   topicsCanMentor: string[];
+  interests?: string[];
+  careerGoals?: string;
+  bio?: string;
   mentoringExperience?: string;
   preferredMentoringStyle?: string;
   languages?: string[];
@@ -73,6 +78,7 @@ export interface ScoreBreakdown {
   semantic: number;
   skillCoverage: number;
   careerRelevance: number;
+  interestAlignment: number;
   mentoringCapability: number;
   seniority: number;
   availability: number;
@@ -105,36 +111,50 @@ export interface ScoredRecommendation {
 }
 
 export interface EngineWeights {
-  semantic: number;            // Initial: 0.25 (25%)
-  skillCoverage: number;       // Initial: 0.20 (20%)
-  careerRelevance: number;     // Initial: 0.15 (15%)
-  mentoringCapability: number; // Initial: 0.10 (10%)
-  seniority: number;           // Initial: 0.10 (10%)
-  availability: number;        // Initial: 0.10 (10%)
-  reliability: number;         // Initial: 0.05 (5%)
-  rating: number;              // Initial: 0.05 (5%)
+  semantic: number;
+  skillCoverage: number;
+  careerRelevance: number;
+  interestAlignment: number;
+  mentoringCapability: number;
+  seniority: number;
+  availability: number;
+  reliability: number;
+  rating: number;
 }
 
 export interface EngineConfig {
   weights: EngineWeights;
-  seniorityMu: number;          // Default: 3.5
-  senioritySigma: number;       // Default: 2.0
-  bayesianPriorMean: number;    // Default: 4.0
-  bayesianConfidenceC: number;  // Default: 3.0
-  diversityLambda: number;      // Default: 0.75 (75% relevance, 25% diversity)
-  retrievalCandidatePoolSize: number; // Default: 75
+  seniorityMu: number;
+  senioritySigma: number;
+  bayesianPriorMean: number;
+  bayesianConfidenceC: number;
+  diversityLambda: number;
+  retrievalCandidatePoolSize: number;
 }
+
+export const EXPERIMENTAL_HYBRID_WEIGHTS: EngineWeights = {
+  semantic: 0.65,
+  skillCoverage: 0.20,
+  careerRelevance: 0.10,
+  interestAlignment: 0.05,
+  mentoringCapability: 0.0,
+  seniority: 0.0,
+  availability: 0.0,
+  reliability: 0.0,
+  rating: 0.0,
+};
 
 export const DEFAULT_ENGINE_CONFIG: EngineConfig = {
   weights: {
-    semantic: 0.25,
+    semantic: 0.45,
     skillCoverage: 0.20,
-    careerRelevance: 0.15,
-    mentoringCapability: 0.10,
-    seniority: 0.10,
-    availability: 0.10,
-    reliability: 0.05,
-    rating: 0.05,
+    careerRelevance: 0.10,
+    interestAlignment: 0.05,
+    mentoringCapability: 0.05,
+    seniority: 0.05,
+    availability: 0.05,
+    reliability: 0.025,
+    rating: 0.025,
   },
   seniorityMu: 3.5,
   senioritySigma: 2.0,

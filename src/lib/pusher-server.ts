@@ -79,3 +79,50 @@ export async function broadcastToMentorChannel(
     return false;
   }
 }
+
+export async function broadcastSupportEvent(
+  ticketId: string,
+  event: string,
+  data: unknown
+): Promise<boolean> {
+  const server = getPusherServer();
+  const channel = `private-support-${ticketId}`;
+
+  if (!server) {
+    if (process.env.NODE_ENV === "development") {
+      console.log(`[Pusher Mock Broadcast] Channel: ${channel}, Event: ${event}`, data);
+    }
+    return false;
+  }
+
+  try {
+    await server.trigger(channel, event, data);
+    return true;
+  } catch (err) {
+    console.error(`[Pusher Server Error] Failed to trigger event on ${channel}:`, err);
+    return false;
+  }
+}
+
+export async function broadcastAdminOpsEvent(
+  event: string,
+  data: unknown
+): Promise<boolean> {
+  const server = getPusherServer();
+  const channel = "private-admin-ops";
+
+  if (!server) {
+    if (process.env.NODE_ENV === "development") {
+      console.log(`[Pusher Mock Broadcast] Channel: ${channel}, Event: ${event}`, data);
+    }
+    return false;
+  }
+
+  try {
+    await server.trigger(channel, event, data);
+    return true;
+  } catch (err) {
+    console.error(`[Pusher Server Error] Failed to trigger event on ${channel}:`, err);
+    return false;
+  }
+}

@@ -146,7 +146,9 @@ export function MentorCard({
           {/* Match Score Badge */}
           <div className="inline-flex shrink-0 items-center gap-1 rounded-full border border-primary-200 bg-primary-50 px-2.5 py-1 text-xs font-bold text-primary-600">
             <Sparkles className="w-3 h-3 text-primary-600" />
-            <span>+{mentor.matchScore}% Match</span>
+            <span>
+              Score: {(mentor.matchScore <= 1 ? mentor.matchScore : mentor.matchScore / 100).toFixed(2)}
+            </span>
           </div>
         </div>
 

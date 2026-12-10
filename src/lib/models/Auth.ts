@@ -79,6 +79,7 @@ export const AuthRateLimitSchema = new Schema<IAuthRateLimit>({
 export interface IAuthEmailOtp extends Document {
   email: string;
   otp: string;
+  purpose: string;
   expiresAt: Date;
   attempts: number;
   createdAt: Date;
@@ -95,6 +96,11 @@ export const AuthEmailOtpSchema = new Schema<IAuthEmailOtp>({
   otp: {
     type: String,
     required: true,
+  },
+  purpose: {
+    type: String,
+    default: "register",
+    index: true,
   },
   expiresAt: {
     type: Date,

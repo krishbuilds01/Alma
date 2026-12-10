@@ -7,6 +7,8 @@ import mongoose from "mongoose";
 interface MongooseCache {
   conn: typeof mongoose | null;
   promise: Promise<typeof mongoose> | null;
+  listenersRegistered?: boolean;
+  isReplSetCached?: boolean | null;
 }
 
 declare global {
@@ -17,6 +19,73 @@ const cached: MongooseCache = global.mongooseCache || { conn: null, promise: nul
 
 if (!global.mongooseCache) {
   global.mongooseCache = cached;
+}
+
+const DB_CONNECTION_ERROR_NAMES = new Set([
+  "DatabaseUnavailableError",
+  "MongooseServerSelectionError",
+  "MongoServerSelectionError",
+  "MongoNetworkError",
+  "MongoNetworkTimeoutError",
+  "MongoWaitQueueTimeoutError",
+]);
+
+/**
+ * Plain serializable Error raised when MongoDB cannot be reached.
+ * Deliberately omits Mongoose/driver class instances (e.g. TopologyDescription, Set)
+ * so Next.js Server Component error boundaries never fail RSC serialization.
+ */
+export class DatabaseUnavailableError extends Error {
+  readonly code = "DB_UNAVAILABLE";
+
+  constructor(message = "Database service is temporarily unavailable. Please verify connectivity and try again.") {
+    super(message);
+    this.name = "DatabaseUnavailableError";
+  }
+}
+
+export function isDatabaseUnavailableError(error: unknown): boolean {
+  if (error instanceof DatabaseUnavailableError) return true;
+  if (!error || typeof error !== "object") return false;
+  if ("digest" in error) return false;
+  const record = error as {
+    name?: unknown;
+    code?: unknown;
+    syscall?: unknown;
+    hostname?: unknown;
+    message?: unknown;
+  };
+  if (record.code === "DB_UNAVAILABLE") return true;
+  if (typeof record.name === "string" && DB_CONNECTION_ERROR_NAMES.has(record.name)) {
+    return true;
+  }
+  if (
+    record.syscall === "querySrv" ||
+    (typeof record.hostname === "string" && record.hostname.includes("_mongodb._tcp")) ||
+    (typeof record.message === "string" && /querySrv|_mongodb\._tcp/i.test(record.message))
+  ) {
+    return true;
+  }
+  return false;
+}
+
+export function toPlainDatabaseError(error: unknown): Error {
+  if (error instanceof Error && "digest" in error) {
+    return error;
+  }
+  if (error instanceof DatabaseUnavailableError) {
+    return error;
+  }
+  if (isDatabaseUnavailableError(error)) {
+    const rawMsg = error instanceof Error ? error.message : String(error);
+    const isAtlasHint = /whitelist|ReplicaSetNoPrimary|Could not connect to any servers/i.test(rawMsg);
+    return new DatabaseUnavailableError(
+      isAtlasHint
+        ? "Could not connect to the MongoDB cluster. Check network access / Atlas IP whitelist and try again."
+        : "Database service is temporarily unavailable. Please try again in a moment."
+    );
+  }
+  return error instanceof Error ? error : new Error(String(error));
 }
 
 /**
@@ -32,51 +101,105 @@ export async function connectDB(): Promise<typeof mongoose> {
     throw new Error("MONGODB_URI is not defined in environment variables");
   }
 
-  // Return existing connection immediately if available
-  if (cached.conn) {
+  // Return existing connection immediately only if still connected
+  if (cached.conn && mongoose.connection.readyState === 1) {
     return cached.conn;
   }
 
+  if (mongoose.connection.readyState !== 1) {
+    cached.conn = null;
+    cached.isReplSetCached = null;
+  }
+
+  if (!cached.listenersRegistered) {
+    cached.listenersRegistered = true;
+    mongoose.connection.on("disconnected", () => {
+      cached.conn = null;
+      cached.promise = null;
+      cached.isReplSetCached = null;
+    });
+    mongoose.connection.on("error", () => {
+      cached.conn = null;
+      cached.promise = null;
+      cached.isReplSetCached = null;
+    });
+  }
+
   if (!cached.promise) {
+    const parsedTimeout = Number(process.env.MONGODB_SERVER_SELECTION_TIMEOUT_MS);
+    const serverSelectionTimeoutMS =
+      Number.isFinite(parsedTimeout) && parsedTimeout >= 1000 ? parsedTimeout : 12000;
+
     const opts: mongoose.ConnectOptions = {
       bufferCommands: false,
       dbName: process.env.MONGODB_DB || "alumni_network",
       maxPoolSize: 25,
-      minPoolSize: 5,
-      serverSelectionTimeoutMS: 5000,
+      minPoolSize: process.env.NODE_ENV === "production" ? 5 : 1,
+      serverSelectionTimeoutMS,
+      connectTimeoutMS: 10000,
       socketTimeoutMS: 30000,
+      maxIdleTimeMS: 60000,
       heartbeatFrequencyMS: 10000,
+      ...(uri.startsWith("mongodb+srv://") ? { family: 4 } : {}),
     };
 
-    cached.promise = mongoose.connect(uri, opts).then((instance) => {
-      return instance;
-    });
+    const connectWithRetry = async (): Promise<typeof mongoose> => {
+      if (mongoose.connection.readyState === 3) {
+        await mongoose.disconnect().catch(() => {});
+      }
+      try {
+        return await mongoose.connect(uri, opts);
+      } catch (firstErr) {
+        if (!isDatabaseUnavailableError(firstErr)) {
+          throw firstErr;
+        }
+        await mongoose.disconnect().catch(() => {});
+        await new Promise((resolve) => setTimeout(resolve, 350));
+        return await mongoose.connect(uri, opts);
+      }
+    };
+
+    cached.promise = connectWithRetry()
+      .then((instance) => {
+        cached.conn = instance;
+        return instance;
+      })
+      .finally(() => {
+        cached.promise = null;
+      });
   }
 
   try {
     cached.conn = await cached.promise;
   } catch (error) {
-    // Reset the cached promise so the next call retries the connection
+    // Reset cached handles so the next call retries cleanly
     cached.promise = null;
-    throw error;
+    cached.conn = null;
+    cached.isReplSetCached = null;
+    console.error(
+      "[DB connectDB] Connection failure:",
+      error instanceof Error ? error.message : String(error)
+    );
+    throw toPlainDatabaseError(error);
   }
 
   return cached.conn;
 }
 
-let isReplSetCached: boolean | null = null;
-
 /**
  * Checks if the connected MongoDB instance is a replica set or mongos capable of multi-document transactions.
  */
 export async function isReplicaSet(): Promise<boolean> {
-  if (isReplSetCached !== null) return isReplSetCached;
+  if (cached.isReplSetCached !== null && cached.isReplSetCached !== undefined) {
+    return cached.isReplSetCached;
+  }
   try {
     const admin = mongoose.connection.db?.admin();
     if (!admin) return false;
     const hello = await admin.command({ hello: 1 });
-    isReplSetCached = Boolean(hello.setName || hello.hosts);
-    return isReplSetCached;
+    const isRepl = Boolean(hello.setName || hello.hosts);
+    cached.isReplSetCached = isRepl;
+    return isRepl;
   } catch {
     return false;
   }

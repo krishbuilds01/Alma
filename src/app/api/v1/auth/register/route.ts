@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import bcrypt from "bcryptjs";
-import { connectDB } from "@/lib/db";
+import { connectDB, isDatabaseUnavailableError } from "@/lib/db";
 import {
   User,
   StudentProfile,
@@ -16,9 +16,22 @@ import {
 } from "@/lib/models/Verification";
 import { uploadVerificationDocumentToCloudinary } from "@/lib/cloudinary";
 import { signAccessToken, generateRefreshToken } from "@/lib/app-tokens";
-import { checkOriginIfPresent } from "@/lib/auth-security";
+import { shouldUseSecureCookies } from "@/lib/token-verify";
+import { syncMentorProfileToMlService } from "@/lib/recommendation/sync";
+import { checkOriginIfPresent, rateLimit } from "@/lib/auth-security";
+import { MAX_MENTEES_PER_MENTOR } from "@/lib/config";
+import { getCached } from "@/lib/redis";
+import { Institution } from "@/lib/models/Institution";
 
 export const runtime = "nodejs";
+
+const ALLOWED_DOC_MIMES = new Set([
+  "application/pdf",
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+]);
+const MAX_VERIFICATION_DOC_BYTES = 5 * 1024 * 1024; // 5 MB
 
 const registerSchema = z.object({
   email: z.string().trim().email("Invalid email address"),
@@ -52,19 +65,34 @@ export async function POST(request: Request) {
     if (!checkOriginIfPresent(request)) {
       return NextResponse.json({ error: "Untrusted request origin" }, { status: 403 });
     }
+    const allowed = await rateLimit(request, 10, 60);
+    if (!allowed) {
+      return NextResponse.json(
+        { error: "Too many registration attempts. Please try again shortly." },
+        { status: 429 }
+      );
+    }
 
     const contentType = request.headers.get("content-type") || "";
     let rawData: Record<string, unknown> = {};
     let idProofFile: File | null = null;
     let extraDocumentFile: File | null = null;
+    let faceCaptureFile: File | null = null;
 
     if (contentType.includes("multipart/form-data")) {
-      const formData = await request.formData();
+      let formData: FormData;
+      try {
+        formData = await request.formData();
+      } catch {
+        return NextResponse.json({ error: "Invalid multipart form data" }, { status: 400 });
+      }
       for (const [key, value] of formData.entries()) {
         if (key === "idProof" && value instanceof File) {
           idProofFile = value;
         } else if (key === "extraDocument" && value instanceof File) {
           extraDocumentFile = value;
+        } else if (key === "faceCapture" && value instanceof File) {
+          faceCaptureFile = value;
         } else if (typeof value === "string") {
           rawData[key] = value;
         }
@@ -106,17 +134,78 @@ export async function POST(request: Request) {
     } = parsed.data;
 
     const normalizedEmail = email.toLowerCase().trim();
+
+    if (process.env.NODE_ENV === "production") {
+      const emailVerified = await getCached<boolean>(`auth:email-verified:${normalizedEmail}`);
+      if (!emailVerified) {
+        return NextResponse.json(
+          { error: "Please verify your email address with a verification code before registering." },
+          { status: 403 }
+        );
+      }
+    }
+
+    if (role === "alumni" && contentType.includes("multipart/form-data")) {
+      if (!faceCaptureFile || faceCaptureFile.size === 0) {
+        return NextResponse.json(
+          { error: "Live camera face capture is required for alumni registration." },
+          { status: 400 }
+        );
+      }
+      if (faceCaptureFile.type && !faceCaptureFile.type.toLowerCase().startsWith("image/")) {
+        return NextResponse.json(
+          { error: "Live face capture must be a valid image file." },
+          { status: 400 }
+        );
+      }
+    }
+
+    for (const file of [idProofFile, extraDocumentFile, faceCaptureFile]) {
+      if (file && file.size > 0) {
+        if (file.size > MAX_VERIFICATION_DOC_BYTES) {
+          return NextResponse.json(
+            { error: "Verification document exceeds the 5MB size limit." },
+            { status: 400 }
+          );
+        }
+        if (file.type && !ALLOWED_DOC_MIMES.has(file.type.toLowerCase())) {
+          return NextResponse.json(
+            { error: "Unsupported document format. Please upload a PDF, JPEG, PNG, or WEBP file." },
+            { status: 400 }
+          );
+        }
+      }
+    }
+
+    const rawGradYear =
+      graduationYear !== undefined && graduationYear !== ""
+        ? Number(graduationYear)
+        : role === "student"
+        ? new Date().getFullYear() + 2
+        : new Date().getFullYear();
+    if (!Number.isFinite(rawGradYear) || rawGradYear < 1950 || rawGradYear > 2100) {
+      return NextResponse.json({ error: "Invalid graduation year provided" }, { status: 400 });
+    }
+    const parsedGradYear = Math.floor(rawGradYear);
+
     const resolvedName =
       fullName?.trim() ||
       name?.trim() ||
       normalizedEmail.split("@")[0] ||
       (role === "alumni" ? "Alumni Mentor" : "Student");
-    const resolvedInstitution =
-      institutionId?.trim() === "Lovely Professional University"
-        ? "INST-001"
-        : institutionId?.trim() || "INST-001";
 
+    let resolvedInstitution = "INST-001";
     await connectDB();
+    if (institutionId && institutionId.trim() && institutionId.trim() !== "Lovely Professional University") {
+      const candidateInst = institutionId.trim();
+      if (candidateInst !== "INST-001") {
+        const instDoc = await Institution.findOne({ code: candidateInst }).select("code").lean();
+        if (!instDoc) {
+          return NextResponse.json({ error: "Invalid or unrecognized institution identifier" }, { status: 400 });
+        }
+        resolvedInstitution = instDoc.code;
+      }
+    }
 
     const existingUser = await User.findOne({ email: normalizedEmail });
     if (existingUser) {
@@ -155,9 +244,6 @@ export async function POST(request: Request) {
 
       const parsedMajor =
         major?.trim() || (rolesExploring?.trim() ? rolesExploring.trim() : "Undergraduate Student");
-      const parsedGradYear = graduationYear
-        ? Number(graduationYear)
-        : new Date().getFullYear() + 2;
 
       studentProfilePayload = {
         bio: careerInterests ? `Exploring ${careerInterests}` : "",
@@ -283,7 +369,7 @@ export async function POST(request: Request) {
       );
 
       // Enforce Invariant 1: Ensure mentor capacity document exists (acceptingRequests is false until verified!)
-      const maxLimit = Number(process.env.MAX_MENTEES_PER_MENTOR || 5);
+      const maxLimit = MAX_MENTEES_PER_MENTOR;
       await MentorCapacity.findOneAndUpdate(
         { mentorId: user._id },
         {
@@ -297,13 +383,16 @@ export async function POST(request: Request) {
         { upsert: true }
       );
 
+      // Persist initial mentor profile & embedding in SQLite store (never computed at search time)
+      void syncMentorProfileToMlService(userId);
+
       // Process uploaded documents and create VerificationRequest
       const docIds: string[] = [];
 
       // Helper function to upload file safely
       const processUpload = async (
         file: File,
-        docType: "institutional_id_proof" | "additional_document"
+        docType: "institutional_id_proof" | "additional_document" | "live_face_capture"
       ) => {
         try {
           const bytes = await file.arrayBuffer();
@@ -317,7 +406,10 @@ export async function POST(request: Request) {
             fileUrl = uploadRes.data.secure_url;
             objectKey = uploadRes.data.public_id;
           } else {
-            // Safe fallback data-URI if Cloudinary is not configured or offline
+            if (buffer.byteLength > 2 * 1024 * 1024) {
+              throw new Error("Verification file upload failed and exceeds local fallback size");
+            }
+            // Safe bounded fallback data-URI if Cloudinary is not configured or offline
             const mimeType = file.type || "application/pdf";
             fileUrl = `data:${mimeType};base64,${buffer.toString("base64")}`;
             objectKey = `doc_${Date.now()}_${file.name.replace(/[^a-zA-Z0-9_-]/g, "_")}`;
@@ -353,7 +445,11 @@ export async function POST(request: Request) {
         if (extraDocId) docIds.push(extraDocId);
       }
 
-      const parsedGradYear = graduationYear ? Number(graduationYear) : new Date().getFullYear();
+      if (faceCaptureFile && faceCaptureFile.size > 0) {
+        const faceDocId = await processUpload(faceCaptureFile, "live_face_capture");
+        if (faceDocId) docIds.push(faceDocId);
+      }
+
       const resolvedIdentifier = institutionalId?.trim() || `LPU-ALUM-${parsedGradYear}-${Date.now().toString().slice(-4)}`;
 
       const verifReq = await VerificationRequest.create({
@@ -381,6 +477,7 @@ export async function POST(request: Request) {
       id: userId,
       email: user.email,
       role: user.role,
+      institutionId: user.institutionId,
     });
     const refreshToken = await generateRefreshToken(userId);
 
@@ -399,12 +496,12 @@ export async function POST(request: Request) {
       { status: 201 }
     );
 
-    const isProduction = process.env.NODE_ENV === "production";
+    const secureCookie = shouldUseSecureCookies(request);
     const SESSION_MAX_AGE = 7 * 24 * 60 * 60; // 7 days (604,800 seconds)
 
     response.cookies.set("access_token", accessToken, {
       httpOnly: true,
-      secure: isProduction,
+      secure: secureCookie,
       sameSite: "lax",
       maxAge: SESSION_MAX_AGE,
       path: "/",
@@ -412,7 +509,7 @@ export async function POST(request: Request) {
 
     response.cookies.set("refresh_token", refreshToken, {
       httpOnly: true,
-      secure: isProduction,
+      secure: secureCookie,
       sameSite: "lax",
       maxAge: 30 * 24 * 60 * 60,
       path: "/",
@@ -421,6 +518,12 @@ export async function POST(request: Request) {
     return response;
   } catch (error) {
     console.error("Registration error:", error);
+    if (isDatabaseUnavailableError(error)) {
+      return NextResponse.json(
+        { error: "Service temporarily unavailable due to a database connection issue. Please try again shortly." },
+        { status: 503 }
+      );
+    }
     return NextResponse.json(
       { error: "Internal server error during registration" },
       { status: 500 }

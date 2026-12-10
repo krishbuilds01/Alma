@@ -1,7 +1,8 @@
 import React from "react";
-import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
-import { verifyAccess } from "@/lib/app-tokens";
+import { verifySessionUser } from "@/lib/dal";
+import { getOfficerBroadcastsForRecipient } from "@/actions/governance";
+import { isMentorRole } from "@/lib/token-verify";
 import { connectDB } from "@/lib/db";
 import { Mentorship } from "@/lib/models/Mentorship";
 import { Message } from "@/lib/models/Communication";
@@ -26,22 +27,23 @@ interface MentorChatPageProps {
 }
 
 export default async function MentorChatPage(props: MentorChatPageProps) {
+  const session = await verifySessionUser();
+  if (!session || !isMentorRole(session.role)) {
+    redirect("/api/v1/auth/clear-session?next=%2Fmentor%2Fchat");
+  }
+
   await connectDB();
 
   const resolvedParams = props.searchParams ? await props.searchParams : undefined;
   const initialMenteeId = resolvedParams?.menteeId || resolvedParams?.studentId;
   const initialMentorshipId = resolvedParams?.mentorshipId;
 
-  let mentorId = "";
+  const mentorId = session.userId;
   let mentees: MenteeConversationItem[] = [];
 
   try {
-    const cookieStore = await cookies();
-    const token = cookieStore.get("access_token")?.value;
-    if (token) {
-      const payload = await verifyAccess(token);
-      if (payload?.sub) {
-        mentorId = payload.sub;
+    {
+      {
 
         // Query active mentorships for this mentor
         const activeMentorships = await Mentorship.find({
@@ -119,12 +121,17 @@ export default async function MentorChatPage(props: MentorChatPageProps) {
       }
     }
   } catch (err) {
+    if (err && typeof err === "object" && "digest" in err) {
+      throw err;
+    }
     console.error("Error loading mentor chat:", err);
   }
 
   if (!mentorId) {
-    redirect("/login");
+    redirect("/api/v1/auth/clear-session?next=%2Fmentor%2Fchat");
   }
+
+  const officerBroadcastsRes = await getOfficerBroadcastsForRecipient();
 
   return (
     <div className="max-w-6xl mx-auto">
@@ -133,6 +140,7 @@ export default async function MentorChatPage(props: MentorChatPageProps) {
         currentUserId={mentorId}
         initialSelectedMentorshipId={initialMentorshipId}
         initialSelectedStudentId={initialMenteeId}
+        initialOfficerBroadcasts={officerBroadcastsRes.broadcasts}
       />
     </div>
   );

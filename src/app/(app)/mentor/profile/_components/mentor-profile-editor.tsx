@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useTransition } from "react";
+import React, { useState, useTransition, useEffect } from "react";
 import {
   Sparkles,
   ShieldCheck,
@@ -17,6 +17,9 @@ import {
   Compass,
   Code2,
   Clock,
+  Lock,
+  ShieldAlert,
+  AlertCircle,
 } from "lucide-react";
 import { ImageUpload } from "@/components/shared/ImageUpload";
 import {
@@ -44,6 +47,10 @@ export interface MentorProfileData {
   jobTitle?: string;
   industry?: string;
   availability: "open" | "stopped" | "waitlist";
+  intakeStoppedByOfficer?: boolean;
+  intakeStopReason?: string;
+  intakeStoppedAt?: string;
+  intakeStoppedByName?: string;
   totalMentees: number;
   activeMentees?: number;
   maxMentees?: number;
@@ -95,6 +102,13 @@ export function formatDuration(
 export function MentorProfileEditor({ initialData }: { initialData: MentorProfileData }) {
   const [data, setData] = useState<MentorProfileData>(initialData);
   const [isPending, startTransition] = useTransition();
+  const [profileNotice, setProfileNotice] = useState<{ type: "error" | "success"; text: string } | null>(
+    null
+  );
+
+  useEffect(() => {
+    setData(initialData);
+  }, [initialData]);
 
   // Editing headline / bio
   const [editingHeader, setEditingHeader] = useState(false);
@@ -145,10 +159,19 @@ export function MentorProfileEditor({ initialData }: { initialData: MentorProfil
 
   // Availability toggle: "open" (Accepting Mentees) <-> "stopped" (Stopped)
   const handleToggleAvailability = () => {
+    if (data.intakeStoppedByOfficer) return;
+    setProfileNotice(null);
     const nextAvailability = data.availability === "open" ? "stopped" : "open";
     startTransition(async () => {
-      await updateMentorProfile({ availability: nextAvailability });
-      setData((prev) => ({ ...prev, availability: nextAvailability }));
+      const res = await updateMentorProfile({ availability: nextAvailability });
+      if (res?.success) {
+        setData((prev) => ({ ...prev, availability: nextAvailability }));
+      } else {
+        setProfileNotice({
+          type: "error",
+          text: res?.error || "Unable to update mentorship availability.",
+        });
+      }
     });
   };
 
@@ -380,13 +403,20 @@ export function MentorProfileEditor({ initialData }: { initialData: MentorProfil
               <button
                 type="button"
                 onClick={handleToggleAvailability}
-                disabled={isPending}
-                className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full text-xs font-semibold border transition-all shadow-2xs cursor-pointer ${
-                  data.availability === "open"
-                    ? "bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100"
-                    : "bg-rose-50 text-rose-700 border-rose-200 hover:bg-rose-100"
+                disabled={isPending || Boolean(data.intakeStoppedByOfficer)}
+                aria-disabled={Boolean(data.intakeStoppedByOfficer)}
+                className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full text-xs font-semibold border transition-all shadow-2xs ${
+                  data.intakeStoppedByOfficer
+                    ? "bg-rose-50 text-rose-700 border-rose-200 cursor-not-allowed opacity-90"
+                    : data.availability === "open"
+                    ? "bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100 cursor-pointer"
+                    : "bg-rose-50 text-rose-700 border-rose-200 hover:bg-rose-100 cursor-pointer"
                 }`}
-                title="Click to toggle availability status (Accepting Mentees vs Stopped)"
+                title={
+                  data.intakeStoppedByOfficer
+                    ? "Stopped by Alumni Relations Officer — only an officer can reopen your intake"
+                    : "Click to toggle availability status (Accepting Mentees vs Stopped)"
+                }
               >
                 <span
                   className={`w-2 h-2 rounded-full ${
@@ -394,12 +424,73 @@ export function MentorProfileEditor({ initialData }: { initialData: MentorProfil
                   }`}
                 />
                 <span>{data.availability === "open" ? "Accepting Mentees" : "Stopped"}</span>
+                {data.intakeStoppedByOfficer && (
+                  <Lock className="w-3 h-3 text-rose-600 shrink-0" />
+                )}
               </button>
             </div>
           </div>
 
+          {profileNotice && (
+            <div
+              className={`mt-3 p-3 rounded-xl border text-xs flex items-center justify-between gap-2 ${
+                profileNotice.type === "error"
+                  ? "bg-rose-50 border-rose-200 text-rose-800"
+                  : "bg-emerald-50 border-emerald-200 text-emerald-800"
+              }`}
+            >
+              <div className="flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>{profileNotice.text}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setProfileNotice(null)}
+                className="text-[11px] font-semibold underline hover:no-underline shrink-0"
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
+
           {/* Stopped Status Warning Banner */}
-          {data.availability === "stopped" && (
+          {data.availability === "stopped" && data.intakeStoppedByOfficer && (
+            <div className="mt-3 p-4 rounded-xl bg-rose-50 border border-rose-200/90 text-xs text-rose-950 space-y-2.5">
+              <div className="flex items-start gap-2.5">
+                <ShieldAlert className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                <div className="space-y-1 flex-1">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <p className="font-semibold text-rose-900">
+                      Intake Stopped by Alumni Relations Officer
+                      {data.intakeStoppedByName ? ` (${data.intakeStoppedByName})` : ""}
+                    </p>
+                    {data.intakeStoppedAt && (
+                      <span className="text-[11px] font-mono text-rose-700/80">
+                        {new Date(data.intakeStoppedAt).toLocaleDateString("en-US", {
+                          month: "short",
+                          day: "numeric",
+                          year: "numeric",
+                        })}
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-rose-800 leading-relaxed">
+                    Your mentorship intake is currently locked to Stopped and hidden from student mentor discovery. Only an Alumni Relations Officer can revoke this hold and reopen your intake.
+                  </p>
+                </div>
+              </div>
+              <div className="p-3 rounded-lg bg-white/90 border border-rose-200/80">
+                <span className="block text-[10px] font-mono uppercase tracking-wider font-semibold text-rose-700 mb-0.5">
+                  Reason Given by Officer
+                </span>
+                <p className="text-xs text-stone-800 whitespace-pre-line leading-relaxed">
+                  {data.intakeStopReason || "Administrative capacity hold issued by Alumni Relations Office."}
+                </p>
+              </div>
+            </div>
+          )}
+
+          {data.availability === "stopped" && !data.intakeStoppedByOfficer && (
             <div className="mt-3 p-3 rounded-xl bg-amber-50 border border-amber-200/80 flex items-center gap-2.5 text-xs text-amber-900">
               <span className="w-2.5 h-2.5 rounded-full bg-amber-500 shrink-0" />
               <span>
@@ -509,7 +600,9 @@ export function MentorProfileEditor({ initialData }: { initialData: MentorProfil
                   </p>
                   <p className="text-[11px] text-stone-500 mt-0.5">
                     {data.availability === "stopped"
-                      ? "Status: Stopped (hidden from search)"
+                      ? data.intakeStoppedByOfficer
+                        ? "Status: Stopped by Officer (locked)"
+                        : "Status: Stopped (hidden from search)"
                       : (data.activeMentees ?? 0) >= (data.maxMentees ?? 5)
                       ? "At full capacity (no new requests allowed)"
                       : `${(data.maxMentees ?? 5) - (data.activeMentees ?? 0)} mentee slot${((data.maxMentees ?? 5) - (data.activeMentees ?? 0)) > 1 ? "s" : ""} available`}
@@ -575,7 +668,7 @@ export function MentorProfileEditor({ initialData }: { initialData: MentorProfil
               Sessions Completed
             </p>
             <p className="text-2xl font-bold text-stone-900 mt-1">
-              {data.sessionsCompleted ?? 18}
+              {data.sessionsCompleted ?? 0}
             </p>
             <p className="text-[11px] text-stone-600 mt-0.5">
               Structured 1:1 and group advising

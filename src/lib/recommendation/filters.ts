@@ -58,13 +58,16 @@ export function applyHardEligibilityFilters(
     }
 
     // 2. Multi-Tenant Scoping
-    if (enforceInst && mentor.institutionId && mentor.institutionId !== targetInst) {
-      reasonsCount.institution_mismatch++;
-      continue;
+    if (enforceInst) {
+      const mentorInst = mentor.institutionId || "INST-001";
+      if (mentorInst !== targetInst) {
+        reasonsCount.institution_mismatch++;
+        continue;
+      }
     }
 
-    // 3. Verification Guard (Alumni must be verified)
-    if (mentor.isVerified === false || (mentor.verificationStatus && mentor.verificationStatus !== "verified")) {
+    // 3. Verification Guard (Alumni must be explicitly verified)
+    if (mentor.isVerified !== true && mentor.verificationStatus !== "verified") {
       reasonsCount.unverified++;
       continue;
     }

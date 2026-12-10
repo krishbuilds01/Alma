@@ -1,6 +1,7 @@
 import PusherClient from "pusher-js";
 
 let pusherClientInstance: PusherClient | null = null;
+let hasLoggedMissingKeyNotice = false;
 
 export function getPusherClient(): PusherClient | null {
   if (typeof window === "undefined") {
@@ -15,9 +16,10 @@ export function getPusherClient(): PusherClient | null {
   const cluster = process.env.NEXT_PUBLIC_PUSHER_CLUSTER || "mt1";
 
   if (!key) {
-    if (process.env.NODE_ENV === "development") {
-      console.warn(
-        "[Pusher Client] NEXT_PUBLIC_PUSHER_KEY is not configured. WebSocket subscription will be mocked."
+    if (process.env.NODE_ENV === "development" && !hasLoggedMissingKeyNotice) {
+      hasLoggedMissingKeyNotice = true;
+      console.info(
+        "[Pusher Client] NEXT_PUBLIC_PUSHER_KEY is not configured. Using polling fallback."
       );
     }
     return null;

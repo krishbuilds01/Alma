@@ -1,10 +1,14 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import bcrypt from "bcryptjs";
-import { connectDB } from "@/lib/db";
+import { connectDB, isDatabaseUnavailableError } from "@/lib/db";
 import { User } from "@/lib/models";
 import { signAccessToken, generateRefreshToken } from "@/lib/app-tokens";
-import { checkRateLimit, resetRateLimit } from "@/lib/auth-security";
+import { isAdminRole, shouldUseSecureCookies } from "@/lib/token-verify";
+import { issueAdmin2faChallengeResponse } from "@/lib/admin-auth";
+import { checkOriginIfPresent, checkRateLimit, rateLimit, resetRateLimit } from "@/lib/auth-security";
+import { evaluateUserTerminationOnLogin } from "@/lib/utils/account-termination";
+import { withRouteLatency } from "@/lib/latency";
 
 export const runtime = "nodejs";
 
@@ -15,8 +19,19 @@ const loginSchema = z
   })
   .strict();
 
-export async function POST(request: Request) {
+export const POST = withRouteLatency("/api/v1/auth/login", "POST", async (request: Request) => {
   try {
+    if (!checkOriginIfPresent(request)) {
+      return NextResponse.json({ error: "Untrusted request origin" }, { status: 403 });
+    }
+    const ipAllowed = await rateLimit(request, 20, 60);
+    if (!ipAllowed) {
+      return NextResponse.json(
+        { error: "Too many login attempts from this network. Please try again shortly." },
+        { status: 429 }
+      );
+    }
+
     const body = await request.json().catch(() => null);
     const parsed = loginSchema.safeParse(body);
 
@@ -39,9 +54,21 @@ export async function POST(request: Request) {
 
     await connectDB();
 
-    const user = await User.findOne({ email: normalizedEmail });
+    const user = await User.findOne({ email: normalizedEmail }).select(
+      "+password +twoFactorSecret"
+    );
     if (!user || !user.password) {
       return NextResponse.json({ error: "Invalid email or password" }, { status: 401 });
+    }
+
+    if (user.isSuspended) {
+      return NextResponse.json(
+        {
+          error:
+            "This account has been suspended by System Administration. Please contact your administrator.",
+        },
+        { status: 403 }
+      );
     }
 
     const passwordMatch = await bcrypt.compare(password, user.password);
@@ -49,14 +76,32 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Invalid email or password" }, { status: 401 });
     }
 
-    // Reset rate limit on successful authentication
+    // Reset rate limit after valid primary credentials
     await resetRateLimit(normalizedEmail);
 
+    const terminationCheck = await evaluateUserTerminationOnLogin(user);
+    if (terminationCheck.expiredAndPurged) {
+      return NextResponse.json(
+        {
+          error:
+            "This account has been permanently deleted after its 7-day termination notice period.",
+        },
+        { status: 403 }
+      );
+    }
+
+    if (isAdminRole(user.role)) {
+      return await issueAdmin2faChallengeResponse(user, request);
+    }
+
     const userId = String(user._id);
+    await User.updateOne({ _id: user._id }, { $set: { lastLoginAt: new Date() } });
+
     const accessToken = await signAccessToken({
       id: userId,
       email: user.email,
       role: user.role,
+      institutionId: user.institutionId,
     });
     const refreshToken = await generateRefreshToken(userId);
 
@@ -65,15 +110,17 @@ export async function POST(request: Request) {
         id: userId,
         email: user.email,
         role: user.role,
+        mustChangePassword: Boolean(user.mustChangePassword),
+        terminationPending: terminationCheck.terminationPending,
       },
     });
 
-    const isProduction = process.env.NODE_ENV === "production";
+    const secureCookie = shouldUseSecureCookies(request);
     const SESSION_MAX_AGE = 7 * 24 * 60 * 60; // 7 days (604,800 seconds)
 
     response.cookies.set("access_token", accessToken, {
       httpOnly: true,
-      secure: isProduction,
+      secure: secureCookie,
       sameSite: "lax",
       maxAge: SESSION_MAX_AGE,
       path: "/",
@@ -81,7 +128,7 @@ export async function POST(request: Request) {
 
     response.cookies.set("refresh_token", refreshToken, {
       httpOnly: true,
-      secure: isProduction,
+      secure: secureCookie,
       sameSite: "lax",
       maxAge: 30 * 24 * 60 * 60,
       path: "/",
@@ -90,9 +137,15 @@ export async function POST(request: Request) {
     return response;
   } catch (error) {
     console.error("Login error:", error);
+    if (isDatabaseUnavailableError(error)) {
+      return NextResponse.json(
+        { error: "Service temporarily unavailable due to a database connection issue. Please try again shortly." },
+        { status: 503 }
+      );
+    }
     return NextResponse.json(
       { error: "Internal server error during login" },
       { status: 500 }
     );
   }
-}
+});

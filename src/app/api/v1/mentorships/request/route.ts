@@ -1,11 +1,12 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import mongoose from "mongoose";
-import { connectDB } from "@/lib/db";
-import { MentorshipRequest, MentorCapacity, User, MentorProfile } from "@/lib/models";
-import { extractAuthenticatedUser } from "@/lib/app-tokens";
-import { checkOriginIfPresent } from "@/lib/auth-security";
-import { MAX_PENDING_REQUESTS_PER_STUDENT } from "@/lib/config";
+import { connectDB, isDatabaseUnavailableError } from "@/lib/db";
+import { MentorshipRequest, MentorCapacity, Mentorship, User, MentorProfile } from "@/lib/models";
+import { requireAuthenticatedDbUser } from "@/lib/app-tokens";
+import { isStudentRole } from "@/lib/token-verify";
+import { checkOriginIfPresent, rateLimit } from "@/lib/auth-security";
+import { MAX_MENTEES_PER_MENTOR, MAX_MENTORS_PER_STUDENT, MAX_PENDING_REQUESTS_PER_STUDENT } from "@/lib/config";
 import { acquireMentorLock, releaseMentorLock } from "@/lib/redis";
 
 export const runtime = "nodejs";
@@ -22,15 +23,22 @@ export async function POST(request: Request) {
     if (!checkOriginIfPresent(request)) {
       return NextResponse.json({ error: "Untrusted request origin" }, { status: 403 });
     }
+    const allowed = await rateLimit(request, 20, 60);
+    if (!allowed) {
+      return NextResponse.json({ error: "Too many mentorship requests" }, { status: 429 });
+    }
 
     await connectDB();
 
-    const authUser = await extractAuthenticatedUser(request);
-    if (!authUser) {
+    const dbAuth = await requireAuthenticatedDbUser(request);
+    if (!dbAuth) {
       return NextResponse.json({ error: "Authentication required" }, { status: 401 });
     }
+    if (!isStudentRole(dbAuth.role)) {
+      return NextResponse.json({ error: "Forbidden: Only students can submit mentorship requests" }, { status: 403 });
+    }
 
-    const studentId = authUser.sub as string;
+    const studentId = dbAuth.userId;
 
     const body = await request.json().catch(() => null);
     const parsed = requestBodySchema.safeParse(body);
@@ -72,10 +80,19 @@ export async function POST(request: Request) {
     }
 
     try {
-      // Verify mentor exists, is an alumni, and is verified
+      // Verify mentor exists, belongs to same institution, is an alumni, and is verified
       const mentorUser = await User.findById(mentorId);
       if (!mentorUser) {
         return NextResponse.json({ error: "Mentor not found" }, { status: 404 });
+      }
+
+      const studentInst = dbAuth.institutionId || "INST-001";
+      const mentorInst = mentorUser.institutionId || "INST-001";
+      if (studentInst !== mentorInst) {
+        return NextResponse.json(
+          { error: "Cross-institution mentorship requests are not permitted" },
+          { status: 403 }
+        );
       }
 
       if (
@@ -108,18 +125,38 @@ export async function POST(request: Request) {
         );
       }
 
-      if (capacity && capacity.activeMentees >= capacity.maxMentees) {
+      const effectiveMentorCap = Math.min(
+        capacity?.maxMentees ?? MAX_MENTEES_PER_MENTOR,
+        MAX_MENTEES_PER_MENTOR
+      );
+      const effectiveUsed = (capacity?.activeMentees ?? 0) + (capacity?.pendingReservations ?? 0);
+      if (effectiveMentorCap <= 0 || effectiveUsed >= effectiveMentorCap) {
         return NextResponse.json(
           { error: "Mentor is currently at full capacity and cannot accept new requests" },
           { status: 400 }
         );
       }
 
-      // Enforce student pending requests limit (Threshold Enforcement)
-      const pendingCount = await MentorshipRequest.countDocuments({
-        studentId,
-        status: "pending",
-      });
+      // Enforce student active & pending requests limit + prevent duplicate active mentorship
+      const [pendingCount, activeMentorCount, existingActive] = await Promise.all([
+        MentorshipRequest.countDocuments({ studentId, status: "pending" }),
+        Mentorship.countDocuments({ studentId, status: "active" }),
+        Mentorship.findOne({ studentId, mentorId, status: "active" }).lean(),
+      ]);
+
+      if (existingActive) {
+        return NextResponse.json(
+          { error: "You already have an active mentorship with this mentor" },
+          { status: 400 }
+        );
+      }
+
+      if (activeMentorCount >= MAX_MENTORS_PER_STUDENT) {
+        return NextResponse.json(
+          { error: `Maximum active mentors reached (${MAX_MENTORS_PER_STUDENT})` },
+          { status: 400 }
+        );
+      }
 
       if (pendingCount >= MAX_PENDING_REQUESTS_PER_STUDENT) {
         return NextResponse.json(
@@ -163,6 +200,12 @@ export async function POST(request: Request) {
       await releaseMentorLock(mentorId, lockToken);
     }
   } catch (error) {
+    if (isDatabaseUnavailableError(error)) {
+      return NextResponse.json(
+        { error: "Database service temporarily unavailable" },
+        { status: 503 }
+      );
+    }
     console.error("Mentorship request creation error:", error);
     return NextResponse.json(
       { error: "Internal server error creating mentorship request" },

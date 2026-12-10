@@ -4,9 +4,11 @@ import React, { useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import Image from "next/image";
+import { performClientLogout } from "@/lib/client-logout";
 import {
 	LayoutGrid,
 	Users,
+	Briefcase,
 	Heart,
 	BarChart2,
 	User,
@@ -30,17 +32,21 @@ export function StudentHeader({ user }: StudentHeaderProps) {
 
 	const handleLogout = async (e: React.FormEvent) => {
 		e.preventDefault();
+		if (isLoggingOut) return;
 		setIsLoggingOut(true);
-		try {
-			await fetch("/api/v1/auth/logout", { method: "POST" });
-		} finally {
-			window.location.href = "/login";
+		const result = await performClientLogout("/login");
+		if (!result.ok) {
+			setIsLoggingOut(false);
+			if (result.error) {
+				window.alert(result.error);
+			}
 		}
 	};
 
 	const tabs = [
 		{ label: "Dashboard", href: "/student/dashboard", icon: LayoutGrid },
 		{ label: "Mentors", href: "/student/mentors", icon: Users },
+		{ label: "Job Feed", href: "/student/jobs", icon: Briefcase },
 		{ label: "My Mentorship", href: "/student/mentorship", icon: Heart },
 		{ label: "Analytics", href: "/student/analytics", icon: BarChart2 },
 		{ label: "Profile", href: "/student/profile", icon: User },

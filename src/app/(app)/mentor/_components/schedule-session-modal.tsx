@@ -70,6 +70,11 @@ export function ScheduleSessionModal({
 
   const handleScheduleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmitting) return;
+    if (activeMentees.length === 0) {
+      setFormError("You currently have no active mentees to schedule a session with.");
+      return;
+    }
     if (!title.trim()) {
       setFormError("Please enter a session title or topic.");
       return;
@@ -470,7 +475,7 @@ export function ScheduleSessionModal({
 
             <button
               type="submit"
-              disabled={isSubmitting || (activeMentees.length === 0 && !selectedMenteeId)}
+              disabled={isSubmitting || activeMentees.length === 0 || !selectedMenteeId}
               className="px-5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-xs font-semibold transition-colors flex items-center gap-1.5 shadow-xs cursor-pointer"
             >
               {isSubmitting ? (

@@ -129,30 +129,39 @@ export const StudentProfileSchema = new Schema<IStudentProfileData>(
     },
     codingProfiles: {
       type: [
-        {
-          platform: { type: String, required: true },
-          username: { type: String, trim: true },
-          url: { type: String, trim: true },
-          synced: { type: Boolean, default: false },
-        },
+        new Schema(
+          {
+            platform: { type: String, required: true },
+            username: { type: String, trim: true },
+            url: { type: String, trim: true },
+            synced: { type: Boolean, default: false },
+          },
+          { _id: false }
+        ),
       ],
       default: [],
     },
     socialLinks: {
       type: [
-        {
-          platform: { type: String, required: true },
-          url: { type: String, required: true, trim: true },
-        },
+        new Schema(
+          {
+            platform: { type: String, required: true },
+            url: { type: String, required: true, trim: true },
+          },
+          { _id: false }
+        ),
       ],
       default: [],
     },
     otherLinks: {
       type: [
-        {
-          title: { type: String, required: true, trim: true },
-          url: { type: String, required: true, trim: true },
-        },
+        new Schema(
+          {
+            title: { type: String, required: true, trim: true },
+            url: { type: String, required: true, trim: true },
+          },
+          { _id: false }
+        ),
       ],
       default: [],
     },
@@ -210,30 +219,39 @@ const StandaloneStudentProfileSchema = new Schema<IStudentProfile>(
     },
     codingProfiles: {
       type: [
-        {
-          platform: { type: String, required: true },
-          username: { type: String, trim: true },
-          url: { type: String, trim: true },
-          synced: { type: Boolean, default: false },
-        },
+        new Schema(
+          {
+            platform: { type: String, required: true },
+            username: { type: String, trim: true },
+            url: { type: String, trim: true },
+            synced: { type: Boolean, default: false },
+          },
+          { _id: false }
+        ),
       ],
       default: [],
     },
     socialLinks: {
       type: [
-        {
-          platform: { type: String, required: true },
-          url: { type: String, required: true, trim: true },
-        },
+        new Schema(
+          {
+            platform: { type: String, required: true },
+            url: { type: String, required: true, trim: true },
+          },
+          { _id: false }
+        ),
       ],
       default: [],
     },
     otherLinks: {
       type: [
-        {
-          title: { type: String, required: true, trim: true },
-          url: { type: String, required: true, trim: true },
-        },
+        new Schema(
+          {
+            title: { type: String, required: true, trim: true },
+            url: { type: String, required: true, trim: true },
+          },
+          { _id: false }
+        ),
       ],
       default: [],
     },
@@ -393,6 +411,10 @@ export interface IMentorProfileData {
     sessionsCancelled?: number;
   };
   capabilityEmbedding?: number[];
+  embeddingModel?: string;
+  embeddingDimension?: number;
+  embeddingUpdatedAt?: Date;
+  profileTextHash?: string;
   averageRating?: number;
   reviewCount?: number;
   isVerified?: boolean;
@@ -458,6 +480,10 @@ export const MentorProfileSchema = new Schema<IMentorProfileData>(
       default: {},
     },
     capabilityEmbedding: { type: [Number], default: undefined },
+    embeddingModel: { type: String, trim: true },
+    embeddingDimension: { type: Number },
+    embeddingUpdatedAt: { type: Date },
+    profileTextHash: { type: String, trim: true },
     averageRating: { type: Number, min: 1, max: 5, default: undefined },
     reviewCount: { type: Number, min: 0, default: undefined },
     isVerified: { type: Boolean, default: false },
@@ -538,6 +564,10 @@ const StandaloneMentorProfileSchema = new Schema<IMentorProfile>(
       default: {},
     },
     capabilityEmbedding: { type: [Number], default: undefined },
+    embeddingModel: { type: String, trim: true },
+    embeddingDimension: { type: Number },
+    embeddingUpdatedAt: { type: Date },
+    profileTextHash: { type: String, trim: true },
     averageRating: { type: Number, min: 1, max: 5, default: undefined },
     reviewCount: { type: Number, min: 0, default: undefined },
     isVerified: { type: Boolean, default: false },
@@ -575,6 +605,20 @@ export interface IUser extends Document {
   verificationStatus?: "pending" | "verified" | "rejected";
   isVerified?: boolean;
   isDeleted?: boolean;
+  mustChangePassword?: boolean;
+  isSuspended?: boolean;
+  suspendedAt?: Date | null;
+  suspendedReason?: string | null;
+  lastLoginAt?: Date | null;
+  createdByAdminId?: mongoose.Types.ObjectId | null;
+  terminationStatus?: "none" | "pending_termination";
+  terminationReason?: string | null;
+  terminationRequestedAt?: Date | null;
+  terminationScheduledFor?: Date | null;
+  terminationRequestedBy?: mongoose.Types.ObjectId | null;
+  terminationAppealSubmitted?: boolean;
+  terminationAppealText?: string | null;
+  terminationAppealAt?: Date | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -588,10 +632,11 @@ export const UserSchema = new Schema<IUser>(
       lowercase: true,
       trim: true,
     },
-    designation: { type: String, trim: true, default: "Director of Alumni Relations & Mentorship Governance" },
+    designation: { type: String, trim: true },
     password: {
       type: String,
       required: true,
+      select: false,
     },
     name: {
       type: String,
@@ -629,6 +674,7 @@ export const UserSchema = new Schema<IUser>(
     twoFactorSecret: {
       type: String,
       trim: true,
+      select: false,
     },
     studentProfile: {
       type: StudentProfileSchema,
@@ -650,6 +696,74 @@ export const UserSchema = new Schema<IUser>(
       default: false,
       index: true,
     },
+    mustChangePassword: {
+      type: Boolean,
+      default: false,
+    },
+    isSuspended: {
+      type: Boolean,
+      default: false,
+      index: true,
+    },
+    suspendedAt: {
+      type: Date,
+      default: null,
+    },
+    suspendedReason: {
+      type: String,
+      default: null,
+      trim: true,
+      maxlength: 500,
+    },
+    lastLoginAt: {
+      type: Date,
+      default: null,
+    },
+    createdByAdminId: {
+      type: Schema.Types.ObjectId,
+      ref: "User",
+      default: null,
+    },
+    terminationStatus: {
+      type: String,
+      enum: ["none", "pending_termination"],
+      default: "none",
+      index: true,
+    },
+    terminationReason: {
+      type: String,
+      default: null,
+      trim: true,
+      maxlength: 1000,
+    },
+    terminationRequestedAt: {
+      type: Date,
+      default: null,
+    },
+    terminationScheduledFor: {
+      type: Date,
+      default: null,
+      index: true,
+    },
+    terminationRequestedBy: {
+      type: Schema.Types.ObjectId,
+      ref: "User",
+      default: null,
+    },
+    terminationAppealSubmitted: {
+      type: Boolean,
+      default: false,
+    },
+    terminationAppealText: {
+      type: String,
+      default: null,
+      trim: true,
+      maxlength: 2000,
+    },
+    terminationAppealAt: {
+      type: Date,
+      default: null,
+    },
   },
   {
     timestamps: true,
@@ -658,7 +772,7 @@ export const UserSchema = new Schema<IUser>(
 
 // Compound indexes for rapid login lookups and mentor discovery queries
 UserSchema.index({ role: 1, isVerified: 1, verificationStatus: 1, isDeleted: 1 });
-UserSchema.index({ email: 1 });
+UserSchema.index({ terminationStatus: 1, terminationScheduledFor: 1 });
 
 // Exclude soft-deleted users automatically
 function excludeDeletedUsers(this: mongoose.Query<unknown, unknown>) {
@@ -674,6 +788,22 @@ UserSchema.pre("countDocuments", excludeDeletedUsers);
 // ============================================================================
 // MODEL EXPORTS (With Next.js hot-reload safe pattern)
 // ============================================================================
+
+if (
+  mongoose.models.User &&
+  (!mongoose.models.User.schema.path("terminationStatus") ||
+    !mongoose.models.User.schema.path("mustChangePassword") ||
+    !mongoose.models.User.schema.path("isSuspended"))
+) {
+  delete (mongoose.models as Record<string, unknown>).User;
+  if (typeof mongoose.deleteModel === "function") {
+    try {
+      mongoose.deleteModel("User");
+    } catch {
+      // Ignore if not registered on active connection
+    }
+  }
+}
 
 export const User: Model<IUser> =
   mongoose.models.User || mongoose.model<IUser>("User", UserSchema);
