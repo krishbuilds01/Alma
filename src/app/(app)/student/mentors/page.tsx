@@ -317,10 +317,14 @@ export default async function StudentMentorsPage() {
       }));
 
       const scored = await matchMentors(studentMatchInput, matchInputs);
+      const avatarByMentorId = new Map(
+        eligibleBaseMentors.map((a) => [a.mentorId, a.avatarUrl])
+      );
       baseScoredMentors = scored.map((m) => ({
         id: m.mentorId,
         mentorId: m.mentorId,
         name: m.name || "Alumni Mentor",
+        avatarUrl: avatarByMentorId.get(m.mentorId),
         company: m.company || "Independent",
         jobTitle: m.jobTitle || "Mentor",
         industry: m.industry || "Technology",

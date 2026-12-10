@@ -211,6 +211,7 @@ export interface CachedMentorBase {
   id: string;
   mentorId: string;
   name: string;
+  avatarUrl?: string;
   company: string;
   jobTitle: string;
   industry: string;
@@ -292,11 +293,12 @@ export async function getBaseMentorDirectory(institutionId?: string): Promise<Ca
 
     // Strictly filter for alumni who are verified by an alumni officer
     const verifiedUsers = (await User.find(userFilter)
-      .select("_id name institutionId mentorProfile")
+      .select("_id name institutionId avatarUrl mentorProfile")
       .lean()) as unknown as Array<{
         _id: unknown;
         name?: string;
         institutionId?: string;
+        avatarUrl?: string;
         mentorProfile?: Record<string, unknown>;
       }>;
 
@@ -345,6 +347,7 @@ export async function getBaseMentorDirectory(institutionId?: string): Promise<Ca
     company?: string;
     jobTitle?: string;
     industry?: string;
+    avatarUrl?: string;
     expertiseTags?: string[];
     skills?: Array<{ name?: string; endorsements?: number } | string>;
     skillsCanTeach?: string[];
@@ -443,6 +446,11 @@ export async function getBaseMentorDirectory(institutionId?: string): Promise<Ca
         id: String(standalone?._id || userDoc._id),
         mentorId: mentorUserId,
         name: userDoc.name || "Alumni Mentor",
+        avatarUrl:
+          (typeof standalone?.avatarUrl === "string" && standalone.avatarUrl) ||
+          (typeof embedded?.avatarUrl === "string" && (embedded.avatarUrl as string)) ||
+          (typeof userDoc.avatarUrl === "string" && userDoc.avatarUrl) ||
+          undefined,
         company: (standalone?.company || embedded?.company || "Independent") as string,
         jobTitle: (standalone?.jobTitle || embedded?.jobTitle || "Mentor") as string,
         industry: (standalone?.industry || embedded?.industry || "Technology") as string,
