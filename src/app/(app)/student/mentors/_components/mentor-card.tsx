@@ -11,12 +11,14 @@ import {
   X,
   ShieldCheck,
 } from "lucide-react";
+import Image from "next/image";
 import { requestMentorship } from "@/actions/mentorship";
 
 export interface Mentor {
   id: string;
   mentorId: string;
   name: string;
+  avatarUrl?: string;
   company: string;
   jobTitle: string;
   industry: string;
@@ -104,14 +106,22 @@ export function MentorCard({
               <button
                 type="button"
                 onClick={() => onViewProfile(mentor)}
-                className="flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-full border border-stone-200 bg-stone-100 text-sm font-bold text-stone-700 shadow-xs transition-all hover:border-primary-300 hover:bg-primary-50 hover:text-primary-600"
+                className="relative flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center overflow-hidden rounded-full border border-stone-200 bg-stone-100 text-sm font-bold text-stone-700 shadow-xs transition-all hover:border-primary-300 hover:bg-primary-50 hover:text-primary-600"
                 title={`View ${mentor.name}'s full profile`}
               >
-                {initials}
+                {mentor.avatarUrl ? (
+                  <Image src={mentor.avatarUrl} alt={mentor.name} fill sizes="44px" className="object-cover" />
+                ) : (
+                  initials
+                )}
               </button>
             ) : (
-              <div className="w-11 h-11 rounded-full bg-stone-100 border border-stone-200 flex items-center justify-center text-stone-700 font-bold text-sm shrink-0 shadow-xs">
-                {initials}
+              <div className="relative w-11 h-11 rounded-full overflow-hidden bg-stone-100 border border-stone-200 flex items-center justify-center text-stone-700 font-bold text-sm shrink-0 shadow-xs">
+                {mentor.avatarUrl ? (
+                  <Image src={mentor.avatarUrl} alt={mentor.name} fill sizes="44px" className="object-cover" />
+                ) : (
+                  initials
+                )}
               </div>
             )}
 
@@ -147,7 +157,7 @@ export function MentorCard({
           <div className="inline-flex shrink-0 items-center gap-1 rounded-full border border-primary-200 bg-primary-50 px-2.5 py-1 text-xs font-bold text-primary-600">
             <Sparkles className="w-3 h-3 text-primary-600" />
             <span>
-              Score: {(mentor.matchScore <= 1 ? mentor.matchScore : mentor.matchScore / 100).toFixed(2)}
+              Score: {Math.round(mentor.matchScore <= 1 ? mentor.matchScore * 100 : mentor.matchScore)}%
             </span>
           </div>
         </div>

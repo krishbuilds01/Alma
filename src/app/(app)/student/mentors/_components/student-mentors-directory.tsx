@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useMemo, useEffect } from "react";
+import Image from "next/image";
 import {
   Search,
   X,
@@ -341,8 +342,12 @@ export function StudentMentorsDirectory({
                   onClick={() => handleOpenMentorModal(m)}
                   className="group flex shrink-0 cursor-pointer items-center gap-2.5 rounded-xl border border-stone-200/80 bg-stone-50 px-3 py-2 text-left shadow-2xs transition-all hover:border-primary-200 hover:bg-primary-50/70"
                 >
-                  <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-primary-200 bg-primary-100 text-[10px] font-bold text-primary-700">
-                    {mentorInitials}
+                  <div className="relative flex h-7 w-7 shrink-0 items-center justify-center overflow-hidden rounded-full border border-primary-200 bg-primary-100 text-[10px] font-bold text-primary-700">
+                    {m.avatarUrl ? (
+                      <Image src={m.avatarUrl} alt={m.name} fill sizes="28px" className="object-cover" />
+                    ) : (
+                      mentorInitials
+                    )}
                   </div>
                   <div className="min-w-0">
                     <div className="max-w-[130px] truncate text-xs font-semibold text-stone-800 transition-colors group-hover:text-primary-700">
@@ -354,7 +359,7 @@ export function StudentMentorsDirectory({
                   </div>
                   {m.matchScore !== undefined && (
                     <span className="ml-1 shrink-0 rounded-md bg-primary-100/70 px-1.5 py-0.5 text-[10px] font-bold text-primary-600">
-                      {(m.matchScore <= 1 ? m.matchScore : m.matchScore / 100).toFixed(2)}
+                      {Math.round(m.matchScore <= 1 ? m.matchScore * 100 : m.matchScore)}%
                     </span>
                   )}
                 </button>
