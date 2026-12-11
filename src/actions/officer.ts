@@ -502,19 +502,47 @@ export async function getVerificationRequests(
 
     const requests = await VerificationRequest.find(query)
       .sort({ submittedAt: -1 })
-      .populate("userId", "name role createdAt")
+      .populate("userId", "name role createdAt avatarUrl mentorProfile")
       .populate("documents")
       .lean();
 
+    const alumnusIds = requests
+      .map((req) => String(req.userId?._id || req.alumnusId || ""))
+      .filter(Boolean);
+    const standaloneProfiles = alumnusIds.length
+      ? await AlumniProfile.find({ userId: { $in: alumnusIds } })
+          .select("userId avatarUrl")
+          .lean()
+      : [];
+    const standaloneAvatarByUserId = new Map<string, string>();
+    for (const profile of standaloneProfiles) {
+      const p = profile as unknown as { userId?: unknown; avatarUrl?: string };
+      if (p.userId && typeof p.avatarUrl === "string" && p.avatarUrl) {
+        standaloneAvatarByUserId.set(String(p.userId), p.avatarUrl);
+      }
+    }
+
     // Map safely with zero personal email or phone leakage (Invariant 2)
     const items = requests.map((req) => {
-      const u = req.userId as unknown as { name?: string; _id: mongoose.Types.ObjectId; createdAt?: Date } | null;
+      const u = req.userId as unknown as {
+        name?: string;
+        _id: mongoose.Types.ObjectId;
+        createdAt?: Date;
+        avatarUrl?: string;
+        mentorProfile?: { avatarUrl?: string };
+      } | null;
       const docs = Array.isArray(req.documents) ? req.documents : [];
+      const alumnusId = String(req.userId?._id || req.alumnusId);
 
       return {
         id: String(req._id),
-        alumnusId: String(req.userId?._id || req.alumnusId),
+        alumnusId,
         alumnusName: u?.name || "Alumnus",
+        avatarUrl:
+          standaloneAvatarByUserId.get(alumnusId) ||
+          (typeof u?.mentorProfile?.avatarUrl === "string" && u.mentorProfile.avatarUrl) ||
+          (typeof u?.avatarUrl === "string" && u.avatarUrl) ||
+          undefined,
         institutionalIdentifier: req.institutionalIdentifier,
         degree: req.degree || "Degree Unspecified",
         graduationYear: req.graduationYear || new Date().getFullYear(),
@@ -1039,13 +1067,18 @@ export async function getMentorCapacitiesData() {
 
     // Query mentor capacities
     const capacities = await MentorCapacity.find({ mentorId: { $in: scopedUserIds } })
-      .populate("mentorId", "name role createdAt")
+      .populate("mentorId", "name role createdAt avatarUrl mentorProfile")
       .lean();
 
     // Invariant 2: Contact Details Shielded (strictly no email or phone returned)
     const mentors = await Promise.all(
       capacities.map(async (c) => {
-        const u = c.mentorId as unknown as { name?: string; _id: mongoose.Types.ObjectId } | null;
+        const u = c.mentorId as unknown as {
+          name?: string;
+          _id: mongoose.Types.ObjectId;
+          avatarUrl?: string;
+          mentorProfile?: { avatarUrl?: string };
+        } | null;
         const profile = await AlumniProfile.findOne({ userId: c.mentorId }).lean();
 
         const active = c.activeMentees || 0;
@@ -1066,6 +1099,11 @@ export async function getMentorCapacitiesData() {
           id: String(c._id),
           mentorId: String(u?._id || c.mentorId),
           name: u?.name || "Mentor",
+          avatarUrl:
+            (typeof profile?.avatarUrl === "string" && profile.avatarUrl) ||
+            (typeof u?.mentorProfile?.avatarUrl === "string" && u.mentorProfile.avatarUrl) ||
+            (typeof u?.avatarUrl === "string" && u.avatarUrl) ||
+            undefined,
           company: profile?.company || "Tech Company",
           jobTitle: profile?.jobTitle || "Mentor",
           industry: profile?.industry || "Software",

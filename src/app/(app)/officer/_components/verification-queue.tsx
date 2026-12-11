@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
+import Image from "next/image";
 import {
   ShieldCheck,
   CheckCircle2,
@@ -19,6 +20,7 @@ export interface VerificationRequestItem {
   id: string;
   alumnusId: string;
   alumnusName: string;
+  avatarUrl?: string;
   institutionalIdentifier: string;
   degree: string;
   graduationYear: number;
@@ -220,9 +222,21 @@ export function VerificationQueue({ initialRequests }: VerificationQueueProps) {
               >
                 {/* Left: Alumnus Info */}
                 <div className="flex items-start sm:items-center gap-3.5 min-w-0">
-                  <span className="w-10 h-10 rounded-xl bg-stone-100 text-stone-700 border border-stone-200/60 font-semibold text-sm flex items-center justify-center shrink-0">
-                    {initials}
-                  </span>
+                  {req.avatarUrl ? (
+                    <span className="relative w-10 h-10 rounded-xl overflow-hidden border border-stone-200/60 shrink-0">
+                      <Image
+                        src={req.avatarUrl}
+                        alt={req.alumnusName}
+                        fill
+                        sizes="40px"
+                        className="object-cover"
+                      />
+                    </span>
+                  ) : (
+                    <span className="w-10 h-10 rounded-xl bg-stone-100 text-stone-700 border border-stone-200/60 font-semibold text-sm flex items-center justify-center shrink-0">
+                      {initials}
+                    </span>
+                  )}
                   <div className="min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
                       <h4 className="font-semibold text-stone-900 text-sm truncate">

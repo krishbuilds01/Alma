@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
+import Image from "next/image";
 import {
   Users,
   AlertCircle,
@@ -21,6 +22,7 @@ export interface MentorCapacityItem {
   id: string;
   mentorId: string;
   name: string;
+  avatarUrl?: string;
   company: string;
   jobTitle: string;
   industry: string;
@@ -302,9 +304,21 @@ export function CapacityWatchdog({ initialMentors }: CapacityWatchdogProps) {
               >
                 {/* Left: Mentor Details */}
                 <div className="flex items-start gap-3.5 min-w-0 flex-1">
-                  <span className="w-10 h-10 rounded-xl bg-stone-100 text-stone-700 font-semibold text-sm flex items-center justify-center shrink-0 mt-0.5">
-                    {initials}
-                  </span>
+                  {m.avatarUrl ? (
+                    <span className="relative w-10 h-10 rounded-xl overflow-hidden shrink-0 mt-0.5">
+                      <Image
+                        src={m.avatarUrl}
+                        alt={m.name}
+                        fill
+                        sizes="40px"
+                        className="object-cover"
+                      />
+                    </span>
+                  ) : (
+                    <span className="w-10 h-10 rounded-xl bg-stone-100 text-stone-700 font-semibold text-sm flex items-center justify-center shrink-0 mt-0.5">
+                      {initials}
+                    </span>
+                  )}
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2 flex-wrap">
                       <h4 className="font-semibold text-stone-900 text-sm truncate">{m.name}</h4>
