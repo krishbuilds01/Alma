@@ -9,7 +9,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "test": "tsx --test tests/*.test.ts",
+    "test": "MAX_MENTEES_PER_MENTOR=5 MAX_MENTORS_PER_STUDENT=5 MAX_PENDING_REQUESTS_PER_STUDENT=5 tsx --test tests/*.test.ts",
     "loadtest": "node scripts/loadtest.mjs"
   },
   "dependencies": {
@@ -41,6 +41,7 @@
     "@types/react-dom": "^19",
     "eslint": "^10",
     "tailwindcss": "^4",
+    "tsx": "^4.23.16",
     "typescript": "^5",
     "typescript-eslint": "^8"
   },

@@ -1,5 +1,3 @@
-"""SQLite3 persistence layer for mentor profiles and 384-d float32 BGE embeddings."""
-
 from __future__ import annotations
 
 import json
@@ -13,7 +11,6 @@ from typing import Any, Iterator, Mapping, Sequence
 import numpy as np
 
 from app.services.embedding_service import (
-    EMBEDDING_DIMENSION,
     EmbeddingService,
     normalize_embedding,
 )
@@ -21,9 +18,6 @@ from app.utils.profile_formatter import compute_profile_text_hash, format_mentor
 
 logger = logging.getLogger(__name__)
 
-_EXPECTED_BLOB_BYTES = EMBEDDING_DIMENSION * 4  # 384 * float32 (4 bytes) = 1536 bytes
-
-# Columns added via backward-compatible schema migration if absent on existing SQLite tables
 _MIGRATION_COLUMNS: tuple[tuple[str, str], ...] = (
     ("external_id", "TEXT"),
     ("institution_id", "TEXT NOT NULL DEFAULT 'INST-001'"),
@@ -74,7 +68,6 @@ def _json_dumps(value: Any) -> str:
 
 
 def _pick_value(mapping: Mapping[str, Any], *keys: str, default: Any = None) -> Any:
-    """Return the first key present with a non-None value (preserving falsy 0 / False)."""
     for key in keys:
         if key in mapping and mapping[key] is not None:
             return mapping[key]
@@ -95,7 +88,6 @@ def _json_loads_list(raw: Any) -> list[Any]:
             if isinstance(parsed, list):
                 return parsed
         except json.JSONDecodeError:
-            # Support legacy comma-separated text fields in existing SQLite rows
             return [item.strip() for item in stripped.split(",") if item.strip()]
     return []
 
@@ -116,27 +108,31 @@ def _json_loads_dict(raw: Any) -> dict[str, Any]:
 
 
 def serialize_embedding(vector: np.ndarray | Sequence[float]) -> bytes:
-    """Validate, L2-normalize, and pack a 384-d float32 embedding as raw binary BLOB bytes."""
-    normalized = normalize_embedding(vector)
-    return normalized.astype(np.float32, copy=False).tobytes()
+    arr = np.asarray(vector, dtype=np.float32)
+    return normalize_embedding(arr, arr.shape[0]).tobytes()
 
 
 def deserialize_embedding(blob: Any) -> np.ndarray | None:
-    """Decode a stored float32 BLOB back into a validated 384-d float32 NumPy array."""
     if not isinstance(blob, (bytes, bytearray, memoryview)):
         return None
-    raw_bytes = bytes(blob)
-    if len(raw_bytes) != _EXPECTED_BLOB_BYTES:
+    raw = bytes(blob)
+    if not raw or len(raw) % 4:
         return None
-    arr = np.frombuffer(raw_bytes, dtype=np.float32).copy()
-    try:
-        return normalize_embedding(arr)
-    except ValueError:
+    arr = np.frombuffer(raw, dtype=np.float32).copy()
+    if not np.all(np.isfinite(arr)):
         return None
+    norm = float(np.linalg.norm(arr))
+    if not np.isfinite(norm) or norm <= 1e-12:
+        return None
+    # Stored vectors are unit-norm; only fix up legacy/drifted ones.
+    return arr if abs(norm - 1.0) <= 1e-3 else (arr / np.float32(norm)).astype(np.float32)
+
+
+def _identity(service: EmbeddingService) -> str:
+    return getattr(service, "model_identity", service.model_name)
 
 
 class MentorDatabase:
-    """Thread-safe SQLite3 repository for mentor profiles and persistent BGE embeddings."""
 
     def __init__(self, db_path: Path | str) -> None:
         self.db_path = Path(db_path)
@@ -162,7 +158,6 @@ class MentorDatabase:
             conn.close()
 
     def ensure_schema(self) -> dict[str, Any]:
-        """Create or backward-compatibly migrate the `profiles` table without data loss."""
         added_columns: list[str] = []
         with self.connection() as conn:
             conn.execute("PRAGMA journal_mode=WAL;")
@@ -220,7 +215,6 @@ class MentorDatabase:
                     conn.execute(f"ALTER TABLE profiles ADD COLUMN {col_name} {col_def};")
                     added_columns.append(col_name)
 
-            # Ensure unique lookup index on external_id and composite eligibility index
             conn.execute(
                 "CREATE UNIQUE INDEX IF NOT EXISTS idx_profiles_external_id "
                 "ON profiles(external_id) WHERE external_id IS NOT NULL;"
@@ -348,11 +342,10 @@ class MentorDatabase:
                 "interests": interests,
             }
         )
-        text_hash = compute_profile_text_hash(formatted_text, embedding_service.model_name)
+        text_hash = compute_profile_text_hash(formatted_text, _identity(embedding_service))
 
         now_iso = _utc_now_iso()
 
-        # Phase 1: Short read-only check so ONNX inference never holds a SQLite transaction open
         with self.connection() as conn:
             existing: sqlite3.Row | None = None
             if raw_id is not None and str(raw_id).isdigit():
@@ -373,16 +366,15 @@ class MentorDatabase:
             or existing is None
             or existing_vec is None
             or existing["profile_text_hash"] != text_hash
-            or existing["embedding_model"] != embedding_service.model_name
+            or existing["embedding_model"] != _identity(embedding_service)
             or existing["embedding_dimension"] != embedding_service.dimension
         )
 
-        # Phase 2: CPU-bound ONNX inference outside any DB lock
         if needs_embedding:
             if formatted_text:
                 vec = embedding_service.embed_document(formatted_text)
                 embedding_blob: bytes | None = serialize_embedding(vec)
-                emb_model = embedding_service.model_name
+                emb_model = _identity(embedding_service)
                 emb_dim = embedding_service.dimension
                 emb_updated_at = now_iso
             else:
@@ -396,7 +388,6 @@ class MentorDatabase:
             emb_dim = existing["embedding_dimension"]
             emb_updated_at = None
 
-        # Phase 3: Short write transaction using BEGIN IMMEDIATE
         with self.connection(immediate=True) as conn:
             write_existing: sqlite3.Row | None = None
             if raw_id is not None and str(raw_id).isdigit():
@@ -582,7 +573,7 @@ class MentorDatabase:
             formatted_text = format_mentor_profile(
                 {**profile, "skills": skills, "skills_can_teach": skills_can_teach, "interests": interests}
             )
-            text_hash = compute_profile_text_hash(formatted_text, embedding_service.model_name)
+            text_hash = compute_profile_text_hash(formatted_text, _identity(embedding_service))
             prepared.append(
                 {
                     "profile": profile,
@@ -600,7 +591,6 @@ class MentorDatabase:
                 }
             )
 
-        # Short read lookup
         existing_by_ext: dict[str, sqlite3.Row] = {}
         with self.connection() as conn:
             for chunk_start in range(0, len(ext_ids), 500):
@@ -614,7 +604,6 @@ class MentorDatabase:
                     if row["external_id"]:
                         existing_by_ext[row["external_id"]] = row
 
-        # Batch ONNX inference outside transaction
         embed_targets: list[tuple[int, str]] = []
         for idx, item in enumerate(prepared):
             ext = item["external_id_str"]
@@ -625,7 +614,7 @@ class MentorDatabase:
                 or existing is None
                 or existing_vec is None
                 or existing["profile_text_hash"] != item["text_hash"]
-                or existing["embedding_model"] != embedding_service.model_name
+                or existing["embedding_model"] != _identity(embedding_service)
                 or existing["embedding_dimension"] != embedding_service.dimension
             )
             item["existing"] = existing
@@ -661,7 +650,7 @@ class MentorDatabase:
                     vec = vectors_by_idx.get(idx)
                     if vec is not None:
                         embedding_blob: bytes | None = serialize_embedding(vec)
-                        emb_model = embedding_service.model_name
+                        emb_model = _identity(embedding_service)
                         emb_dim = embedding_service.dimension
                         emb_updated_at = now_iso
                     else:
@@ -804,9 +793,8 @@ class MentorDatabase:
         embedding_service: EmbeddingService,
         *,
         force: bool = False,
-        batch_size: int = 32,
+        batch_size: int = 16,
     ) -> dict[str, int]:
-        """Batch re-embed profiles whose embedding is missing, invalid, or outdated."""
         with self.connection() as conn:
             rows = conn.execute(
                 "SELECT * FROM profiles WHERE role IN ('mentor', 'alumni', 'alumni_mentor');"
@@ -820,12 +808,12 @@ class MentorDatabase:
             if not formatted:
                 skipped += 1
                 continue
-            expected_hash = compute_profile_text_hash(formatted, embedding_service.model_name)
+            expected_hash = compute_profile_text_hash(formatted, _identity(embedding_service))
             vec = profile["embedding"]
             stale = (
                 force
                 or vec is None
-                or profile["embedding_model"] != embedding_service.model_name
+                or profile["embedding_model"] != _identity(embedding_service)
                 or profile["embedding_dimension"] != embedding_service.dimension
                 or profile["profile_text_hash"] != expected_hash
             )
@@ -854,7 +842,7 @@ class MentorDatabase:
                         """,
                         (
                             serialize_embedding(vec),
-                            embedding_service.model_name,
+                            _identity(embedding_service),
                             embedding_service.dimension,
                             now_iso,
                             text_hash,
@@ -877,11 +865,6 @@ class MentorDatabase:
         candidate_external_ids: Sequence[str] | None = None,
         embedding_service: EmbeddingService | None = None,
     ) -> list[dict[str, Any]]:
-        """Retrieve eligible mentors from SQLite prior to similarity computation.
-
-        Only lazily embeds an individual profile if its stored embedding is missing or
-        outdated; otherwise reads the precomputed float32 BLOB directly.
-        """
         clauses = [
             "role IN ('mentor', 'alumni', 'alumni_mentor')",
             "is_active = 1",
@@ -910,7 +893,7 @@ class MentorDatabase:
 
         rows: list[sqlite3.Row] = []
         if candidate_external_ids is not None:
-            clean_ext_ids = [str(x).strip() for x in candidate_external_ids if str(x).strip()]
+            clean_ext_ids = list(dict.fromkeys(str(x).strip() for x in candidate_external_ids if str(x).strip()))
             if not clean_ext_ids:
                 return []
             with self.connection() as conn:
@@ -939,21 +922,20 @@ class MentorDatabase:
 
             if embedding_service is not None and (
                 profile["embedding"] is None
-                or profile["embedding_model"] != embedding_service.model_name
+                or profile["embedding_model"] != _identity(embedding_service)
                 or profile["embedding_dimension"] != embedding_service.dimension
                 or not profile["profile_text_hash"]
             ):
                 formatted = format_mentor_profile(profile)
                 if formatted:
                     expected_hash = compute_profile_text_hash(
-                        formatted, embedding_service.model_name
+                        formatted, _identity(embedding_service)
                     )
                     lazy_updates.append(
                         (profile["id"], formatted, expected_hash, str(profile["profile_text_hash"] or ""))
                     )
             profiles.append(profile)
 
-        # Lazily compute & persist ONLY missing/outdated embeddings so future searches skip computation
         if lazy_updates and embedding_service is not None:
             vectors = embedding_service.embed_documents([u[1] for u in lazy_updates])
             now_iso = _utc_now_iso()
@@ -976,7 +958,7 @@ class MentorDatabase:
                         """,
                         (
                             serialize_embedding(vec),
-                            embedding_service.model_name,
+                            _identity(embedding_service),
                             embedding_service.dimension,
                             now_iso,
                             text_hash,
@@ -989,12 +971,29 @@ class MentorDatabase:
                 if profile["id"] in vec_by_id:
                     vec, text_hash, _ = vec_by_id[profile["id"]]
                     profile["embedding"] = vec
-                    profile["embedding_model"] = embedding_service.model_name
+                    profile["embedding_model"] = _identity(embedding_service)
                     profile["embedding_dimension"] = embedding_service.dimension
                     profile["embedding_updated_at"] = now_iso
                     profile["profile_text_hash"] = text_hash
 
         return profiles
+
+    def deactivate_mentors(self, external_ids: Sequence[str]) -> int:
+        ids = [str(i).strip() for i in external_ids if str(i).strip()]
+        if not ids:
+            return 0
+        changed = 0
+        with self.connection(immediate=True) as conn:
+            for start in range(0, len(ids), 500):
+                chunk = ids[start : start + 500]
+                marks = ",".join("?" for _ in chunk)
+                cur = conn.execute(
+                    f"UPDATE profiles SET is_active = 0, accepting_requests = 0, updated_at = ? "
+                    f"WHERE external_id IN ({marks}) AND is_active = 1;",
+                    [_utc_now_iso(), *chunk],
+                )
+                changed += cur.rowcount
+        return changed
 
     def count_mentors(self) -> dict[str, int]:
         with self.connection() as conn:

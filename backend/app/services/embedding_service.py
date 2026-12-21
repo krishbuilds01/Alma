@@ -1,5 +1,3 @@
-"""Genuine semantic embedding service powered by BAAI/bge-small-en-v1.5 and ONNX Runtime (CPU)."""
-
 from __future__ import annotations
 
 import logging
@@ -40,20 +38,17 @@ class EmbeddingBackendProtocol(Protocol):
         ...
 
 
-def normalize_embedding(vector: np.ndarray | Sequence[float]) -> np.ndarray:
-    """Validate dimensions/finiteness and return an L2-normalized float32 vector (||v||_2 ≈ 1.0)."""
+def normalize_embedding(
+    vector: np.ndarray | Sequence[float], dimension: int = EMBEDDING_DIMENSION
+) -> np.ndarray:
     if vector is None:
         raise ValueError("Embedding vector must not be None.")
 
     arr = np.asarray(vector, dtype=np.float32)
-    if arr.ndim != 1 or arr.shape[0] != EMBEDDING_DIMENSION:
-        raise ValueError(
-            f"Invalid embedding shape {arr.shape}; expected ({EMBEDDING_DIMENSION},)."
-        )
-
+    if arr.ndim != 1 or arr.shape[0] != dimension:
+        raise ValueError(f"Invalid embedding shape {arr.shape}; expected ({dimension},).")
     if not np.all(np.isfinite(arr)):
         raise ValueError("Embedding vector contains NaN or infinite values.")
-
     norm = float(np.linalg.norm(arr))
     if not np.isfinite(norm) or norm <= 1e-12:
         raise ValueError("Embedding vector has zero or invalid L2 norm.")
@@ -62,13 +57,12 @@ def normalize_embedding(vector: np.ndarray | Sequence[float]) -> np.ndarray:
     return normalized
 
 
-def validate_embedding(vector: np.ndarray | Sequence[float]) -> np.ndarray:
-    """Validate that a vector is a finite 384-d float32 unit vector."""
+def validate_embedding(
+    vector: np.ndarray | Sequence[float], dimension: int = EMBEDDING_DIMENSION
+) -> np.ndarray:
     arr = np.asarray(vector, dtype=np.float32)
-    if arr.ndim != 1 or arr.shape[0] != EMBEDDING_DIMENSION:
-        raise ValueError(
-            f"Invalid embedding shape {arr.shape}; expected ({EMBEDDING_DIMENSION},)."
-        )
+    if arr.ndim != 1 or arr.shape[0] != dimension:
+        raise ValueError(f"Invalid embedding shape {arr.shape}; expected ({dimension},).")
     if not np.all(np.isfinite(arr)):
         raise ValueError("Embedding vector contains NaN or infinite values.")
     norm = float(np.linalg.norm(arr))
@@ -81,11 +75,10 @@ def cosine_similarity(
     vector_a: np.ndarray | Sequence[float],
     vector_b: np.ndarray | Sequence[float],
 ) -> float:
-    """Return raw cosine similarity in [-1.0, 1.0] without clamping negative values to zero."""
-    a = normalize_embedding(vector_a)
-    b = normalize_embedding(vector_b)
-    dot = float(np.dot(a, b))
-    # Guard only against tiny IEEE-754 rounding drift beyond [-1.0, 1.0]
+    a = np.asarray(vector_a, dtype=np.float32)
+    b = np.asarray(vector_b, dtype=np.float32)
+    dim = a.shape[0] if a.ndim == 1 else EMBEDDING_DIMENSION
+    dot = float(np.dot(normalize_embedding(a, dim), normalize_embedding(b, dim)))
     return float(np.clip(dot, -1.0, 1.0))
 
 
@@ -99,7 +92,6 @@ def _canonicalize_text(text: str) -> str:
 
 
 def format_bge_query(text: str) -> str:
-    """Apply the BGE query instruction exactly once to search queries."""
     cleaned = _canonicalize_text(text)
     if cleaned.startswith(BGE_QUERY_INSTRUCTION):
         return cleaned
@@ -107,10 +99,10 @@ def format_bge_query(text: str) -> str:
 
 
 class _LRUEmbeddingCache:
-    """Thread-safe LRU cache keyed by (kind, model_name, model_version, normalized_text)."""
 
-    def __init__(self, max_size: int) -> None:
+    def __init__(self, max_size: int, dimension: int = EMBEDDING_DIMENSION) -> None:
         self.max_size = max(1, int(max_size))
+        self.dimension = dimension
         self._store: OrderedDict[tuple[str, str, str, str], np.ndarray] = OrderedDict()
         self._lock = threading.RLock()
         self.hits = 0
@@ -124,11 +116,10 @@ class _LRUEmbeddingCache:
                 return None
             self._store.move_to_end(key)
             self.hits += 1
-            # Return a fresh mutable copy so callers cannot mutate cached buffers
             return vec.copy()
 
     def put(self, key: tuple[str, str, str, str], vector: np.ndarray) -> None:
-        validated = validate_embedding(vector)
+        validated = validate_embedding(vector, self.dimension)
         frozen = validated.astype(np.float32, copy=True)
         frozen.flags.writeable = False
 
@@ -156,12 +147,7 @@ class _LRUEmbeddingCache:
 
 
 class EmbeddingService:
-    """Reusable embedding service backed by BAAI/bge-small-en-v1.5 (ONNX CPU via FastEmbed).
-
-    FastEmbed 0.9.1 delegates `query_embed` directly to `OnnxTextEmbedding.embed` without
-    automatically adding BGE query prefixes, so `embed_query` prepends
-    `BGE_QUERY_INSTRUCTION` once, while `embed_document` omits the instruction.
-    """
+    # query_embed adds the BGE instruction; document embed does not.
 
     def __init__(
         self,
@@ -175,15 +161,19 @@ class EmbeddingService:
         self.cache_dir: Path = self.settings.model_cache_dir
         self._backend: EmbeddingBackendProtocol | None = backend
         self._model_lock = threading.RLock()
-        self._lru = _LRUEmbeddingCache(max_size=self.settings.lru_cache_max_size)
+        self._lru = _LRUEmbeddingCache(self.settings.lru_cache_max_size, self.dimension)
         self._local_files_only_used: bool | None = None
+
+    @property
+    def model_identity(self) -> str:
+        # Stored with each embedding; a version bump invalidates old vectors.
+        return f"{self.model_name}@{self.model_version}"
 
     @property
     def is_loaded(self) -> bool:
         return self._backend is not None
 
     def initialize(self, allow_download: bool | None = None) -> None:
-        """Load the shared ONNX model once (CPU execution provider)."""
         with self._model_lock:
             if self._backend is not None:
                 return
@@ -222,7 +212,6 @@ class EmbeddingService:
     def _require_backend(self) -> EmbeddingBackendProtocol:
         with self._model_lock:
             if self._backend is None:
-                # Never silently trigger network downloads during normal search requests
                 self.initialize(allow_download=False)
             assert self._backend is not None
             return self._backend
@@ -231,7 +220,6 @@ class EmbeddingService:
         return (kind, self.model_name, self.model_version, normalized_text)
 
     def embed_document(self, text: str) -> np.ndarray:
-        """Generate a normalized 384-d float32 embedding for a mentor profile document."""
         cleaned = _canonicalize_text(text)
         key = self._cache_key("doc", cleaned)
         cached = self._lru.get(key)
@@ -244,12 +232,11 @@ class EmbeddingService:
         if not raw_vecs:
             raise RuntimeError("Embedding backend returned no vector for document.")
 
-        vec = normalize_embedding(raw_vecs[0])
+        vec = normalize_embedding(raw_vecs[0], self.dimension)
         self._lru.put(key, vec)
         return vec.copy()
 
-    def embed_documents(self, texts: Sequence[str], batch_size: int = 32) -> list[np.ndarray]:
-        """Batch embed multiple mentor documents, utilizing cache for hits."""
+    def embed_documents(self, texts: Sequence[str], batch_size: int = 16) -> list[np.ndarray]:
         if not texts:
             return []
 
@@ -276,16 +263,14 @@ class EmbeddingService:
                     f"Expected {len(miss_texts)} document embeddings, got {len(generated)}."
                 )
             for idx, cleaned, raw_vec in zip(miss_indices, miss_texts, generated):
-                vec = normalize_embedding(raw_vec)
+                vec = normalize_embedding(raw_vec, self.dimension)
                 self._lru.put(self._cache_key("doc", cleaned), vec)
                 results[idx] = vec.copy()
 
         return [r for r in results if r is not None]
 
     def embed_query(self, text: str) -> np.ndarray:
-        """Generate a normalized 384-d float32 embedding for a student search query."""
         cleaned = _canonicalize_text(text)
-        # Strip instruction if caller already passed it (with or without trailing space)
         prefix_trimmed = BGE_QUERY_INSTRUCTION.strip()
         if cleaned.startswith(BGE_QUERY_INSTRUCTION):
             raw_without_prefix = cleaned[len(BGE_QUERY_INSTRUCTION) :].strip()
@@ -308,12 +293,12 @@ class EmbeddingService:
         if not raw_vecs:
             raise RuntimeError("Embedding backend returned no vector for query.")
 
-        vec = normalize_embedding(raw_vecs[0])
+        vec = normalize_embedding(raw_vecs[0], self.dimension)
         self._lru.put(key, vec)
         return vec.copy()
 
     def normalize_embedding(self, vector: np.ndarray | Sequence[float]) -> np.ndarray:
-        return normalize_embedding(vector)
+        return normalize_embedding(vector, self.dimension)
 
     def cosine_similarity(
         self,
@@ -321,9 +306,6 @@ class EmbeddingService:
         vector_b: np.ndarray | Sequence[float],
     ) -> float:
         return cosine_similarity(vector_a, vector_b)
-
-    def clear_cache(self) -> None:
-        self._lru.clear()
 
     def get_model_info(self) -> dict[str, Any]:
         return {
@@ -333,7 +315,6 @@ class EmbeddingService:
             "dtype": "float32",
             "execution_provider": "CPUExecutionProvider",
             "query_instruction": BGE_QUERY_INSTRUCTION,
-            "cache_dir": str(self.cache_dir),
             "is_loaded": self.is_loaded,
             "local_files_only": self._local_files_only_used,
             "lru_cache": self._lru.stats(),

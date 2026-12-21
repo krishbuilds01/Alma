@@ -53,7 +53,9 @@ function computeStats(durations) {
 
 function parseArgs(argv) {
   const opts = {
-    url: process.env.PRODUCTION_APP_URL || process.env.BETTER_AUTH_URL || "http://localhost:3000",
+    url: "http://localhost:3000",
+    allowProd: false,
+    saveExplicit: false,
     requests: 100,
     concurrency: 10,
     routes: ["/login", "/discover", "/api/v1/me"],
@@ -86,10 +88,14 @@ function parseArgs(argv) {
       opts.label = argv[++i];
     } else if (arg === "--notes" && argv[i + 1]) {
       opts.notes = argv[++i];
+    } else if (arg === "--allow-prod") {
+      opts.allowProd = true;
     } else if (arg === "--no-save") {
       opts.save = false;
+      opts.saveExplicit = true;
     } else if (arg === "--save") {
       opts.save = true;
+      opts.saveExplicit = true;
     }
   }
 
@@ -103,7 +109,8 @@ Usage:
   pnpm loadtest -- [options]
 
 Options:
-  --url <baseUrl>         Target base URL (default: BETTER_AUTH_URL or http://localhost:3000)
+  --url <baseUrl>         Target base URL (default: http://localhost:3000)
+  --allow-prod            Required for any non-localhost target
   --requests, -n <num>    Total HTTP requests to execute (default: 100, max: 10000)
   --concurrency, -c <num> Concurrent worker count (default: 10, max: 200)
   --routes <list>         Comma-separated relative paths (default: /login,/discover,/api/v1/me)
@@ -124,6 +131,12 @@ async function main() {
   }
 
   const baseUrl = args.url.replace(/\/+$/, "");
+  const isLocal = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(baseUrl);
+  if (!isLocal && !args.allowProd) {
+    console.error(`Refusing to load-test non-local target ${baseUrl}. Pass --allow-prod if you mean it.`);
+    process.exit(1);
+  }
+  if (!isLocal && !args.saveExplicit) args.save = false;
   if (args.routes.length === 0) {
     console.error("Error: At least one route must be specified via --routes.");
     process.exit(1);

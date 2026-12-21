@@ -56,12 +56,11 @@ test("ALMA_ML_SERVICE_URL takes precedence and missing configuration is explicit
     assert.equal(getConfiguredMlServiceUrl(), null);
     assert.equal(getMlServiceUrl(), "http://127.0.0.1:8000");
 
+    // No implicit third-party default in production: missing URL stays explicit.
     process.env.VERCEL = "1";
-    assert.equal(
-      getConfiguredMlServiceUrl(),
-      "https://alma-ml-recommendations.onrender.com"
-    );
-    assert.equal(getMlServiceUrl(), "https://alma-ml-recommendations.onrender.com");
+    Reflect.set(process.env, "NODE_ENV", "production");
+    assert.equal(getConfiguredMlServiceUrl(), null);
+    assert.equal(getMlServiceUrl(), null);
   } finally {
     if (previousAlmaUrl === undefined) delete process.env.ALMA_ML_SERVICE_URL;
     else process.env.ALMA_ML_SERVICE_URL = previousAlmaUrl;
