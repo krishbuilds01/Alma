@@ -19,3 +19,10 @@ services:
         value: 3.11.11
       - key: ALMA_ALLOW_MODEL_DOWNLOAD
         value: "true"
+      - key: ENVIRONMENT
+        value: production
+      - key: ALMA_ONNX_THREADS
+        value: "1"
+      # Set the same value here and on Vercel, or every ML call fails closed.
+      - key: ALMA_ML_INTERNAL_SECRET
+        sync: false

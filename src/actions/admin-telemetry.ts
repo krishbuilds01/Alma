@@ -19,6 +19,7 @@ import {
 import { collectAdminHealthSnapshot, type AdminHealthSnapshot } from "@/lib/admin-health";
 import {
   getPlatformOpsSettings,
+  invalidatePlatformOpsSettingsCache,
   raiseSystemAlert,
   resolveAlertByFingerprint,
 } from "@/lib/admin-alerts";
@@ -401,7 +402,6 @@ export async function getAdminCostsData(): Promise<
     const since24h = new Date(Date.now() - 24 * 60 * 60 * 1000);
     const since30d = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
 
-    // 1. MongoDB stats + Resend email counts
     const db = mongoose.connection.db;
     const [mongoRawStats, emails24h, emails30d] = await Promise.all([
       db ? db.stats().catch(() => null) : Promise.resolve(null),
@@ -416,7 +416,6 @@ export async function getAdminCostsData(): Promise<
     const mongoPct = Math.round((mongoUsedMb / Math.max(1, qc.mongoLimitMb)) * 100);
     const emailDailyPct = Math.round((emails24h / Math.max(1, qc.emailDailyLimit)) * 100);
 
-    // 2. Cloudinary automatic usage probe
     const cloudName =
       process.env.CLOUDINARY_CLOUD_NAME || process.env.NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME;
     const cloudinaryConfigured = Boolean(
@@ -469,7 +468,6 @@ export async function getAdminCostsData(): Promise<
       }
     }
 
-    // 3. Redis key count
     let redisInfo: AdminCostsSnapshot["usage"]["redis"] = {
       configured: false,
       keyCount: null,
@@ -492,7 +490,6 @@ export async function getAdminCostsData(): Promise<
       }
     }
 
-    // 4. Budget & Billing Hooks
     const totalMonthlyUsd =
       Math.round(
         (qc.mongoPlanCostUsd +
@@ -595,6 +592,7 @@ export async function updateAdminCostSettings(
       { $set: { quotaConfig: parsed.data } },
       { upsert: true, new: true }
     );
+    invalidatePlatformOpsSettingsCache();
 
     const totalMonthlyUsd =
       parsed.data.mongoPlanCostUsd +

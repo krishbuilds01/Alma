@@ -30,12 +30,9 @@ export interface Mentor {
   matchScore: number;
   matchRationale: string;
   hasPendingRequest?: boolean;
+  isPaired?: boolean;
 }
 
-/**
- * Mask full name to First Name + Last Initial (e.g., "Priya Nair" -> "Priya N.")
- * to respect platform alumni privacy conventions.
- */
 function maskName(fullName: string): string {
   if (!fullName) return "Alumni Mentor";
   const parts = fullName.trim().split(/\s+/);
@@ -45,9 +42,6 @@ function maskName(fullName: string): string {
   return `${first} ${lastInitial}.`;
 }
 
-/**
- * Get 2-character initials for avatar
- */
 function getInitials(name: string): string {
   if (!name) return "AM";
   const parts = name.trim().split(/\s+/);
@@ -66,7 +60,8 @@ export function MentorCard({
   const [message, setMessage] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
-  const [isSent, setIsSent] = useState(mentor.hasPendingRequest || false);
+  const [sentNow, setSentNow] = useState(false);
+  const isSent = sentNow || Boolean(mentor.hasPendingRequest);
   const [failedAvatarUrl, setFailedAvatarUrl] = useState<string | null>(null);
 
   const showAvatarImage = Boolean(mentor.avatarUrl && failedAvatarUrl !== mentor.avatarUrl);
@@ -88,7 +83,7 @@ export function MentorCard({
     startTransition(async () => {
       const result = await requestMentorship(mentor.mentorId, trimmed);
       if (result.success) {
-        setIsSent(true);
+        setSentNow(true);
         setIsExpanded(false);
       } else {
         setError(result.error || "Unable to send request. Please try again.");
@@ -101,11 +96,9 @@ export function MentorCard({
 
   return (
     <div className="alma-card-interactive bg-white rounded-2xl border border-[#E6DDD0] p-5 shadow-[0_1px_2px_rgba(34,20,43,0.04)] flex flex-col justify-between group relative">
-      {/* Top Row: Avatar, Name, Job, and Match Indicator */}
       <div>
         <div className="flex items-start justify-between gap-3 mb-3">
           <div className="flex items-center gap-3">
-            {/* Avatar Image (with Monogram Squircle Fallback) */}
             {onViewProfile ? (
               <button
                 type="button"
@@ -172,14 +165,10 @@ export function MentorCard({
               </p>
             </div>
           </div>
-
-          {/* Match Score Readout */}
           <div className="inline-flex shrink-0 items-center rounded-lg border border-[#E6DDD0] bg-[#FAF4EC] px-2.5 py-1 text-xs font-semibold text-deep tabular-nums">
             Match {Math.round(mentor.matchScore <= 1 ? mentor.matchScore * 100 : mentor.matchScore)}%
           </div>
         </div>
-
-        {/* Expertise Tags */}
         <div className="flex flex-wrap items-center gap-1.5 my-3">
           {visibleTags.map((tag, idx) => (
             <span
@@ -195,18 +184,13 @@ export function MentorCard({
             </span>
           )}
         </div>
-
-        {/* Match Rationale */}
         <div className="mt-2.5 mb-4">
           <p className="text-xs italic text-body leading-relaxed">
             {mentor.matchRationale}
           </p>
         </div>
       </div>
-
-      {/* Bottom Area: Segmented Seat Meter & Action Buttons */}
       <div className="pt-3 border-t border-[#EFE7DA] mt-2">
-        {/* Availability & Segmented Capacity Meter */}
         <div className="flex items-center justify-between text-xs text-body mb-3">
           <span className="flex items-center gap-2 font-medium tabular-nums">
             <span className="inline-flex items-center gap-0.5" aria-hidden="true">
@@ -231,8 +215,6 @@ export function MentorCard({
             Verified Alumni
           </span>
         </div>
-
-        {/* Expanded Note Form vs. Standard Action Buttons */}
         {isExpanded ? (
           <div className="alma-step-enter space-y-2.5">
             <div className="flex items-center justify-between">
@@ -302,6 +284,24 @@ export function MentorCard({
               >
                 Cancel
               </button>
+            </div>
+          </div>
+        ) : mentor.isPaired ? (
+          <div className="grid grid-cols-2 gap-2">
+            {onViewProfile ? (
+              <button
+                type="button"
+                onClick={() => onViewProfile(mentor)}
+                className="w-full py-2 px-3 border border-[#E6DDD0] bg-[#FAF6F0] hover:bg-[#FAF4EC] text-deep text-xs font-semibold rounded-xl transition-colors text-center cursor-pointer"
+              >
+                View Profile
+              </button>
+            ) : (
+              <div />
+            )}
+            <div className="w-full py-2 px-2 bg-[#FAF4EC] text-deep border border-[#E6DDD0] rounded-xl text-xs font-semibold flex items-center justify-center gap-1 truncate">
+              <Check className="w-3.5 h-3.5 text-primary-600 shrink-0" />
+              <span className="truncate">Your mentor</span>
             </div>
           </div>
         ) : isSent ? (

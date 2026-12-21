@@ -34,7 +34,7 @@ interface StudentCareerProfileModalProps {
   onAccept?: () => void;
   onDecline?: () => void;
   isProcessing?: boolean;
-  isAtCapacity?: boolean;
+  acceptDisabled?: boolean;
   acceptDisabledReason?: string;
   officerContactEmail?: string;
 }
@@ -48,7 +48,7 @@ export function StudentCareerProfileModal({
   onAccept,
   onDecline,
   isProcessing = false,
-  isAtCapacity = false,
+  acceptDisabled = false,
   acceptDisabledReason,
   officerContactEmail,
 }: StudentCareerProfileModalProps) {
@@ -94,7 +94,6 @@ export function StudentCareerProfileModal({
       />
 
       <div className="alma-pop-in relative z-10 w-full max-w-3xl bg-white rounded-2xl border border-[#E6DDD0] shadow-[0_24px_60px_-15px_rgba(34,20,43,0.22)] overflow-hidden my-auto flex flex-col max-h-[90vh]">
-        {/* Header Bar */}
         <div className="px-6 sm:px-7 py-4 border-b border-[#EFE7DA] flex items-center justify-between shrink-0">
           <p className="text-xs font-medium text-muted">
             Verified Student Career Dossier
@@ -108,10 +107,7 @@ export function StudentCareerProfileModal({
             <X className="w-4 h-4" />
           </button>
         </div>
-
-        {/* Scrollable Editorial Sheet */}
         <div className="flex-1 overflow-y-auto px-6 sm:px-8 py-6 space-y-6">
-          {/* Profile Identity Header */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-6 border-b border-[#EFE7DA]">
             <div className="flex items-center gap-4 min-w-0">
               <div className="relative w-16 h-16 rounded-2xl overflow-hidden bg-[#EFE7DA] border border-[#E6DDD0] shrink-0 flex items-center justify-center">
@@ -162,8 +158,6 @@ export function StudentCareerProfileModal({
               )}
             </div>
           </div>
-
-          {/* Introductory Note when viewing a mentorship request */}
           {requestMessage && (
             <div className="pl-4 border-l-2 border-primary-600 py-1 space-y-1">
               <p className="text-xs font-medium text-primary-700">
@@ -184,10 +178,7 @@ export function StudentCareerProfileModal({
               )}
             </div>
           )}
-
-          {/* Clean Two-Column Modular Sections */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-            {/* Left 7 Cols: About, Experience, Projects */}
             <div className="lg:col-span-7 space-y-6">
               {profile.bio && (
                 <section className="space-y-2">
@@ -304,8 +295,6 @@ export function StudentCareerProfileModal({
                 )}
               </section>
             </div>
-
-            {/* Right 5 Cols: Skills, Links, Target Industries */}
             <div className="lg:col-span-5 space-y-6">
               <section className="space-y-2.5">
                 <h3 className="text-base font-semibold font-serif text-deep border-b border-[#EFE7DA] pb-2">
@@ -391,8 +380,6 @@ export function StudentCareerProfileModal({
             </div>
           </div>
         </div>
-
-        {/* Clean White Footer */}
         <div className="px-6 sm:px-7 py-4 bg-white border-t border-[#EFE7DA] flex flex-col sm:flex-row items-center justify-between gap-3 shrink-0">
           <p className="text-xs text-muted">
             {onAccept
@@ -418,14 +405,14 @@ export function StudentCareerProfileModal({
             {onAccept ? (
               <button
                 type="button"
-                disabled={isProcessing || isAtCapacity}
+                disabled={isProcessing || acceptDisabled}
                 onClick={onAccept}
                 className="min-h-[40px] px-5 py-2 rounded-full bg-primary-600 hover:bg-primary-700 disabled:bg-[#EFE7DA] disabled:text-muted disabled:cursor-not-allowed text-white text-xs font-medium transition-colors inline-flex items-center justify-center gap-1.5 cursor-pointer"
               >
                 {isProcessing && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                 <span>
-                  {isAtCapacity
-                    ? acceptDisabledReason || "Capacity reached"
+                  {acceptDisabled
+                    ? acceptDisabledReason || "Accepting paused"
                     : "Accept mentorship"}
                 </span>
               </button>

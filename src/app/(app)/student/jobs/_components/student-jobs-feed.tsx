@@ -59,7 +59,6 @@ export function StudentJobsFeed({
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
 
-  // View & Filter states
   const [activeTab, setActiveTab] = useState<StudentJobsTab>("all");
   const [showFilters, setShowFilters] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
@@ -70,7 +69,6 @@ export function StudentJobsFeed({
   const [selectedTechs, setSelectedTechs] = useState<string[]>([]);
   const [sortBy, setSortBy] = useState<SortOption>("newest");
 
-  // Detail & Referral Modal state
   const [activeJob, setActiveJob] = useState<StudentJobFeedItem | null>(null);
   const [referralModalJob, setReferralModalJob] = useState<StudentJobFeedItem | null>(null);
   const [referralNote, setReferralNote] = useState("");

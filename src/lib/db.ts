@@ -1,9 +1,6 @@
 import mongoose from "mongoose";
+import { MongoClient } from "mongodb";
 
-/**
- * Shape of the global mongoose connection cache.
- * Prevents multiple connections during hot-reload in development.
- */
 interface MongooseCache {
   conn: typeof mongoose | null;
   promise: Promise<typeof mongoose> | null;
@@ -88,13 +85,6 @@ export function toPlainDatabaseError(error: unknown): Error {
   return error instanceof Error ? error : new Error(String(error));
 }
 
-/**
- * Establishes (or reuses) a cached Mongoose connection to MongoDB.
- * Uses global caching to survive Next.js hot-module reloads without leaking connections.
- *
- * @returns The connected Mongoose instance.
- * @throws {Error} If MONGODB_URI is missing from environment variables.
- */
 export async function connectDB(): Promise<typeof mongoose> {
   const uri = process.env.MONGODB_URI;
   if (!uri) {
@@ -128,13 +118,16 @@ export async function connectDB(): Promise<typeof mongoose> {
   if (!cached.promise) {
     const parsedTimeout = Number(process.env.MONGODB_SERVER_SELECTION_TIMEOUT_MS);
     const serverSelectionTimeoutMS =
-      Number.isFinite(parsedTimeout) && parsedTimeout >= 1000 ? parsedTimeout : 12000;
+      Number.isFinite(parsedTimeout) && parsedTimeout >= 1000
+        ? Math.min(parsedTimeout, 10000)
+        : 5000;
 
     const opts: mongoose.ConnectOptions = {
       bufferCommands: false,
       dbName: process.env.MONGODB_DB || "alumni_network",
-      maxPoolSize: 25,
-      minPoolSize: process.env.NODE_ENV === "production" ? 5 : 1,
+      autoIndex: process.env.NODE_ENV !== "production",
+      maxPoolSize: 10,
+      minPoolSize: 0,
       serverSelectionTimeoutMS,
       connectTimeoutMS: 10000,
       socketTimeoutMS: 30000,
@@ -186,9 +179,6 @@ export async function connectDB(): Promise<typeof mongoose> {
   return cached.conn;
 }
 
-/**
- * Checks if the connected MongoDB instance is a replica set or mongos capable of multi-document transactions.
- */
 export async function isReplicaSet(): Promise<boolean> {
   if (cached.isReplSetCached !== null && cached.isReplSetCached !== undefined) {
     return cached.isReplSetCached;
@@ -205,12 +195,6 @@ export async function isReplicaSet(): Promise<boolean> {
   }
 }
 
-/**
- * Safely starts a Mongoose transaction if supported by the connected MongoDB cluster (Replica Set / mongos).
- * Returns null if running against a standalone MongoDB instance without replica set support.
- *
- * @returns A started ClientSession with an active transaction, or null for standalone instances.
- */
 export async function startSafeTransaction(): Promise<mongoose.ClientSession | null> {
   await connectDB();
   const repl = await isReplicaSet();
@@ -223,3 +207,35 @@ export async function startSafeTransaction(): Promise<mongoose.ClientSession | n
 }
 
 export default connectDB;
+
+const globalForMongo = globalThis as typeof globalThis & {
+  __almaMongoClient?: MongoClient;
+};
+
+function getMongoDb(): ReturnType<MongoClient["db"]> {
+  if (!globalForMongo.__almaMongoClient) {
+    const uri = process.env.MONGODB_URI;
+    if (!uri) throw new Error("Missing environment variable: MONGODB_URI");
+    const parsedTimeout = Number(process.env.MONGODB_SERVER_SELECTION_TIMEOUT_MS);
+    const serverSelectionTimeoutMS =
+      Number.isFinite(parsedTimeout) && parsedTimeout >= 1000 ? parsedTimeout : 12000;
+    globalForMongo.__almaMongoClient = new MongoClient(uri, {
+      maxPoolSize: 10,
+      minPoolSize: 0,
+      serverSelectionTimeoutMS,
+      connectTimeoutMS: 10000,
+      socketTimeoutMS: 30000,
+      maxIdleTimeMS: 60000,
+      ...(uri.startsWith("mongodb+srv://") ? { family: 4 } : {}),
+    });
+  }
+  return globalForMongo.__almaMongoClient.db(process.env.MONGODB_DB || "alumni_network");
+}
+
+export const db = new Proxy({} as ReturnType<MongoClient["db"]>, {
+  get(_target, prop) {
+    const targetDb = getMongoDb();
+    const value = Reflect.get(targetDb, prop, targetDb);
+    return typeof value === "function" ? value.bind(targetDb) : value;
+  },
+});

@@ -42,7 +42,6 @@ export function MentorMenteesView({
   const router = useRouter();
   const chatDrawer = useChatDrawer();
   const [menteesList, setMenteesList] = useState(initialMentees);
-  // Modal states
   const [selectedMenteeForProfile, setSelectedMenteeForProfile] =
     useState<ActiveMenteeItem | null>(null);
   const [selectedMenteeForTask, setSelectedMenteeForTask] =

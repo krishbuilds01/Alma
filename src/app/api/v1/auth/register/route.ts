@@ -20,7 +20,7 @@ import { shouldUseSecureCookies } from "@/lib/token-verify";
 import { syncMentorProfileToMlService } from "@/lib/recommendation/sync";
 import { checkOriginIfPresent, rateLimit } from "@/lib/auth-security";
 import { MAX_MENTEES_PER_MENTOR } from "@/lib/config";
-import { getCached } from "@/lib/redis";
+import { getCached, invalidateCache } from "@/lib/redis";
 import { Institution } from "@/lib/models/Institution";
 import { getSafeRequestId, logApiException } from "@/lib/api-error-logging";
 
@@ -41,7 +41,6 @@ const registerSchema = z.object({
   fullName: z.string().trim().optional(),
   name: z.string().trim().optional(),
   institutionId: z.string().trim().optional(),
-  // Student fields
   careerInterests: z.string().trim().optional(),
   rolesExploring: z.string().trim().optional(),
   industriesCurious: z.string().trim().optional(),
@@ -49,8 +48,8 @@ const registerSchema = z.object({
   skillsToDevelop: z.array(z.string()).optional(),
   major: z.string().trim().optional(),
   graduationYear: z.union([z.string(), z.number()]).optional(),
-  // Alumni fields
   institutionalId: z.string().trim().optional(),
+  degree: z.string().trim().optional(),
   currentRole: z.string().trim().optional(),
   company: z.string().trim().optional(),
   jobTitle: z.string().trim().optional(),
@@ -125,6 +124,7 @@ export async function POST(request: Request) {
       major,
       graduationYear,
       institutionalId,
+      degree,
       currentRole,
       company,
       jobTitle,
@@ -148,6 +148,12 @@ export async function POST(request: Request) {
     }
 
     if (role === "alumni") {
+      if (!institutionalId?.trim()) {
+        return NextResponse.json({ error: "Institutional ID is required for alumni registration." }, { status: 400 });
+      }
+      if (graduationYear === undefined || graduationYear === "") {
+        return NextResponse.json({ error: "Graduation year is required for alumni registration." }, { status: 400 });
+      }
       if (!faceCaptureFile || faceCaptureFile.size === 0) {
         return NextResponse.json(
           { error: "Live camera face capture is required for alumni registration." },
@@ -180,15 +186,14 @@ export async function POST(request: Request) {
     }
 
     const rawGradYear =
-      graduationYear !== undefined && graduationYear !== ""
-        ? Number(graduationYear)
-        : role === "student"
-        ? new Date().getFullYear() + 2
-        : new Date().getFullYear();
-    if (!Number.isFinite(rawGradYear) || rawGradYear < 1950 || rawGradYear > 2100) {
+      graduationYear !== undefined && graduationYear !== "" ? Number(graduationYear) : undefined;
+    if (
+      rawGradYear !== undefined &&
+      (!Number.isInteger(rawGradYear) || rawGradYear < 1950 || rawGradYear > 2100)
+    ) {
       return NextResponse.json({ error: "Invalid graduation year provided" }, { status: 400 });
     }
-    const parsedGradYear = Math.floor(rawGradYear);
+    const parsedGradYear = rawGradYear;
 
     const resolvedName =
       fullName?.trim() ||
@@ -213,13 +218,12 @@ export async function POST(request: Request) {
     if (existingUser) {
       return NextResponse.json(
         { error: "User already exists with this email address" },
-        { status: 400 }
+        { status: 409 }
       );
     }
 
     const hashedPassword = await bcrypt.hash(password, 10);
 
-    // Prepare role-specific profile payloads
     let studentProfilePayload: Record<string, unknown> | undefined = undefined;
     let mentorProfilePayload: Record<string, unknown> | undefined = undefined;
 
@@ -250,7 +254,7 @@ export async function POST(request: Request) {
       studentProfilePayload = {
         bio: careerInterests ? `Exploring ${careerInterests}` : "",
         major: parsedMajor,
-        graduationYear: parsedGradYear,
+        ...(parsedGradYear !== undefined ? { graduationYear: parsedGradYear } : {}),
         targetIndustries: parsedTargetIndustries,
         skillsToDevelop: parsedSkillsToDevelop,
         skills: parsedSkillsToDevelop,
@@ -318,8 +322,8 @@ export async function POST(request: Request) {
     });
 
     const userId = String(user._id);
+    await invalidateCache(`auth:email-verified:${normalizedEmail}`);
 
-    // Create standalone documents in matching collections
     if (role === "student" && studentProfilePayload) {
       await StudentProfile.findOneAndUpdate(
         { userId: user._id },
@@ -327,7 +331,6 @@ export async function POST(request: Request) {
         { upsert: true }
       );
 
-      // Seed 3 interactive real starter tasks in MongoDB for the new student
       await Action.insertMany([
         {
           studentId: user._id,
@@ -370,7 +373,6 @@ export async function POST(request: Request) {
         { upsert: true }
       );
 
-      // Enforce Invariant 1: Ensure mentor capacity document exists (acceptingRequests is false until verified!)
       const maxLimit = MAX_MENTEES_PER_MENTOR;
       await MentorCapacity.findOneAndUpdate(
         { mentorId: user._id },
@@ -385,13 +387,10 @@ export async function POST(request: Request) {
         { upsert: true }
       );
 
-      // Persist initial mentor profile & embedding in SQLite store (never computed at search time)
       void syncMentorProfileToMlService(userId);
 
-      // Process uploaded documents and create VerificationRequest
       const docIds: string[] = [];
 
-      // Helper function to upload file safely
       const processUpload = async (
         file: File,
         docType: "institutional_id_proof" | "additional_document" | "live_face_capture"
@@ -411,7 +410,6 @@ export async function POST(request: Request) {
             if (buffer.byteLength > 2 * 1024 * 1024) {
               throw new Error("Verification file upload failed and exceeds local fallback size");
             }
-            // Safe bounded fallback data-URI if Cloudinary is not configured or offline
             const mimeType = file.type || "application/pdf";
             fileUrl = `data:${mimeType};base64,${buffer.toString("base64")}`;
             objectKey = `doc_${Date.now()}_${file.name.replace(/[^a-zA-Z0-9_-]/g, "_")}`;
@@ -452,21 +450,18 @@ export async function POST(request: Request) {
         if (faceDocId) docIds.push(faceDocId);
       }
 
-      const resolvedIdentifier = institutionalId?.trim() || `LPU-ALUM-${parsedGradYear}-${Date.now().toString().slice(-4)}`;
-
       const verifReq = await VerificationRequest.create({
         institutionId: resolvedInstitution,
         alumnusId: user._id,
         userId: user._id,
-        institutionalIdentifier: resolvedIdentifier,
+        institutionalIdentifier: institutionalId!.trim(),
         graduationYear: parsedGradYear,
-        degree: currentRole?.trim() || jobTitle?.trim() || "Alumni Mentor",
+        ...(degree?.trim() ? { degree: degree.trim() } : {}),
         status: "pending",
         submittedAt: new Date(),
         documents: docIds,
       });
 
-      // Link verificationRequestId to documents
       if (docIds.length > 0) {
         await VerificationDocument.updateMany(
           { _id: { $in: docIds } },
@@ -499,7 +494,7 @@ export async function POST(request: Request) {
     );
 
     const secureCookie = shouldUseSecureCookies(request);
-    const SESSION_MAX_AGE = 7 * 24 * 60 * 60; // 7 days (604,800 seconds)
+    const SESSION_MAX_AGE = 7 * 24 * 60 * 60;
 
     response.cookies.set("access_token", accessToken, {
       httpOnly: true,
@@ -519,6 +514,12 @@ export async function POST(request: Request) {
 
     return response;
   } catch (error) {
+    if ((error as { code?: number })?.code === 11000) {
+      return NextResponse.json(
+        { error: "User already exists with this email address" },
+        { status: 409 }
+      );
+    }
     await logApiException(error, { route: "/api/v1/auth/register", method: "POST", requestId, statusCode: isDatabaseUnavailableError(error) ? 503 : 500 });
     if (isDatabaseUnavailableError(error)) {
       return NextResponse.json(

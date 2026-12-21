@@ -39,6 +39,7 @@ export const GET = withRouteLatency("/api/v1/mentors/discovery", "GET", async (r
         isVerified: true,
         verificationStatus: "verified",
         isDeleted: { $ne: true },
+        isSuspended: { $ne: true },
         institutionId,
         _id: { $ne: studentUserId },
       })
@@ -58,11 +59,7 @@ export const GET = withRouteLatency("/api/v1/mentors/discovery", "GET", async (r
 
     const [standaloneProfiles, capacityRecords] = await Promise.all([
       MentorProfile.find({ userId: { $in: mentorIds }, isVerified: { $ne: false } }).lean(),
-      MentorCapacity.find({
-        mentorId: { $in: mentorIds },
-        acceptingRequests: { $ne: false },
-        status: { $ne: "paused" },
-      }).lean(),
+      MentorCapacity.find({ mentorId: { $in: mentorIds } }).lean(),
     ]);
 
     const profileMap = new Map(standaloneProfiles.map((p) => [String(p.userId), p]));
@@ -82,7 +79,14 @@ export const GET = withRouteLatency("/api/v1/mentors/discovery", "GET", async (r
         (standalone?.availability as MentorProfileMatchInput["availability"]) ||
         (embedded.availability as MentorProfileMatchInput["availability"]) ||
         "open";
-      if (availability === "stopped" || availability === "waitlist") {
+      if (
+        availability === "stopped" ||
+        availability === "waitlist" ||
+        standalone?.availability === "stopped" ||
+        standalone?.availability === "waitlist" ||
+        embedded.availability === "stopped" ||
+        embedded.availability === "waitlist"
+      ) {
         return [];
       }
 

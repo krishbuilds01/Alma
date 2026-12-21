@@ -36,13 +36,6 @@ export interface RetrievalOutput {
   mlServiceAvailable: boolean;
 }
 
-/**
- * Stage 2: Hybrid Retrieval.
- *
- * Uses the Python FastAPI + BAAI/bge-small-en-v1.5 ONNX service (and SQLite
- * persistent mentor embeddings) to compute raw cosine similarities in [-1, 1]
- * alongside canonical skill overlap and Jaccard coverage.
- */
 export async function retrieveCandidates(
   mentee: MenteeGoalInput,
   eligibleMentors: MentorCandidate[],
@@ -92,11 +85,13 @@ export async function retrieveCandidates(
     }
   } else {
     try {
-      await syncMentorsWithMlService(eligibleMentors);
       const searchParams = {
         query: menteeDoc,
         topK: Math.max(1, Math.min(500, Math.max(poolSize, eligibleMentors.length))),
-        institutionId: mentee.institutionId,
+        institutionId:
+          !mentee.institutionId || mentee.institutionId === "Lovely Professional University"
+            ? "INST-001"
+            : mentee.institutionId,
         studentId: mentee.studentId,
         excludeMentorIds: options.excludeMentorIds,
         candidateExternalIds: eligibleMentors.map((m) => m.mentorId),
@@ -139,12 +134,15 @@ export async function retrieveCandidates(
         await syncMentorsWithMlService(missingMentors, { force: true });
         searchRes = await searchMentorsViaMlService(searchParams);
         recordScores(searchRes);
+      } else {
+        // Refresh changed profiles for next time without blocking discovery.
+        void syncMentorsWithMlService(eligibleMentors).catch(() => {});
       }
     } catch (err) {
       mlServiceAvailable = false;
       clearMlSyncCache();
       console.warn(
-        `[Recommendation] FastAPI BGE service unavailable at ${getMlServiceUrl()} (start with 'pnpm dev' or 'pnpm dev:ml'); proceeding with structured skill/profile signals only: ${formatMlError(err)}`
+        `[Recommendation] ML service unavailable at ${getMlServiceUrl() || "unconfigured"}; proceeding with structured skill/profile signals only: ${formatMlError(err)}`
       );
     }
   }

@@ -11,8 +11,10 @@ import {
   StudentProfile,
 } from "@/lib/models/User";
 import {
+  VerificationDocument,
   VerificationRequest,
 } from "@/lib/models/Verification";
+import { AuthRefreshToken } from "@/lib/models/Auth";
 import {
   Mentorship,
   MentorCapacity,
@@ -28,14 +30,12 @@ import { isMentorRole, isStudentRole } from "@/lib/token-verify";
 import {
   classifyOfficerError,
   getOfficerContext,
+  getTenantInstitutionFilter,
   getTenantInstitutionIds,
   getTenantUserFilter,
   type OfficerActionErrorCode,
 } from "@/lib/officer-context";
-import {
-  generateStrongTemporaryPassword,
-  validatePasswordStrength,
-} from "@/lib/admin-context";
+import { validatePasswordStrength } from "@/lib/admin-context";
 import { writeSystemLog } from "@/lib/models/SystemLog";
 import { getMentorImpactStats } from "@/lib/utils/mentor-stats";
 import {
@@ -59,9 +59,6 @@ import {
 import { invalidateMentorDirectoryCache } from "@/lib/dal";
 import { syncMentorProfileToMlService } from "@/lib/recommendation/sync";
 
-// ----------------------------------------------------------------------------
-// 1. DASHBOARD OVERVIEW DATA
-// ----------------------------------------------------------------------------
 export type OfficerDashboardSuccess = {
   success: true;
   officer: {
@@ -135,7 +132,6 @@ export async function getOfficerDashboardData(): Promise<OfficerDashboardResult>
   try {
     const { officerId, officerName, role, institutionId } = await getOfficerContext();
 
-    // 0. Upstash Redis Cache Check
     const cacheKey = `officer:dashboard:${institutionId}`;
     const cachedData = await getCached<OfficerDashboardSuccess>(cacheKey);
     if (
@@ -157,7 +153,6 @@ export async function getOfficerDashboardData(): Promise<OfficerDashboardResult>
       };
     }
 
-    // 1. Fetch institution metadata & scoped user IDs
     const tenantIds = getTenantInstitutionIds(institutionId);
     const [institution, scopedUsers] = await Promise.all([
       Institution.findOne({ code: institutionId }).lean(),
@@ -168,7 +163,6 @@ export async function getOfficerDashboardData(): Promise<OfficerDashboardResult>
     const institutionName = institution?.name || DEFAULT_INSTITUTION_NAME;
     const scopedUserIds = scopedUsers.map((u) => u._id);
 
-    // 2. Metrics aggregation
     const [
       pendingVerificationsCount,
       verifiedAlumniCount,
@@ -236,7 +230,6 @@ export async function getOfficerDashboardData(): Promise<OfficerDashboardResult>
       ]),
     ]);
 
-    // 3. Compute overall mentor capacity saturation
     let totalCapacity = 0;
     let totalActiveMentees = 0;
     for (const cap of capacities) {
@@ -245,7 +238,6 @@ export async function getOfficerDashboardData(): Promise<OfficerDashboardResult>
     }
     const saturationRate = totalCapacity > 0 ? Math.round((totalActiveMentees / totalCapacity) * 100) : 0;
 
-    // 4. Transform verifications (Strict Invariant 2: Contact Details Shielded)
     const recentVerifications = recentVerificationsRaw.map((v) => {
       const u = v.userId as unknown as { name?: string; _id: mongoose.Types.ObjectId } | null;
       return {
@@ -261,7 +253,6 @@ export async function getOfficerDashboardData(): Promise<OfficerDashboardResult>
       };
     });
 
-    // 5. Transform mentorships with momentum calculation
     const now = Date.now();
 
     const recentPairings = await Promise.all(
@@ -315,7 +306,6 @@ export async function getOfficerDashboardData(): Promise<OfficerDashboardResult>
       })
     );
 
-    // 6. Compute Diagrammatic Distributions for Visual Reports (Parallelized Batch)
     const allActiveMentorships = await Mentorship.find({
       mentorId: { $in: scopedUserIds },
       status: "active",
@@ -484,9 +474,6 @@ export async function getOfficerDashboardData(): Promise<OfficerDashboardResult>
   }
 }
 
-// ----------------------------------------------------------------------------
-// 2. VERIFICATION QUEUE & DECISIONS (Module M1)
-// ----------------------------------------------------------------------------
 export async function getVerificationRequests(
   filter: "all" | "pending" | "verified" | "rejected" = "pending"
 ) {
@@ -494,7 +481,7 @@ export async function getVerificationRequests(
     const { institutionId } = await getOfficerContext();
 
     const query: Record<string, unknown> = {
-      institutionId: { $in: getTenantInstitutionIds(institutionId) },
+      ...getTenantInstitutionFilter(institutionId),
     };
     if (filter !== "all") {
       query.status = filter;
@@ -602,6 +589,31 @@ export async function decideVerification(
       return { success: false, error: "A rejection reason is mandatory when declining a verification request." };
     }
 
+    if (decision === "verified") {
+      const pending = await VerificationRequest.findOne({
+        _id: requestId,
+        ...getTenantInstitutionFilter(institutionId),
+        status: "pending",
+      })
+        .select("documents")
+        .lean();
+      if (pending) {
+        const docIds = Array.isArray(pending.documents) ? pending.documents : [];
+        const docCount = await VerificationDocument.countDocuments({
+          $or: [
+            { _id: { $in: docIds } },
+            { verificationRequestId: new mongoose.Types.ObjectId(requestId) },
+          ],
+        });
+        if (docCount === 0) {
+          return {
+            success: false,
+            error: "Cannot approve: no verification documents on file for this request.",
+          };
+        }
+      }
+    }
+
     const updateFields: Record<string, unknown> = {
       status: decision,
       decidedAt: new Date(),
@@ -614,7 +626,7 @@ export async function decideVerification(
     const verificationReq = await VerificationRequest.findOneAndUpdate(
       {
         _id: requestId,
-        institutionId: { $in: getTenantInstitutionIds(institutionId) },
+        ...getTenantInstitutionFilter(institutionId),
         status: "pending",
       },
       { $set: updateFields },
@@ -624,7 +636,7 @@ export async function decideVerification(
     if (!verificationReq) {
       const existingReq = await VerificationRequest.findOne({
         _id: requestId,
-        institutionId: { $in: getTenantInstitutionIds(institutionId) },
+        ...getTenantInstitutionFilter(institutionId),
       })
         .select("status")
         .lean();
@@ -640,6 +652,7 @@ export async function decideVerification(
         $set: {
           verificationStatus: "verified",
           isVerified: true,
+          "mentorProfile.isVerified": true,
         },
       });
 
@@ -674,12 +687,27 @@ export async function decideVerification(
         { upsert: true }
       );
     } else if (decision === "rejected") {
-      await User.findByIdAndUpdate(verificationReq.userId, {
-        $set: {
-          verificationStatus: "rejected",
-          isVerified: false,
-        },
-      });
+      await Promise.all([
+        User.findByIdAndUpdate(verificationReq.userId, {
+          $set: {
+            verificationStatus: "rejected",
+            isVerified: false,
+            "mentorProfile.isVerified": false,
+          },
+        }),
+        AlumniProfile.findOneAndUpdate(
+          { userId: verificationReq.userId },
+          { $set: { isVerified: false }, $unset: { verifiedAt: 1 } }
+        ),
+        MentorProfile.findOneAndUpdate(
+          { userId: verificationReq.userId },
+          { $set: { isVerified: false }, $unset: { verifiedAt: 1 } }
+        ),
+        MentorCapacity.findOneAndUpdate(
+          { mentorId: verificationReq.userId },
+          { $set: { acceptingRequests: false, status: "paused" } }
+        ),
+      ]);
     }
 
     // Sync verification status and persistent embedding state
@@ -805,9 +833,6 @@ export async function decideVerification(
   }
 }
 
-// ----------------------------------------------------------------------------
-// 3. MOMENTUM & INACTIVITY WATCHDOG (Module M8)
-// ----------------------------------------------------------------------------
 export async function getMomentumPairings() {
   try {
     const { institutionId } = await getOfficerContext();
@@ -1053,9 +1078,6 @@ export async function nudgeMentorship(mentorshipId: string) {
   }
 }
 
-// ----------------------------------------------------------------------------
-// 4. MENTOR CAPACITY WATCHDOG (Module M2)
-// ----------------------------------------------------------------------------
 export async function getMentorCapacitiesData() {
   try {
     const { institutionId } = await getOfficerContext();
@@ -1070,16 +1092,19 @@ export async function getMentorCapacitiesData() {
       .populate("mentorId", "name role createdAt avatarUrl mentorProfile")
       .lean();
 
-    // Invariant 2: Contact Details Shielded (strictly no email or phone returned)
-    const mentors = await Promise.all(
-      capacities.map(async (c) => {
+    const profileDocs = await AlumniProfile.find({
+      userId: { $in: capacities.map((c) => String((c.mentorId as { _id?: unknown })?._id || c.mentorId)) },
+    }).lean();
+    const profileByUserId = new Map(profileDocs.map((doc) => [String(doc.userId), doc]));
+
+    const mentors = capacities.map((c) => {
         const u = c.mentorId as unknown as {
           name?: string;
           _id: mongoose.Types.ObjectId;
           avatarUrl?: string;
           mentorProfile?: { avatarUrl?: string };
         } | null;
-        const profile = await AlumniProfile.findOne({ userId: c.mentorId }).lean();
+        const profile = profileByUserId.get(String(u?._id || c.mentorId));
 
         const active = c.activeMentees || 0;
         const max = c.maxMentees || 0;
@@ -1119,8 +1144,7 @@ export async function getMentorCapacitiesData() {
             pauseSource === "officer" && c.pausedAt ? c.pausedAt.toISOString() : undefined,
           pausedByName: pauseSource === "officer" ? c.pausedByName || undefined : undefined,
         };
-      })
-    );
+      });
 
     return { success: true, mentors };
   } catch (error) {
@@ -1440,9 +1464,6 @@ export async function toggleMentorAcceptance(
   }
 }
 
-// ----------------------------------------------------------------------------
-// 5. REPORTS & AUDIT TRAIL (Module M10)
-// ----------------------------------------------------------------------------
 export async function getAuditReportsData() {
   try {
     const { institutionId } = await getOfficerContext();
@@ -1546,21 +1567,35 @@ export async function getAuditReportsData() {
   }
 }
 
-// ----------------------------------------------------------------------------
-// 6. OFFICER PROFILE & PASSWORD MANAGEMENT
-// ----------------------------------------------------------------------------
-export async function updateOfficerPassword(newPassword: string) {
+export async function updateOfficerPassword(currentPassword: string, newPassword: string) {
   try {
     const { officerId, institutionId, role } = await getOfficerContext();
 
-    if (!newPassword || newPassword.length < 8) {
-      return { success: false, error: "Password must be at least 8 characters long." };
+    if (!currentPassword) {
+      return { success: false, error: "Current password is required." };
+    }
+    const strengthError = validatePasswordStrength(newPassword || "");
+    if (strengthError) {
+      return { success: false, error: strengthError };
+    }
+    if (currentPassword === newPassword) {
+      return { success: false, error: "New password must be different from your current password." };
     }
 
-    const hashedPassword = await bcrypt.hash(newPassword, 10);
-    await User.findByIdAndUpdate(officerId, {
-      $set: { password: hashedPassword },
-    });
+    const officer = await User.findById(officerId).select("+password");
+    if (!officer || !officer.password) {
+      return { success: false, error: "Officer account unavailable." };
+    }
+    if (!(await bcrypt.compare(currentPassword, officer.password))) {
+      return { success: false, error: "Current password is incorrect." };
+    }
+
+    officer.password = await bcrypt.hash(newPassword, 12);
+    await officer.save();
+    await AuthRefreshToken.updateMany(
+      { userId: officer._id, revokedAt: null },
+      { $set: { revokedAt: new Date() } }
+    );
 
     await AuditLog.create({
       institutionId,
@@ -1618,6 +1653,10 @@ export async function completeForcedOfficerPasswordChange(input: {
     officer.password = await bcrypt.hash(input.newPassword, 12);
     officer.mustChangePassword = false;
     await officer.save();
+    await AuthRefreshToken.updateMany(
+      { userId: officer._id, revokedAt: null },
+      { $set: { revokedAt: new Date() } }
+    );
 
     await Promise.all([
       AuditLog.create({
@@ -1653,57 +1692,6 @@ export async function completeForcedOfficerPasswordChange(input: {
   }
 }
 
-// Legacy admin-assisted officer provisioning helper (kept aligned with strong password & mustChangePassword)
-export async function createOfficerAccount(input: {
-  email: string;
-  name: string;
-  password?: string;
-  institutionId?: string;
-}) {
-  try {
-    const { role, institutionId: currentInstId } = await getOfficerContext();
-
-    // Legacy fallback guard: officer provisioning now lives strictly in System Admin (/admin/officers)
-    const normalizedRole = role.toLowerCase();
-    if (normalizedRole !== "administrator" && normalizedRole !== "admin") {
-      return { success: false, error: "Only platform administrators can create new officer accounts." };
-    }
-
-    const email = input.email.trim().toLowerCase();
-    const rawPassword = input.password || generateStrongTemporaryPassword(14);
-    const targetInst = input.institutionId || currentInstId;
-
-    const existing = await User.findOne({ email });
-    if (existing) {
-      return { success: false, error: "An account with this email address already exists." };
-    }
-
-    const hashedPassword = await bcrypt.hash(rawPassword, 12);
-    const newOfficer = await User.create({
-      email,
-      name: input.name.trim(),
-      password: hashedPassword,
-      role: "alumni_relations_officer",
-      institutionId: targetInst,
-      mustChangePassword: true,
-      twoFactorEnabled: false,
-    });
-
-    return {
-      success: true,
-      message: `Officer account created for ${email}.`,
-      officerId: String(newOfficer._id),
-    };
-  } catch (error) {
-    console.error("Failed to create officer account:", error);
-    return { success: false, error: error instanceof Error ? error.message : "Error creating officer account." };
-  }
-}
-
-
-// ----------------------------------------------------------------------------
-// 7. OFFICER PROFILE & INSTITUTION SETTINGS
-// ----------------------------------------------------------------------------
 export async function getOfficerProfileData() {
   try {
     const { officerId, institutionId, role } = await getOfficerContext();
@@ -1997,10 +1985,6 @@ export type OfficerParticipantProfileResult =
       errorCode?: OfficerActionErrorCode;
     };
 
-/**
- * Fetches full profile dossier for either a student mentee or alumni mentor
- * for Alumni Relations Officer inspection (e.g. clicking names in Momentum).
- */
 export async function getOfficerParticipantProfile(input: {
   userId: string;
   roleType: "student" | "mentor";

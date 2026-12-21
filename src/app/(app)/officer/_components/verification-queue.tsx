@@ -49,7 +49,6 @@ export function VerificationQueue({ initialRequests }: VerificationQueueProps) {
   const [filter, setFilter] = useState<"all" | "pending" | "verified" | "rejected">("pending");
   const [selectedDocReq, setSelectedDocReq] = useState<VerificationRequestItem | null>(null);
 
-  // Reject Modal State
   const [rejectModalReq, setRejectModalReq] = useState<VerificationRequestItem | null>(null);
   const [selectedReason, setSelectedReason] = useState(REJECTION_REASONS[0]);
   const [customReason, setCustomReason] = useState("");

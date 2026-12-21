@@ -26,16 +26,13 @@ import {
 
 export const runtime = "nodejs";
 
-/**
- * Helper to fetch and map all verified mentors into sanitized MentorCandidate[] domain format.
- * Never exposes email, phone, or physical address (Invariant 2).
- */
 async function loadMentorCandidates(institutionId?: string): Promise<MentorCandidate[]> {
   const verifiedUsers = await User.find({
     role: { $in: ["alumni", "alumni_mentor"] },
     isVerified: true,
     verificationStatus: "verified",
     isDeleted: { $ne: true },
+    isSuspended: { $ne: true },
     ...(institutionId ? { institutionId } : {}),
   })
     .select("_id name mentorProfile institutionId")
@@ -52,7 +49,7 @@ async function loadMentorCandidates(institutionId?: string): Promise<MentorCandi
   const profileMap = new Map(standaloneProfiles.map((p) => [String(p.userId), p]));
   const capacityMap = new Map(capacityRecords.map((c) => [String(c.mentorId), c]));
 
-  return verifiedUsers.map((u) => {
+  return verifiedUsers.flatMap((u) => {
     const userIdStr = String(u._id);
     const standalone = profileMap.get(userIdStr) as Record<string, unknown> | undefined;
     const embedded = (u.mentorProfile || {}) as Record<string, unknown>;
@@ -77,12 +74,22 @@ async function loadMentorCandidates(institutionId?: string): Promise<MentorCandi
       (embedded.topicsCanMentor as string[]) ||
       expTags;
 
+    if (
+      capacity?.acceptingRequests === false ||
+      capacity?.status === "paused" ||
+      standalone?.availability === "stopped" ||
+      standalone?.availability === "waitlist" ||
+      embedded.availability === "stopped" ||
+      embedded.availability === "waitlist"
+    ) {
+      return [];
+    }
     const rawMeetingPref = (standalone?.meetingPreference || embedded.meetingPreference || "remote") as MentorCandidate["meetingPreference"];
     const rawAvailability = (embedded?.availability || standalone?.availability || "open") as MentorCandidate["availability"];
     const rawSchedule = (standalone?.availabilitySchedule || embedded.availabilitySchedule || []) as IAvailabilitySlot[];
     const rawReliability = (standalone?.reliabilityStats || embedded.reliabilityStats) as MentorCandidate["reliabilityStats"];
 
-    return {
+    return [{
       mentorId: userIdStr,
       name: (u.name as string) || "Alumni Mentor",
       institutionId: (u.institutionId as string) || "INST-001",
@@ -125,14 +132,10 @@ async function loadMentorCandidates(institutionId?: string): Promise<MentorCandi
         (embedded?.reviewCount as number | undefined) ??
         0,
       expertiseTags: expTags,
-    };
+    }];
   });
 }
 
-/**
- * POST /api/v1/mentorships/recommendations
- * Creates a request-centric mentorship goal and returns explainable BGE recommendations.
- */
 export async function POST(request: Request) {
   try {
     if (!checkOriginIfPresent(request)) {
@@ -288,10 +291,6 @@ export async function POST(request: Request) {
   }
 }
 
-/**
- * GET /api/v1/mentorships/recommendations?requestId=...
- * Retrieves recommendations for an existing mentorship goal request.
- */
 export async function GET(request: Request) {
   try {
     await connectDB();

@@ -97,7 +97,6 @@ export function StudentProfileEditor({
   const [data, setData] = useState<StudentProfileData>(initialData);
   const [isPending, startTransition] = useTransition();
 
-  // Modal / Inline Edit States
   const [editingBio, setEditingBio] = useState(false);
   const [bioInput, setBioInput] = useState(data.bio || "");
 

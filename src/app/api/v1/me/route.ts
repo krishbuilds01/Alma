@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getUserById, verifyAccess } from "@/lib/app-tokens";
-import { clearResponseAuthCookies, shouldUseSecureCookies } from "@/lib/token-verify";
+import { shouldUseSecureCookies } from "@/lib/token-verify";
 import { csrfToken } from "@/lib/auth-security";
 import { isDatabaseUnavailableError } from "@/lib/db";
 import { withRouteLatency } from "@/lib/latency";
@@ -18,9 +18,7 @@ export const GET = withRouteLatency("/api/v1/me", "GET", async (request: Request
       if (token) {
         await recordAuthEvent({ kind: "session_access_rejected", requestId, method: "access_token" });
       }
-      const res = NextResponse.json({ error: "Authentication required" }, { status: 401 });
-      clearResponseAuthCookies(res, request);
-      return res;
+      return NextResponse.json({ error: "Authentication required" }, { status: 401 });
     }
     const user = await getUserById(payload.sub);
     if (
@@ -35,9 +33,7 @@ export const GET = withRouteLatency("/api/v1/me", "GET", async (request: Request
         method: "access_token",
         reason: "account_unavailable",
       });
-      const res = NextResponse.json({ error: "Authentication required" }, { status: 401 });
-      clearResponseAuthCookies(res, request);
-      return res;
+      return NextResponse.json({ error: "Authentication required" }, { status: 401 });
     }
     const response = NextResponse.json({
       id: String(user._id),

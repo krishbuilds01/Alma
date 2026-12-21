@@ -17,6 +17,7 @@ import { isAdminRole, isMentorRole, isOfficerRole, isStudentRole } from "@/lib/t
 import {
   classifyOfficerError,
   getOfficerContext,
+  getTenantInstitutionFilter,
   getTenantInstitutionIds,
   getTenantUserFilter,
   type OfficerActionErrorCode,
@@ -73,10 +74,6 @@ export type GovernanceDirectoryResult =
       errorCode?: OfficerActionErrorCode;
     };
 
-/**
- * Loads the institutional Mentee and Mentor directory sets for the Governance Hub,
- * automatically purging any accounts whose 7-day notice period has elapsed.
- */
 export async function getGovernanceDirectoryData(): Promise<GovernanceDirectoryResult> {
   try {
     const { institutionId } = await getOfficerContext();
@@ -226,10 +223,6 @@ export async function getGovernanceDirectoryData(): Promise<GovernanceDirectoryR
   }
 }
 
-/**
- * Initiates a 7-day account termination notice with a mandatory officer reason
- * and dispatches a branded Resend notification email to the user.
- */
 export async function initiateAccountTermination(input: {
   userId: string;
   reason: string;
@@ -423,9 +416,6 @@ export async function initiateAccountTermination(input: {
   }
 }
 
-/**
- * Revokes an active 7-day termination notice and restores normal account access.
- */
 export async function revokeAccountTermination(input: {
   userId: string;
 }): Promise<{ success: boolean; message?: string; error?: string }> {
@@ -581,10 +571,6 @@ export async function revokeAccountTermination(input: {
   }
 }
 
-/**
- * Allows a blocked mentor or mentee within their 7-day notice period to submit
- * a one-time formal appeal / grievance against scheduled account termination.
- */
 export async function submitOneTimeTerminationAppeal(
   appealText: string
 ): Promise<{
@@ -655,7 +641,7 @@ export async function submitOneTimeTerminationAppeal(
 
     if (!existingOpenTerminationGrievance) {
       await Grievance.create({
-        institutionId: session.institutionId || "INST-001",
+        institutionId: session.institutionId || "",
         reporterId: new mongoose.Types.ObjectId(session.userId),
         reporterName: session.name,
         reporterRole,
@@ -676,7 +662,7 @@ export async function submitOneTimeTerminationAppeal(
     }
 
     await AuditLog.create({
-      institutionId: session.institutionId || "INST-001",
+      institutionId: session.institutionId || "",
       actorId: new mongoose.Types.ObjectId(session.userId),
       actorRole: session.role,
       action: "TERMINATION_APPEAL_SUBMITTED",
@@ -713,9 +699,7 @@ export async function submitOneTimeTerminationAppeal(
   }
 }
 
-// ============================================================================
 // OFFICER IN-APP BROADCASTS (Alumni Only / Mentees Only / Both)
-// ============================================================================
 
 export interface OfficerBroadcastItem {
   id: string;
@@ -757,9 +741,6 @@ function serializeOfficerBroadcast(
   };
 }
 
-/**
- * Lists institutional officer broadcasts for the Governance Hub manager.
- */
 export async function getOfficerBroadcastsForOfficer(): Promise<{
   success: boolean;
   broadcasts?: OfficerBroadcastItem[];
@@ -767,9 +748,8 @@ export async function getOfficerBroadcastsForOfficer(): Promise<{
 }> {
   try {
     const { institutionId } = await getOfficerContext();
-    const tenantIds = getTenantInstitutionIds(institutionId);
     const docs = await OfficerBroadcast.find({
-      institutionId: { $in: tenantIds },
+      ...getTenantInstitutionFilter(institutionId),
       isDeleted: { $ne: true },
     })
       .sort({ createdAt: -1 })
@@ -790,10 +770,6 @@ export async function getOfficerBroadcastsForOfficer(): Promise<{
   }
 }
 
-/**
- * Publishes an in-app institutional broadcast targeted to Alumni only,
- * Mentees only, or Both. Dispatched purely in-app (no bulk email).
- */
 export async function createOfficerBroadcast(input: {
   targetAudience: OfficerBroadcastAudience;
   title: string;
@@ -876,9 +852,6 @@ export async function createOfficerBroadcast(input: {
   }
 }
 
-/**
- * Soft-deletes an officer institutional broadcast.
- */
 export async function deleteOfficerBroadcast(
   broadcastId: string
 ): Promise<{ success: boolean; error?: string }> {
@@ -888,11 +861,10 @@ export async function deleteOfficerBroadcast(
       return { success: false, error: "Invalid broadcast identifier." };
     }
 
-    const tenantIds = getTenantInstitutionIds(institutionId);
     const updated = await OfficerBroadcast.findOneAndUpdate(
       {
         _id: new mongoose.Types.ObjectId(broadcastId),
-        institutionId: { $in: tenantIds },
+        ...getTenantInstitutionFilter(institutionId),
         isDeleted: { $ne: true },
       },
       { $set: { isDeleted: true } },
@@ -944,7 +916,14 @@ function buildRecipientBroadcastScopeFilter(session: {
   const allowedAudiences: OfficerBroadcastAudience[] = isMentor
     ? ["alumni", "both"]
     : ["mentees", "both"];
-  const tenantIds = getTenantInstitutionIds(session.institutionId || "INST-001");
+  if (!session.institutionId?.trim()) {
+    return null;
+  }
+  const tenantIds = getTenantInstitutionIds(
+    session.institutionId === "Lovely Professional University"
+      ? "INST-001"
+      : session.institutionId
+  );
 
   return {
     institutionId: { $in: tenantIds },
@@ -953,19 +932,17 @@ function buildRecipientBroadcastScopeFilter(session: {
   };
 }
 
-/**
- * Returns institutional officer broadcasts targeted to the current mentor or mentee.
- */
 export async function getOfficerBroadcastsForRecipient(options?: {
   unreadOnly?: boolean;
 }): Promise<{
   success: boolean;
   broadcasts: OfficerBroadcastItem[];
+  error?: string;
 }> {
   try {
     const session = await verifySessionUser();
     if (!session) {
-      return { success: false, broadcasts: [] };
+      return { success: false, broadcasts: [], error: "Authentication required." };
     }
 
     const baseFilter = buildRecipientBroadcastScopeFilter(session);
@@ -1012,14 +989,14 @@ export async function getOfficerBroadcastsForRecipient(options?: {
     };
   } catch (error) {
     console.error("Failed to load institutional broadcasts:", error);
-    return { success: false, broadcasts: [] };
+    return {
+      success: false,
+      broadcasts: [],
+      error: error instanceof Error ? error.message : "Error loading broadcasts.",
+    };
   }
 }
 
-/**
- * Permanently marks the given officer broadcast announcements as read for the
- * authenticated student or mentor so they no longer pop up on dashboard visits.
- */
 export async function markOfficerBroadcastsRead(
   broadcastIds: string[]
 ): Promise<{ success: boolean; error?: string }> {
@@ -1077,9 +1054,7 @@ export async function markOfficerBroadcastsRead(
   }
 }
 
-// ============================================================================
 // FORMAL GRIEVANCES (1 Active Ticket at a Time, 1 Initial + 2 Replies Limit)
-// ============================================================================
 
 const MAX_USER_MESSAGES_PER_GRIEVANCE = 3;
 
@@ -1171,9 +1146,6 @@ function serializeGrievance(doc: {
   };
 }
 
-/**
- * Loads formal grievances for the authenticated student or alumni mentor.
- */
 export async function getMyGrievances(): Promise<{
   success: boolean;
   activeGrievance: GrievanceTicketItem | null;
@@ -1313,7 +1285,7 @@ export async function createFormalGrievance(input: {
     const reporterRole = isMentor ? "mentor" : "student";
     const now = new Date();
     const doc = await Grievance.create({
-      institutionId: session.institutionId || "INST-001",
+      institutionId: session.institutionId || "",
       reporterId: reporterObjectId,
       reporterName: session.name,
       reporterRole,
@@ -1333,7 +1305,7 @@ export async function createFormalGrievance(input: {
     });
 
     await AuditLog.create({
-      institutionId: session.institutionId || "INST-001",
+      institutionId: session.institutionId || "",
       actorId: reporterObjectId,
       actorRole: session.role,
       action: "FORMAL_GRIEVANCE_SUBMITTED",
@@ -1367,10 +1339,6 @@ export async function createFormalGrievance(input: {
   }
 }
 
-/**
- * Adds a limited follow-up reply (up to 2 follow-ups after initial submission)
- * from the reporting student or mentor onto their unresolved grievance.
- */
 export async function replyToMyGrievance(input: {
   grievanceId: string;
   body: string;
@@ -1472,9 +1440,6 @@ export async function replyToMyGrievance(input: {
   }
 }
 
-/**
- * Loads all institutional formal grievances for Officer Governance Hub review.
- */
 export async function getOfficerGrievances(): Promise<{
   success: boolean;
   grievances?: GrievanceTicketItem[];
@@ -1482,9 +1447,8 @@ export async function getOfficerGrievances(): Promise<{
 }> {
   try {
     const { institutionId } = await getOfficerContext();
-    const tenantIds = getTenantInstitutionIds(institutionId);
     const docs = await Grievance.find({
-      institutionId: { $in: tenantIds },
+      ...getTenantInstitutionFilter(institutionId),
     })
       .sort({ updatedAt: -1 })
       .limit(80)
@@ -1512,9 +1476,6 @@ export async function getOfficerGrievances(): Promise<{
   }
 }
 
-/**
- * Appends an official officer response onto an unresolved grievance thread.
- */
 export async function replyToGrievanceAsOfficer(input: {
   grievanceId: string;
   body: string;
@@ -1538,12 +1499,11 @@ export async function replyToGrievanceAsOfficer(input: {
       };
     }
 
-    const tenantIds = getTenantInstitutionIds(institutionId);
     const now = new Date();
     const updated = await Grievance.findOneAndUpdate(
       {
         _id: new mongoose.Types.ObjectId(input.grievanceId),
-        institutionId: { $in: tenantIds },
+        ...getTenantInstitutionFilter(institutionId),
         status: { $ne: "resolved" },
       },
       {
@@ -1602,10 +1562,6 @@ export async function replyToGrievanceAsOfficer(input: {
   }
 }
 
-/**
- * Marks an institutional grievance as resolved, unlocking the user's quota
- * to submit a future formal grievance if needed.
- */
 export async function resolveGrievanceAsOfficer(input: {
   grievanceId: string;
   resolutionNote?: string;
@@ -1632,12 +1588,11 @@ export async function resolveGrievanceAsOfficer(input: {
       };
     }
 
-    const tenantIds = getTenantInstitutionIds(institutionId);
     const now = new Date();
     const updated = await Grievance.findOneAndUpdate(
       {
         _id: new mongoose.Types.ObjectId(input.grievanceId),
-        institutionId: { $in: tenantIds },
+        ...getTenantInstitutionFilter(institutionId),
         status: { $ne: "resolved" },
       },
       {

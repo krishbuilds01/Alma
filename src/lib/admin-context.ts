@@ -43,7 +43,9 @@ export async function getAdminContext() {
   }
 
   await connectDB();
-  const user = await User.findById(payload.sub).lean();
+  const user = await User.findById(payload.sub)
+    .select("name email role institutionId isDeleted isSuspended twoFactorEnabled")
+    .lean();
   if (!user || user.isDeleted === true) {
     throw new Error("User record not found.");
   }
@@ -61,7 +63,7 @@ export async function getAdminContext() {
     adminName: user.name || "Platform Administrator",
     adminEmail: user.email,
     role: user.role,
-    institutionId: user.institutionId || "INST-001",
+    institutionId: user.institutionId || "",
     twoFactorEnabled: Boolean(user.twoFactorEnabled),
   };
 }
@@ -72,10 +74,6 @@ const DIGIT_CHARS = "23456789";
 const SYMBOL_CHARS = "!@#$%&*?";
 const ALL_CHARS = UPPER_CHARS + LOWER_CHARS + DIGIT_CHARS + SYMBOL_CHARS;
 
-/**
- * Generates a cryptographically random 14-character temporary password
- * containing uppercase, lowercase, digits, and safe special symbols.
- */
 export function generateStrongTemporaryPassword(length = 14): string {
   const safeLength = Math.max(12, length);
   const chars: string[] = [
@@ -100,9 +98,6 @@ export function generateStrongTemporaryPassword(length = 14): string {
   return chars.join("");
 }
 
-/**
- * Enforces baseline password complexity for admin and forced-rotation officer passwords.
- */
 export function validatePasswordStrength(password: string): string | null {
   if (!password || password.length < 8) {
     return "Password must be at least 8 characters long.";

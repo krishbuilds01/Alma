@@ -1,3 +1,4 @@
+import { createHash, randomUUID } from "crypto";
 import { Redis } from "@upstash/redis";
 import {
   UPSTASH_REDIS_REST_URL,
@@ -10,10 +11,8 @@ import {
   REDIS_MENTOR_LOCK_RETRY_DELAY_MS,
 } from "@/lib/config";
 
-// Maximum time in milliseconds to wait for any Upstash Redis HTTP round-trip (fail fast to local fallback)
 const REDIS_NETWORK_TIMEOUT_MS = Number(process.env.REDIS_NETWORK_TIMEOUT_MS) || 1200;
 
-// Circuit Breaker: if Redis fails consecutively, stop calling it for 5 minutes
 const CIRCUIT_BREAKER_RESET_MS = 300_000;
 
 interface MemoryCacheEntry {
@@ -46,7 +45,6 @@ const redisState: GlobalRedisFallbackState =
 function isCircuitOpen(): boolean {
   if (redisState.circuitOpenUntil === 0) return false;
   if (Date.now() > redisState.circuitOpenUntil) {
-    // Half-open: allow a single test probe
     redisState.circuitOpenUntil = 0;
     return false;
   }
@@ -70,9 +68,6 @@ function recordFailure(err?: unknown): void {
   }
 }
 
-/**
- * Executes a Redis promise with an absolute timeout to prevent DNS/network hangs.
- */
 async function withTimeout<T>(promise: Promise<T>, timeoutMs = REDIS_NETWORK_TIMEOUT_MS): Promise<T> {
   let timer: NodeJS.Timeout | undefined;
   const timeoutPromise = new Promise<never>((_, reject) => {
@@ -92,10 +87,6 @@ async function withTimeout<T>(promise: Promise<T>, timeoutMs = REDIS_NETWORK_TIM
     if (timer) clearTimeout(timer);
   }
 }
-
-// ---------------------------------------------------------------------------
-// IN-MEMORY FALLBACK CACHE (Sub-millisecond local store when Redis is unavailable)
-// ---------------------------------------------------------------------------
 
 const memoryStore = redisState.memoryStore;
 const memoryRateLimits = redisState.memoryRateLimits;
@@ -124,17 +115,8 @@ function pruneExpiredLocks() {
       memoryLocks.delete(key);
     }
   }
-  while (memoryLocks.size >= MAX_MEMORY_MAP_ENTRIES) {
-    const oldest = memoryLocks.keys().next().value;
-    if (oldest === undefined) break;
-    memoryLocks.delete(oldest);
-  }
 }
 
-/**
- * Singleton Upstash Redis client.
- * Returns null if credentials are empty or improperly formatted.
- */
 function createRedisClient(): Redis | null {
   const url = UPSTASH_REDIS_REST_URL?.trim();
   const token = UPSTASH_REDIS_REST_TOKEN?.trim();
@@ -156,18 +138,10 @@ function createRedisClient(): Redis | null {
 
 export const redis = createRedisClient();
 
-/**
- * Checks if Upstash Redis client is configured and operational.
- */
 export function isRedisAvailable(): boolean {
   return redis !== null && !isCircuitOpen();
 }
 
-/**
- * Safely fetches a cached JSON object.
- * Prefers distributed Redis when available to avoid cross-instance stale reads;
- * falls back to local in-memory cache only when Redis is unconfigured, circuit-open, or failing.
- */
 export async function getCached<T>(key: string): Promise<T | null> {
   if (redis && !isCircuitOpen()) {
     try {
@@ -188,9 +162,6 @@ export async function getCached<T>(key: string): Promise<T | null> {
   return null;
 }
 
-/**
- * Safely stores a JSON-serializable item in Redis with an optional TTL (in seconds).
- */
 export async function setCached<T>(
   key: string,
   value: T,
@@ -219,9 +190,6 @@ export async function setCached<T>(
   return true;
 }
 
-/**
- * Safely invalidates one or more cache keys.
- */
 export async function invalidateCache(...keys: string[]): Promise<void> {
   for (const k of keys) {
     memoryStore.delete(k);
@@ -230,15 +198,11 @@ export async function invalidateCache(...keys: string[]): Promise<void> {
   if (!redis || isCircuitOpen() || keys.length === 0) return;
 
   try {
-    await withTimeout(Promise.all(keys.map((k) => redis.del(k))));
+    await withTimeout(redis.del(...keys));
   } catch {
     // In-memory already deleted; remote failures are handled by circuit breaker.
   }
 }
-
-// ---------------------------------------------------------------------------
-// EPHEMERAL OTP MANAGEMENT
-// ---------------------------------------------------------------------------
 
 export interface StoredOtpData {
   otp: string;
@@ -258,9 +222,6 @@ function getOtpKey(email: string, purpose = "register"): string {
   return `otp:${purpose}:${email.toLowerCase().trim()}`;
 }
 
-/**
- * Stores an ephemeral OTP in Upstash (or in-memory) with automated TTL expiration.
- */
 export async function storeRedisOtp(
   email: string,
   otp: string,
@@ -269,7 +230,7 @@ export async function storeRedisOtp(
 ): Promise<boolean> {
   const key = getOtpKey(email, purpose);
   const payload: StoredOtpData = {
-    otp: otp.trim(),
+    otp: createHash("sha256").update(otp.trim()).digest("hex"),
     attempts: 0,
     createdAt: Date.now(),
   };
@@ -282,12 +243,8 @@ export async function storeRedisOtp(
   }
 
   try {
-    await withTimeout(
-      Promise.all([
-        redis.set(key, payload, { ex: ttlSeconds }),
-        redis.del(`${key}:attempts`, `${key}:used`),
-      ])
-    );
+    await withTimeout(redis.del(`${key}:attempts`, `${key}:used`));
+    await withTimeout(redis.set(key, payload, { ex: ttlSeconds }));
     if (memoryStore.size >= MAX_MEMORY_MAP_ENTRIES) {
       cleanExpiredMemoryStore();
     }
@@ -301,10 +258,6 @@ export async function storeRedisOtp(
   }
 }
 
-/**
- * Verifies an ephemeral OTP against Redis (atomically guarding attempts and single use)
- * or in-memory fallback when Redis is unavailable.
- */
 export async function verifyRedisOtp(
   email: string,
   otp: string,
@@ -341,19 +294,32 @@ export async function verifyRedisOtp(
     return { valid: false, reason: "expired" };
   }
 
-  if (data.otp !== otp.trim()) {
-    let attempts = (data.attempts || 0) + 1;
-
-    if (redis && !isCircuitOpen() && !redisErrored) {
-      try {
-        attempts = await withTimeout(
-          redis.eval(RATE_LIMIT_LUA_SCRIPT, [attemptsKey], [String(REDIS_OTP_TTL_SECONDS)])
-        ) as number;
-      } catch {
-        // Fall through using local count
-      }
+  // Claim an attempt before comparing so parallel guesses cannot beat the cap.
+  let attempts = (data.attempts || 0) + 1;
+  if (redis && !isCircuitOpen() && !redisErrored) {
+    try {
+      attempts = (await withTimeout(
+        redis.eval(RATE_LIMIT_LUA_SCRIPT, [attemptsKey], [String(REDIS_OTP_TTL_SECONDS)])
+      )) as number;
+    } catch {
+      return { valid: false, reason: "expired" };
     }
+  }
+  if (attempts > 5) {
+    memoryStore.delete(key);
+    if (redis && !isCircuitOpen()) {
+      try { await withTimeout(redis.del(key, attemptsKey)); } catch {}
+    }
+    return { valid: false, reason: "too_many_attempts" };
+  }
+  data = { ...data, attempts };
+  if (memoryExpiresAt > Date.now()) {
+    memoryStore.set(key, { value: data, expiresAt: memoryExpiresAt });
+  }
 
+  const given = createHash("sha256").update(otp.trim()).digest("hex");
+  // Accept a legacy plaintext record once; new records store only the hash.
+  if (data.otp !== given && data.otp !== otp.trim()) {
     if (attempts >= 5) {
       memoryStore.delete(key);
       if (redis && !isCircuitOpen()) {
@@ -361,36 +327,16 @@ export async function verifyRedisOtp(
       }
       return { valid: false, reason: "too_many_attempts" };
     }
-
-    const updated = { ...data, attempts };
-    const nextExpiresAt = memoryExpiresAt > Date.now() ? memoryExpiresAt : Date.now() + 300_000;
-    memoryStore.set(key, { value: updated, expiresAt: nextExpiresAt });
-
-    if (redis && !isCircuitOpen() && !redisErrored) {
-      try {
-        const remainingTtl = await withTimeout(redis.ttl(key));
-        const ttl = remainingTtl > 0 ? remainingTtl : 60;
-        await withTimeout(redis.set(key, updated, { ex: ttl }));
-      } catch {}
-    }
-
-    return {
-      valid: false,
-      reason: "invalid",
-      attemptsRemaining: Math.max(0, 5 - attempts),
-    };
+    return { valid: false, reason: "invalid", attemptsRemaining: Math.max(0, 5 - attempts) };
   }
 
-  // Code matched! Claim single-use atomically if Redis is online
   if (redis && !isCircuitOpen() && !redisErrored) {
     try {
       const claimed = await withTimeout(redis.set(usedKey, "1", { nx: true, ex: 60 }));
-      if (claimed !== "OK") {
-        return { valid: false, reason: "expired" };
-      }
+      if (claimed !== "OK") return { valid: false, reason: "expired" };
       await withTimeout(redis.del(key, attemptsKey));
     } catch {
-      // Best-effort cleanup
+      return { valid: false, reason: "expired" };
     }
   }
 
@@ -398,9 +344,6 @@ export async function verifyRedisOtp(
   return { valid: true };
 }
 
-/**
- * Deletes an active OTP key.
- */
 export async function deleteRedisOtp(
   email: string,
   purpose = "register"
@@ -420,10 +363,6 @@ if current == 1 or redis.call("ttl", KEYS[1]) == -1 then
 end
 return current
 `;
-
-// ---------------------------------------------------------------------------
-// SUB-MILLISECOND RATE LIMITING
-// ---------------------------------------------------------------------------
 
 export async function checkRedisRateLimit(
   key: string,
@@ -457,10 +396,6 @@ export async function resetRedisRateLimit(key: string): Promise<void> {
   } catch {}
 }
 
-// ---------------------------------------------------------------------------
-// DISTRIBUTED MENTOR LOCK
-// ---------------------------------------------------------------------------
-
 function getMentorLockKey(mentorId: string): string {
   return `lock:mentor:request:${mentorId.trim()}`;
 }
@@ -485,15 +420,14 @@ export async function acquireMentorLock(
   options: AcquireMentorLockOptions = {}
 ): Promise<string | null> {
   const lockKey = getMentorLockKey(mentorId);
-  const lockToken = `${requesterId}:${Date.now()}:${Math.random().toString(36).substring(2, 9)}`;
-  const ttlSeconds = options.ttlSeconds ?? REDIS_MENTOR_LOCK_TTL_SECONDS;
+  const lockToken = `${requesterId}:${randomUUID()}`;
+  const ttlSeconds = Math.max(options.ttlSeconds ?? REDIS_MENTOR_LOCK_TTL_SECONDS, 15);
   const now = Date.now();
 
   // Single-node fallback ONLY when Redis is unconfigured or circuit-breaker is open
   if (!redis || isCircuitOpen()) {
-    if (memoryLocks.size >= MAX_MEMORY_MAP_ENTRIES) {
-      pruneExpiredLocks();
-    }
+    pruneExpiredLocks();
+    if (memoryLocks.size >= MAX_MEMORY_MAP_ENTRIES) return null;
     const activeLock = memoryLocks.get(lockKey);
     if (activeLock && activeLock.expiresAt > now) {
       return null;
@@ -549,6 +483,6 @@ export async function releaseMentorLock(
     const result = await withTimeout(redis.eval(RELEASE_LOCK_LUA_SCRIPT, [lockKey], [lockToken]));
     return result === 1;
   } catch {
-    return true;
+    return false;
   }
 }

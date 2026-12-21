@@ -18,10 +18,6 @@ export interface OverlapValidationResult {
   reason?: string;
 }
 
-/**
- * Parses time strings such as "4:30 PM", "16:30", "4:30 PM - 5:15 PM IST"
- * and returns start Date and calculated end Date based on durationMinutes.
- */
 export function calculateSessionInterval(
   dateInput: Date | string,
   timeString: string,
@@ -34,7 +30,6 @@ export function calculateSessionInterval(
   let minutes = 0;
 
   if (timeString) {
-    // Extract first time pattern (e.g. "4:30 PM" or "16:30" or "09:00")
     const match12 = timeString.match(/(\d{1,2}):(\d{2})\s*(AM|PM)?/i);
     if (match12) {
       let h = parseInt(match12[1], 10);
@@ -51,11 +46,9 @@ export function calculateSessionInterval(
     }
   }
 
-  // Construct start date
   const start = new Date(baseDate);
   start.setHours(hours, minutes, 0, 0);
 
-  // Calculate end date based on finite positive durationMinutes
   const safeDuration = Number.isFinite(durationMinutes) ? Math.max(durationMinutes, 15) : 45;
   const durationMs = safeDuration * 60 * 1000;
   const end = new Date(start.getTime() + durationMs);
@@ -63,13 +56,6 @@ export function calculateSessionInterval(
   return { start, end };
 }
 
-/**
- * Step 1: Session Mechanics & Overlap Validation Utility
- *
- * Queries existing sessions and blocks creation if a new session's
- * calculated time block overlaps with an existing scheduled session
- * for either the mentor or the mentee.
- */
 export async function checkSessionOverlap(params: {
   mentorId: string;
   menteeId?: string | null;
@@ -100,7 +86,6 @@ export async function checkSessionOverlap(params: {
         }
       : calculateSessionInterval(params.date, params.time, safeDuration);
 
-  // Look for sessions on the same calendar day (+- 1 day buffer for timezones)
   const dayStart = new Date(newStart);
   dayStart.setHours(0, 0, 0, 0);
   dayStart.setDate(dayStart.getDate() - 1);
@@ -137,7 +122,6 @@ export async function checkSessionOverlap(params: {
       existingDuration
     );
 
-    // Overlap condition: startA < endB && startB < endA
     if (newStart < existEnd && existStart < newEnd) {
       return {
         hasOverlap: true,

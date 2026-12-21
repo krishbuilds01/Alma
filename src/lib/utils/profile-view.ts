@@ -110,15 +110,12 @@ export function mapStudentProfileViewData({
 
   return {
     studentId,
-    name: name || "Student Mentee",
+    name: name || "",
     avatarUrl: (st.avatarUrl as string) || (emb.avatarUrl as string | undefined),
     bannerUrl: (st.bannerUrl as string) || (emb.bannerUrl as string | undefined),
     bio: (st.bio as string) ?? (emb.bio as string) ?? "",
-    major: (st.major as string) ?? (emb.major as string) ?? "Computer Science",
-    graduationYear:
-      (st.graduationYear as number) ??
-      (emb.graduationYear as number) ??
-      new Date().getFullYear() + 2,
+    major: (st.major as string) ?? (emb.major as string) ?? undefined,
+    graduationYear: (st.graduationYear as number) ?? (emb.graduationYear as number) ?? undefined,
     cgpa: (st.cgpa as number) ?? (emb.cgpa as number) ?? undefined,
     totalPoints: (st.totalPoints as number) ?? (emb.totalPoints as number) ?? 0,
     skills: (st.skills as string[]) || (emb.skills as string[]) || [],
@@ -170,25 +167,24 @@ export function mapMentorProfileViewData({
   const st = standalone || {};
   const emb = embedded || {};
 
-  const maxMentees = capacityDoc?.maxMentees ?? (st.totalMentees as number) ?? 3;
+  const maxMentees = capacityDoc?.maxMentees ?? 0;
   const activeMentees = capacityDoc?.activeMentees ?? 0;
   const remainingSpots = Math.max(0, maxMentees - activeMentees);
 
-  const expertiseTags = (st.expertiseTags as string[]) ||
-    (emb.expertiseTags as string[]) || ["Software Engineering", "Career Strategy"];
+  const expertiseTags =
+    (st.expertiseTags as string[]) || (emb.expertiseTags as string[]) || [];
 
   interface RawSkill {
     name?: string;
     endorsements?: number;
   }
   const rawSkills = (st.skills as RawSkill[]) || (emb.skills as RawSkill[]) || [];
-  const skills =
-    rawSkills.length > 0
-      ? rawSkills.map((s) => ({
-          name: String(s.name || ""),
-          endorsements: Number(s.endorsements || 1),
-        }))
-      : expertiseTags.map((tag) => ({ name: tag, endorsements: 5 }));
+  const skills = rawSkills
+    .filter((s) => s.name)
+    .map((s) => ({
+      name: String(s.name),
+      endorsements: Number(s.endorsements || 0),
+    }));
 
   interface RawMentorshipArea {
     title?: string;
@@ -199,25 +195,13 @@ export function mapMentorProfileViewData({
     (st.mentorshipAreas as RawMentorshipArea[]) ||
     (emb.mentorshipAreas as RawMentorshipArea[]) ||
     [];
-  const mentorshipAreas =
-    rawAreas.length > 0
-      ? rawAreas.map((a) => ({
-          title: String(a.title || ""),
-          description: a.description ? String(a.description) : undefined,
-          icon: a.icon ? String(a.icon) : undefined,
-        }))
-      : [
-          {
-            title: "Career Navigation & Industry Transitions",
-            description:
-              "Guidance on resumes, interview preparation, and negotiating entry-level and junior roles.",
-          },
-          {
-            title: "Technical Mentorship & Code Quality",
-            description:
-              "Architectural advice, code reviews, and scaling applications to production grade.",
-          },
-        ];
+  const mentorshipAreas = rawAreas
+    .filter((a) => a.title)
+    .map((a) => ({
+      title: String(a.title),
+      description: a.description ? String(a.description) : undefined,
+      icon: a.icon ? String(a.icon) : undefined,
+    }));
 
   interface RawExperience {
     role?: string;
@@ -269,44 +253,44 @@ export function mapMentorProfileViewData({
     link: w.link ? String(w.link) : undefined,
   }));
 
-  const jobTitle =
-    (st.jobTitle as string) || (emb.jobTitle as string) || "Senior Engineer";
-  const company =
-    (st.company as string) || (emb.company as string) || "Alumni Organization";
-  const industry = (st.industry as string) || (emb.industry as string) || "Technology";
+  const jobTitle = (st.jobTitle as string) || (emb.jobTitle as string) || "";
+  const company = (st.company as string) || (emb.company as string) || "";
+  const industry = (st.industry as string) || (emb.industry as string) || "";
 
   return {
     mentorId,
-    name: name || "Alumni Mentor",
+    name: name || "",
     avatarUrl: (st.avatarUrl as string) || (emb.avatarUrl as string | undefined),
     bannerUrl: (st.bannerUrl as string) || (emb.bannerUrl as string | undefined),
     headline:
-      (st.headline as string) || (emb.headline as string) || `${jobTitle} at ${company}`,
+      (st.headline as string) ||
+      (emb.headline as string) ||
+      (jobTitle && company ? `${jobTitle} at ${company}` : jobTitle || company || undefined),
     company,
     jobTitle,
     industry,
-    department: (st.department as string) || "Computer Science",
-    graduationYear: (st.graduationYear as number) || 2020,
-    bio:
-      (st.bio as string) ||
-      (emb.bio as string) ||
-      "Dedicated alumni mentor passionate about helping students navigate technical careers, system architecture, and professional growth.",
+    department: (st.department as string) || (emb.department as string) || undefined,
+    graduationYear:
+      (st.graduationYear as number) || (emb.graduationYear as number) || undefined,
+    bio: (st.bio as string) || (emb.bio as string) || "",
     availability:
-      (st.availability as "open" | "waitlist") ||
-      (emb.availability as "open" | "waitlist") ||
-      "open",
+      (st.availability as string) === "open" || (emb.availability as string) === "open"
+        ? "open"
+        : "waitlist",
     expertiseTags,
     skills,
     mentorshipAreas,
     experience,
     featuredWork,
-    capacity: {
-      maxMentees,
-      activeMentees,
-      remainingSpots,
-      status: capacityDoc?.status || (remainingSpots > 0 ? "available" : "at_capacity"),
-      acceptingRequests: capacityDoc?.acceptingRequests ?? remainingSpots > 0,
-    },
+    capacity: capacityDoc
+      ? {
+          maxMentees,
+          activeMentees,
+          remainingSpots,
+          status: capacityDoc.status || (remainingSpots > 0 ? "available" : "at_capacity"),
+          acceptingRequests: capacityDoc.acceptingRequests ?? remainingSpots > 0,
+        }
+      : undefined,
     totalMentees: impactStats.totalMentees,
     sessionsCompleted: impactStats.sessionsCompleted,
   };

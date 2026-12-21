@@ -1,5 +1,5 @@
 import mongoose from "mongoose";
-import { connectDB } from "@/lib/db";
+import { connectDB, isDatabaseUnavailableError, toPlainDatabaseError } from "@/lib/db";
 import { MAX_MENTEES_PER_MENTOR } from "@/lib/config";
 import {
   Session,
@@ -586,7 +586,7 @@ export async function loadMentorWorkspaceData(
           : new Date().toISOString(),
         time: s.time,
         durationMinutes: s.durationMinutes || 45,
-        location: s.location || "https://meet.alma.edu/session",
+        location: s.location || "",
         status: s.status || "scheduled",
         isCohort,
         attachedNote,
@@ -787,6 +787,7 @@ export async function loadMentorWorkspaceData(
       });
     }
   } catch (err) {
+    if (isDatabaseUnavailableError(err)) throw toPlainDatabaseError(err);
     console.error("Error loading unified mentor workspace data:", err);
   }
 

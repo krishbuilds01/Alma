@@ -12,11 +12,6 @@ import { logApiRequestException } from "@/lib/api-error-logging";
 
 export const dynamic = "force-dynamic";
 
-/**
- * PATCH /api/sessions/[id]/cancel
- * Cancels a scheduled session and frees up its time slots for rebooking.
- * Only the mentor who scheduled the session can cancel it.
- */
 export async function PATCH(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
@@ -56,7 +51,6 @@ export async function PATCH(
       return NextResponse.json({ error: "Session not found" }, { status: 404 });
     }
 
-    // Authorization: Only the creator mentor can cancel
     if (String(session.mentorId) !== dbAuth.userId) {
       return NextResponse.json(
         { error: "Forbidden: Only the mentor who scheduled this session can cancel it" },
@@ -72,20 +66,18 @@ export async function PATCH(
     }
 
     if (session.status === "cancelled") {
+      await MentorSessionSlot.deleteMany({ sessionId: session._id });
       return NextResponse.json(
         { success: true, message: "Session is already cancelled" },
         { status: 200 }
       );
     }
 
-    // 1. Mark session cancelled
     session.status = "cancelled";
     await session.save();
 
-    // 2. Free up 5-minute slots so mentor can book another session during this time
     await MentorSessionSlot.deleteMany({ sessionId: session._id });
 
-    // 3. Synchronize any mirrored legacy Session document matching the exact scheduled time window
     if (session.meetingLink) {
       const sessionStart =
         session.startTime instanceof Date

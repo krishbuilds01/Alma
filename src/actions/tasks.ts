@@ -32,15 +32,6 @@ export interface ToggleActionResponse {
   totalPoints?: number;
 }
 
-/**
- * Step 2: Task Completion Server Action
- *
- * Toggles completion status of an Action sub-task.
- * Enforces idempotent point calculation:
- * - If isComplete is true and task is mentor-assigned, uses a Mongoose transaction to
- *   set completedAt: new Date() (UTC) and $inc: { totalPoints: 20 } on the student's profile.
- * - Prevents point subtraction or re-addition if toggled repeatedly via pointsAwarded flag.
- */
 export async function toggleActionCompletion(
   actionId: string,
   isComplete: boolean
@@ -59,97 +50,6 @@ export async function toggleActionCompletion(
     }
     const userId = callerSession.userId;
 
-    if (actionId.startsWith("demo-")) {
-      if (!isStudentRole(callerSession.role)) {
-        return { success: false, error: "Student authentication required to update demo tasks." };
-      }
-      let currentTotal = 0;
-      let pointsAwarded = 0;
-
-      if (userId) {
-        const title =
-          actionId === "demo-task-1"
-            ? "Complete Distributed Systems Architecture Document"
-            : actionId === "demo-task-2"
-            ? "Benchmark write-through vs read-through caching latency"
-            : "Review Raft leader election failure scenarios";
-        const isMentorAssigned = actionId !== "demo-task-3";
-
-        let dbAction = await Action.findOne({
-          studentId: userId,
-          title,
-        });
-
-        if (!dbAction) {
-          dbAction = await Action.create({
-            studentId: userId,
-            title,
-            dueDate: new Date(Date.now() + 86400000 * 2),
-            completed: isComplete,
-            completedAt: isComplete ? new Date() : undefined,
-            addedBy: isMentorAssigned ? "mentor" : "student",
-            pointsAwarded: isComplete && isMentorAssigned,
-            status: "active",
-          });
-          if (isComplete && isMentorAssigned) {
-            pointsAwarded = 20;
-            await Promise.all([
-              User.findByIdAndUpdate(userId, { $inc: { "studentProfile.totalPoints": 20 } }),
-              StudentProfile.findOneAndUpdate({ userId }, { $inc: { totalPoints: 20 } }),
-            ]);
-          }
-        } else {
-          dbAction.completed = isComplete;
-          dbAction.completedAt = isComplete ? new Date() : undefined;
-          if (isComplete && !dbAction.pointsAwarded) {
-            dbAction.pointsAwarded = true;
-            pointsAwarded = 20;
-            await Promise.all([
-              User.findByIdAndUpdate(userId, { $inc: { "studentProfile.totalPoints": 20 } }),
-              StudentProfile.findOneAndUpdate({ userId }, { $inc: { totalPoints: 20 } }, { upsert: true }),
-            ]);
-          } else if (!isComplete && dbAction.pointsAwarded) {
-            dbAction.pointsAwarded = false;
-            pointsAwarded = -20;
-            await Promise.all([
-              User.updateOne(
-                { _id: userId, "studentProfile.totalPoints": { $gte: 20 } },
-                { $inc: { "studentProfile.totalPoints": -20 } }
-              ),
-              StudentProfile.updateOne(
-                { userId, totalPoints: { $gte: 20 } },
-                { $inc: { totalPoints: -20 } }
-              ),
-            ]);
-          }
-          await dbAction.save();
-        }
-
-        const [u, sp] = await Promise.all([
-          User.findById(userId).lean(),
-          StudentProfile.findOne({ userId }).lean(),
-        ]);
-        currentTotal = sp?.totalPoints ?? u?.studentProfile?.totalPoints ?? 0;
-      } else {
-        return { success: false, error: "Authentication required to update tasks." };
-      }
-
-      await invalidateStudentAnalyticsCache(userId).catch(() => {});
-      revalidatePath("/student/dashboard");
-      revalidatePath("/dashboard");
-      revalidatePath("/analytics");
-      revalidatePath("/student/analytics");
-
-      return {
-        success: true,
-        message: isComplete
-          ? `Task completed! +20 points awarded.`
-          : `Task marked incomplete. 20 points deducted.`,
-        pointsAwardedThisToggle: pointsAwarded,
-        totalPoints: currentTotal,
-      };
-    }
-
     if (!userId) {
       return { success: false, error: "Authentication required to update tasks." };
     }
@@ -166,7 +66,6 @@ export async function toggleActionCompletion(
       return { success: false, error: "Task not found." };
     }
 
-    // Verify user owns or is assigned to this action
     const isStudentOwner = action.studentId && String(action.studentId) === userId;
     const isMentorOwner = action.mentorId && String(action.mentorId) === userId;
 
@@ -174,13 +73,23 @@ export async function toggleActionCompletion(
       if (session) { await session.abortTransaction(); session.endSession(); }
       return { success: false, error: "Forbidden: You are not authorized to update this task." };
     }
+    if (action.isDeleted || action.status === "archived") {
+      if (session) { await session.abortTransaction(); session.endSession(); }
+      return { success: false, error: "Task not found." };
+    }
+    if (action.studentId && !isStudentOwner) {
+      if (session) { await session.abortTransaction(); session.endSession(); }
+      return { success: false, error: "Only the student can complete this task." };
+    }
+    const pointsEligible = Boolean(
+      action.addedBy === "mentor" && action.mentorId && action.studentId
+    );
 
     let pointsAwardedThisToggle = 0;
 
-    if (isComplete) {
-      // Atomically claim the pointsAwarded flag when transitioning to completed (prevents double-award race)
+    if (isComplete && pointsEligible) {
       const claimedForPoints = await Action.findOneAndUpdate(
-        { _id: actionId, pointsAwarded: { $ne: true } },
+        { _id: actionId, pointsAwarded: { $ne: true }, isDeleted: { $ne: true } },
         { $set: { completed: true, completedAt: new Date(), pointsAwarded: true } },
         { new: true, ...(session ? { session } : {}) }
       );
@@ -207,10 +116,15 @@ export async function toggleActionCompletion(
           session ? { session } : {}
         );
       }
+    } else if (isComplete) {
+      await Action.updateOne(
+        { _id: actionId, isDeleted: { $ne: true } },
+        { $set: { completed: true, completedAt: new Date(), pointsAwarded: false } },
+        session ? { session } : {}
+      );
     } else {
-      // Atomically revert the pointsAwarded flag only once when uncompleting
       const releasedPoints = await Action.findOneAndUpdate(
-        { _id: actionId, pointsAwarded: true },
+        { _id: actionId, pointsAwarded: true, isDeleted: { $ne: true } },
         { $set: { completed: false, pointsAwarded: false }, $unset: { completedAt: 1 } },
         { new: true, ...(session ? { session } : {}) }
       );
@@ -245,7 +159,6 @@ export async function toggleActionCompletion(
       session = null;
     }
 
-    // Fetch updated points total for response
     let currentTotalPoints: number | undefined;
     if (action.studentId) {
       const [u, sp] = await Promise.all([
@@ -255,12 +168,10 @@ export async function toggleActionCompletion(
       currentTotalPoints = sp?.totalPoints ?? u?.studentProfile?.totalPoints;
     }
 
-    // Invalidate distributed analytics cache (non-fatal post-commit)
     if (action.studentId) {
       await invalidateStudentAnalyticsCache(String(action.studentId)).catch(() => {});
     }
 
-    // Revalidate affected views
     revalidatePath("/student/dashboard");
     revalidatePath("/student/mentorship");
     revalidatePath("/dashboard");
@@ -278,9 +189,9 @@ export async function toggleActionCompletion(
         : "Task marked as incomplete.",
       action: {
         id: String(action._id),
-        completed: action.completed,
-        completedAt: action.completedAt?.toISOString(),
-        pointsAwarded: action.pointsAwarded,
+        completed: isComplete,
+        completedAt: isComplete ? new Date().toISOString() : undefined,
+        pointsAwarded: isComplete ? pointsEligible : false,
       },
       pointsAwardedThisToggle,
       totalPoints: currentTotalPoints,
@@ -291,7 +202,6 @@ export async function toggleActionCompletion(
         await session.abortTransaction();
         session.endSession();
       } catch {
-        // Ignore
       }
     }
     console.error("toggleActionCompletion error:", error);
@@ -309,9 +219,6 @@ function parseDueDate(dueDateStr: string): Date {
   return new Date(dueDateStr);
 }
 
-/**
- * Creates a personal administrative task for mentor or sub-task for student.
- */
 export async function createTaskAction(data: {
   title: string;
   dueDate: string;
@@ -345,8 +252,8 @@ export async function createTaskAction(data: {
     if (!data.title?.trim()) {
       return { success: false, error: "Task title is required." };
     }
-    if (!data.dueDate) {
-      return { success: false, error: "Due date is mandatory." };
+    if (!data.dueDate || Number.isNaN(parseDueDate(data.dueDate).getTime())) {
+      return { success: false, error: "A valid due date is mandatory." };
     }
 
     const isCallerMentor = isMentorRole(callerSession.role);
@@ -361,7 +268,7 @@ export async function createTaskAction(data: {
     let resolvedAddedBy: "student" | "mentor";
 
     if (isCallerMentor) {
-      resolvedAddedBy = data.addedBy === "student" ? "student" : "mentor";
+      resolvedAddedBy = "mentor";
       resolvedMentorId = userId;
       if (data.studentId) {
         if (!mongoose.Types.ObjectId.isValid(data.studentId)) {
@@ -377,7 +284,10 @@ export async function createTaskAction(data: {
           return { success: false, error: "Forbidden: Student is not in your active mentorship cohort." };
         }
         resolvedStudentId = data.studentId;
-      } else if (data.linkedMenteeId && mongoose.Types.ObjectId.isValid(data.linkedMenteeId)) {
+      } else if (data.linkedMenteeId) {
+        if (!mongoose.Types.ObjectId.isValid(data.linkedMenteeId)) {
+          return { success: false, error: "Invalid mentee identifier." };
+        }
         const { Mentorship } = await import("@/lib/models/Mentorship");
         const hasPairing = await Mentorship.findOne({
           mentorId: new mongoose.Types.ObjectId(userId),
@@ -386,18 +296,39 @@ export async function createTaskAction(data: {
         })
           .populate("studentId", "name")
           .lean();
-        if (hasPairing) {
-          resolvedLinkedMenteeId = data.linkedMenteeId;
-          const studentRef = hasPairing.studentId as unknown as { name?: string } | null;
-          resolvedLinkedMenteeName = studentRef?.name;
+        if (!hasPairing) {
+          return { success: false, error: "Forbidden: Student is not in your active mentorship cohort." };
         }
+        resolvedLinkedMenteeId = data.linkedMenteeId;
+        const studentRef = hasPairing.studentId as unknown as { name?: string } | null;
+        resolvedLinkedMenteeName = studentRef?.name;
+      }
+      if (data.studentId && data.linkedMenteeId && data.studentId !== data.linkedMenteeId) {
+        return { success: false, error: "Student and linked mentee do not match." };
       }
     } else {
-      // Students can only create personal tasks for themselves
       resolvedAddedBy = "student";
       resolvedStudentId = userId;
-      if (data.mentorId && mongoose.Types.ObjectId.isValid(data.mentorId)) {
-        resolvedMentorId = data.mentorId;
+    }
+    let resolvedMentorshipId: string | undefined;
+    if (data.mentorshipId) {
+      if (!mongoose.Types.ObjectId.isValid(data.mentorshipId)) {
+        return { success: false, error: "Invalid mentorship identifier." };
+      }
+      const { Mentorship } = await import("@/lib/models/Mentorship");
+      const pairing = await Mentorship.findOne({
+        _id: data.mentorshipId,
+        status: "active",
+        ...(isCallerMentor
+          ? { mentorId: userId, ...(resolvedStudentId ? { studentId: resolvedStudentId } : {}) }
+          : { studentId: userId }),
+      }).lean();
+      if (!pairing) {
+        return { success: false, error: "Forbidden: Mentorship not found for this task." };
+      }
+      resolvedMentorshipId = data.mentorshipId;
+      if (isCallerMentor && !resolvedStudentId && !resolvedLinkedMenteeId) {
+        resolvedStudentId = String(pairing.studentId);
       }
     }
 
@@ -409,7 +340,7 @@ export async function createTaskAction(data: {
       mentorId: resolvedMentorId,
       linkedMenteeId: resolvedLinkedMenteeId,
       goalId: data.goalId && mongoose.Types.ObjectId.isValid(data.goalId) ? data.goalId : undefined,
-      mentorshipId: data.mentorshipId && mongoose.Types.ObjectId.isValid(data.mentorshipId) ? data.mentorshipId : undefined,
+      mentorshipId: resolvedMentorshipId,
       addedBy: resolvedAddedBy,
       status: "active",
       isDeleted: false,
@@ -442,10 +373,6 @@ export async function createTaskAction(data: {
   }
 }
 
-/**
- * Update personal task details (title, description, dueDate).
- * Enforces rule: Students cannot edit tasks assigned by their mentors.
- */
 export async function updateTaskAction(
   actionId: string,
   data: {
@@ -489,8 +416,8 @@ export async function updateTaskAction(
     if (!data.title?.trim()) {
       return { success: false, error: "Task title cannot be empty." };
     }
-    if (!data.dueDate) {
-      return { success: false, error: "Due date is required." };
+    if (!data.dueDate || Number.isNaN(parseDueDate(data.dueDate).getTime())) {
+      return { success: false, error: "A valid due date is required." };
     }
 
     const task = await Action.findById(actionId);
@@ -504,7 +431,6 @@ export async function updateTaskAction(
       return { success: false, error: "Forbidden: You are not authorized to edit this task." };
     }
 
-    // Invariant: Student CANNOT edit tasks assigned by mentor!
     if (isStudentOwner && !isMentorOwner && task.addedBy === "mentor") {
       return { success: false, error: "You cannot edit tasks assigned by your mentor." };
     }
@@ -516,7 +442,10 @@ export async function updateTaskAction(
     }
     let resolvedLinkedMenteeName: string | undefined;
     if (isMentorOwner && data.linkedMenteeId !== undefined) {
-      if (data.linkedMenteeId && mongoose.Types.ObjectId.isValid(data.linkedMenteeId)) {
+      if (data.linkedMenteeId) {
+        if (!mongoose.Types.ObjectId.isValid(data.linkedMenteeId)) {
+          return { success: false, error: "Invalid mentee identifier." };
+        }
         const { Mentorship } = await import("@/lib/models/Mentorship");
         const hasPairing = await Mentorship.findOne({
           mentorId: new mongoose.Types.ObjectId(userId),
@@ -525,11 +454,12 @@ export async function updateTaskAction(
         })
           .populate("studentId", "name")
           .lean();
-        if (hasPairing) {
-          task.linkedMenteeId = new mongoose.Types.ObjectId(data.linkedMenteeId);
-          const studentRef = hasPairing.studentId as unknown as { name?: string } | null;
-          resolvedLinkedMenteeName = studentRef?.name;
+        if (!hasPairing) {
+          return { success: false, error: "Forbidden: Student is not in your active mentorship cohort." };
         }
+        task.linkedMenteeId = new mongoose.Types.ObjectId(data.linkedMenteeId);
+        const studentRef = hasPairing.studentId as unknown as { name?: string } | null;
+        resolvedLinkedMenteeName = studentRef?.name;
       } else {
         task.linkedMenteeId = undefined;
       }
@@ -567,12 +497,6 @@ export interface DeleteTaskResponse {
   error?: string;
 }
 
-/**
- * Task Deletion Action:
- * - Students can delete their personal tasks before the deadline.
- * - Students CANNOT delete tasks assigned by mentors.
- * - Mentors can delete their own tasks.
- */
 export async function deleteTaskAction(actionId: string): Promise<DeleteTaskResponse> {
   try {
     await connectDB();
@@ -603,15 +527,36 @@ export async function deleteTaskAction(actionId: string): Promise<DeleteTaskResp
       return { success: false, error: "Forbidden: You are not authorized to delete this task." };
     }
 
-    // Invariant: Student CANNOT delete tasks assigned by mentor!
     if (isStudentOwner && !isMentorOwner && task.addedBy === "mentor") {
       return { success: false, error: "You cannot delete tasks assigned by your mentor." };
     }
 
-    // Soft delete / archive to keep database consistent
-    task.isDeleted = true;
-    task.status = "archived";
-    await task.save();
+    const claimed = await Action.findOneAndUpdate(
+      { _id: actionId, pointsAwarded: true, isDeleted: { $ne: true } },
+      { $set: { isDeleted: true, status: "archived", pointsAwarded: false } },
+      { new: true }
+    );
+    if (claimed?.studentId) {
+      await Promise.all([
+        User.updateOne(
+          { _id: claimed.studentId, "studentProfile.totalPoints": { $gte: 20 } },
+          { $inc: { "studentProfile.totalPoints": -20 } }
+        ),
+        StudentProfile.updateOne(
+          { userId: claimed.studentId, totalPoints: { $gte: 20 } },
+          { $inc: { totalPoints: -20 } }
+        ),
+      ]);
+      await invalidateStudentAnalyticsCache(String(claimed.studentId)).catch(() => {});
+    } else if (!claimed) {
+      const deleted = await Action.updateOne(
+        { _id: actionId, isDeleted: { $ne: true } },
+        { $set: { isDeleted: true, status: "archived" } }
+      );
+      if (!deleted.modifiedCount) {
+        return { success: false, error: "Task not found." };
+      }
+    }
 
     revalidatePath("/student/dashboard");
     revalidatePath("/mentor/dashboard");
@@ -628,12 +573,3 @@ export async function deleteTaskAction(actionId: string): Promise<DeleteTaskResp
   }
 }
 
-/**
- * Retained for backward-compatibility.
- * Tasks are preserved in the database to maintain the Ongoing, Completed, and Missed ledgers.
- */
-function cleanupExpiredTasks(_userId: string): Promise<number> {
-  void _userId;
-  return Promise.resolve(0);
-}
-void cleanupExpiredTasks;

@@ -113,8 +113,9 @@ MentorshipSchema.pre("find", excludeDeletedMentorships);
 MentorshipSchema.pre("findOne", excludeDeletedMentorships);
 MentorshipSchema.pre("countDocuments", excludeDeletedMentorships);
 
-// Unique index to prevent duplicate active mentorship pairings
 MentorshipSchema.index({ studentId: 1, mentorId: 1, status: 1 });
+MentorshipSchema.index({ mentorId: 1, status: 1, createdAt: -1 });
+MentorshipSchema.index({ studentId: 1, status: 1, createdAt: -1 });
 MentorshipSchema.index(
   { studentId: 1, mentorId: 1 },
   { unique: true, partialFilterExpression: { status: "active" } }
@@ -213,7 +214,6 @@ export const SessionSchema = new Schema<ISession>(
   }
 );
 
-// Compound index for querying latest sessions between mentor and mentee (Officer & Student inactivity checks)
 SessionSchema.index({ mentorId: 1, menteeId: 1, date: -1 });
 SessionSchema.index({ mentorId: 1, isAllMentees: 1, date: -1 });
 
@@ -307,7 +307,6 @@ export const MentorCapacitySchema = new Schema<IMentorCapacity>(
   }
 );
 
-// High-speed capacity index for batch discovery checks
 MentorCapacitySchema.index({ mentorId: 1, acceptingRequests: 1, status: 1 });
 
 // ============================================================================

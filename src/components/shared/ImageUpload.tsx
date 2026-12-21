@@ -37,11 +37,9 @@ export function ImageUpload({
   const [isUploading, setIsUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
 
-  // Direct URL fallback modal
   const [showUrlModal, setShowUrlModal] = useState(false);
   const [manualUrl, setManualUrl] = useState("");
 
-  // Client-Side Cropping State
   const [showCropModal, setShowCropModal] = useState(false);
   const [imageSrc, setImageSrc] = useState<string | null>(null);
   const [zoom, setZoom] = useState<number>(1);
@@ -52,7 +50,6 @@ export function ImageUpload({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const imageRef = useRef<HTMLImageElement>(null);
 
-  // Sync prop changes
   useEffect(() => {
     if (currentUrl) setPreviewUrl(currentUrl);
   }, [currentUrl]);
@@ -84,7 +81,6 @@ export function ImageUpload({
     e.target.value = "";
   };
 
-  // Mouse / Touch drag handlers for pan
   const handleMouseDown = (e: React.MouseEvent) => {
     e.preventDefault();
     setIsDragging(true);
@@ -106,7 +102,6 @@ export function ImageUpload({
     setIsDragging(false);
   };
 
-  // Touch support for mobile
   const handleTouchStart = (e: React.TouchEvent) => {
     if (e.touches.length === 1) {
       setIsDragging(true);
@@ -248,9 +243,6 @@ export function ImageUpload({
     }
   };
 
-  // =========================================================================
-  // VARIANT A: 128px CIRCULAR AVATAR
-  // =========================================================================
   if (variant === "avatar") {
     return (
       <div className="inline-block relative">
@@ -492,9 +484,6 @@ export function ImageUpload({
     );
   }
 
-  // =========================================================================
-  // VARIANT B: 16:9 / 3:1 RESPONSIVE BANNER
-  // =========================================================================
   return (
     <div className="w-full">
       <input

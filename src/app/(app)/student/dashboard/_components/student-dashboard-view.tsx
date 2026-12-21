@@ -2,6 +2,7 @@
 
 import React, { useState, useTransition, useMemo, useEffect } from "react";
 import Image from "next/image";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import {
   CheckCircle2,
@@ -29,21 +30,34 @@ import {
   formatRelativeTaskDate,
   parseSessionInterval,
 } from "@/lib/utils/session-time";
-export { isTaskExpired };
 import type { OfficerBroadcastItem } from "@/actions/governance";
 import type { StudentAnalyticsOverview } from "@/lib/utils/analytics";
 import type { StudentPendingRequestItem } from "@/lib/student-workspace-data";
-import {
-  StudentMentorshipHubView,
-  type ActiveMentorshipData,
-} from "../../mentorship/_components/student-mentorship-hub-view";
-import { StudentAnalyticsView } from "../../analytics/_components/student-analytics-view";
+import type { ActiveMentorshipData } from "../../mentorship/_components/student-mentorship-hub-view";
 import { FormalGrievanceTriggerButton } from "@/components/shared/formal-grievance-panel";
 import { useChatDrawer } from "@/components/shared/chat-drawer";
 import { MultiStepModal } from "@/components/shared/multi-step-modal";
 import { SessionPrepChecklist } from "@/components/shared/session-prep-checklist";
 import { ModalPortal } from "@/components/shared/modal-portal";
 import { WorkspaceBookmarks } from "@/components/shared/workspace-bookmarks";
+
+const tabLoading = () => (
+  <div className="h-64 rounded-2xl border border-[#E6DDD0] bg-white animate-pulse" />
+);
+const StudentMentorshipHubView = dynamic(
+  () =>
+    import("../../mentorship/_components/student-mentorship-hub-view").then(
+      (m) => m.StudentMentorshipHubView
+    ),
+  { loading: tabLoading }
+);
+const StudentAnalyticsView = dynamic(
+  () =>
+    import("../../analytics/_components/student-analytics-view").then(
+      (m) => m.StudentAnalyticsView
+    ),
+  { loading: tabLoading }
+);
 
 const ACTION_LINK_CLASS =
   "min-h-[44px] inline-flex items-center px-1 text-xs font-medium text-primary-700 hover:text-deep underline underline-offset-4 decoration-primary-700/35 hover:decoration-deep focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-700 rounded-md transition-colors cursor-pointer shrink-0";
@@ -56,7 +70,13 @@ const STUDENT_TASK_STEPS = [
 function getStudentOffsetIso(days: number): string {
   const d = new Date();
   d.setDate(d.getDate() + days);
-  return d.toISOString().split("T")[0];
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+// dueDate is stored as end-of-day UTC, so its UTC date is the due date.
+function dueDateOnly(iso: string): string {
+  return `${iso.slice(0, 10)}T12:00:00`;
 }
 
 export type StudentWorkspaceTab = "overview" | "mentorship" | "analytics";
@@ -553,9 +573,6 @@ export function StudentDashboardView({
 
   return (
     <div className="space-y-6">
-      {/* =====================================================================
-          EDITORIAL WORKSPACE HEADER
-      ====================================================================== */}
       <header className="alma-enter pb-5 border-b border-[#E6DDD0]">
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
           <div className="space-y-1">
@@ -576,9 +593,6 @@ export function StudentDashboardView({
         </div>
       </header>
 
-      {/* =====================================================================
-          WORKSPACE RAIL: VERTICAL BOOKMARKS + ACTIVE WORKSPACE PANEL
-      ====================================================================== */}
       <div className="grid grid-cols-1 lg:grid-cols-[212px_minmax(0,1fr)] gap-6 items-start">
         <aside aria-label="Workspace navigation">
           <WorkspaceBookmarks
@@ -604,16 +618,10 @@ export function StudentDashboardView({
         </div>
       )}
 
-      {/* =====================================================================
-          TAB 1: OVERVIEW
-      ====================================================================== */}
       {workspaceTab === "overview" && (
         <div key="overview" className="alma-step-enter">
-          {/* Balanced Two-Column Desk: Left Sheet (Next session + Connections) / Right Sheet (Tasks) */}
           <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
-            {/* LEFT 7 COLS: SEPARATED EDITORIAL CARDS */}
             <div className="xl:col-span-7 space-y-4">
-              {/* 1. NEXT SESSION */}
               <section
                 aria-labelledby="student-next-session-heading"
                 className="bg-white rounded-2xl border border-[#E6DDD0] p-5 sm:p-6 shadow-[0_1px_2px_rgba(34,20,43,0.03)] space-y-4"
@@ -772,7 +780,6 @@ export function StudentDashboardView({
                   )}
                 </section>
 
-              {/* 2. MENTORSHIP CONNECTIONS */}
               <section
                 aria-labelledby="student-connections-heading"
                 className="bg-white rounded-2xl border border-[#E6DDD0] p-5 sm:p-6 shadow-[0_1px_2px_rgba(34,20,43,0.03)] space-y-3.5"
@@ -896,7 +903,6 @@ export function StudentDashboardView({
                 </section>
             </div>
 
-            {/* RIGHT 5 COLS: TASKS + MOMENTUM */}
             <aside className="xl:col-span-5 space-y-4">
               <section className="bg-white rounded-2xl border border-[#E6DDD0] overflow-hidden shadow-[0_1px_2px_rgba(34,20,43,0.03)]">
                 <div className="p-5 sm:p-6 pb-4 border-b border-[#EFE7DA] space-y-2.5">
@@ -916,7 +922,6 @@ export function StudentDashboardView({
                   </div>
                 </div>
 
-                {/* Underline Filter Tabs */}
                 <div className="px-5 sm:px-6 flex items-center gap-6 border-b border-[#EFE7DA]">
                   {(["ongoing", "completed", "missed"] as const).map((tab) => {
                     const count =
@@ -977,10 +982,14 @@ export function StudentDashboardView({
                           (!task.completed && isTaskExpired(task.dueDate));
 
                         const dateLabel = task.completed
-                          ? formatRelativeTaskDate(task.completedAt || task.dueDate, "done")
-                          : isMissed
-                          ? formatRelativeTaskDate(task.dueDate, "overdue")
-                          : formatRelativeTaskDate(task.dueDate, "due");
+                          ? formatRelativeTaskDate(
+                              task.completedAt || dueDateOnly(task.dueDate),
+                              "done"
+                            )
+                          : formatRelativeTaskDate(
+                              dueDateOnly(task.dueDate),
+                              isMissed ? "overdue" : "due"
+                            );
 
                         return (
                           <div
@@ -1173,7 +1182,6 @@ export function StudentDashboardView({
                 </div>
               </section>
 
-              {/* Compact Momentum strip tucked neatly under Tasks */}
               <section className="bg-white rounded-2xl border border-[#E6DDD0] px-5 sm:px-6 py-2.5 shadow-[0_1px_2px_rgba(34,20,43,0.03)] flex flex-wrap items-center justify-between gap-3 text-xs">
                 <div className="flex items-baseline gap-2">
                   <span className="font-semibold font-serif text-sm text-deep">
@@ -1201,9 +1209,6 @@ export function StudentDashboardView({
         </div>
       )}
 
-      {/* =====================================================================
-          TAB 2: MY MENTORSHIP (MERGED)
-      ====================================================================== */}
       {workspaceTab === "mentorship" && (
         <div key="mentorship" className="alma-step-enter space-y-6">
           {activeMentorships.length > 0 ? (
@@ -1224,7 +1229,6 @@ export function StudentDashboardView({
                 <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
                   <Link
                     href="/student/mentors"
-                    prefetch={true}
                     className="px-6 py-2.5 rounded-full bg-primary-600 hover:bg-primary-700 text-white text-sm font-medium transition-colors"
                   >
                     Discover alumni mentors
@@ -1335,9 +1339,6 @@ export function StudentDashboardView({
         </div>
       )}
 
-      {/* =====================================================================
-          TAB 3: PERFORMANCE & ANALYTICS (MERGED)
-      ====================================================================== */}
       {workspaceTab === "analytics" && (
         <div key="analytics" className="alma-step-enter">
           <StudentAnalyticsView
@@ -1351,7 +1352,6 @@ export function StudentDashboardView({
         </div>
       </div>
 
-      {/* Multi-Step Add Personal Sub-Task Modal */}
       <MultiStepModal
         isOpen={showAddTask}
         onClose={() => !isCreatingTask && setShowAddTask(false)}
@@ -1451,7 +1451,6 @@ export function StudentDashboardView({
         )}
       </MultiStepModal>
 
-      {/* Edit Task Modal */}
       {editingTask && (
         <ModalPortal>
           <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-deep/30 backdrop-blur-sm">

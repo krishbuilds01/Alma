@@ -1,6 +1,5 @@
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
-import { getAuth } from "@/lib/auth";
 import {
   clearResponseAuthCookies,
   revokeRefresh,
@@ -38,22 +37,13 @@ export async function POST(request?: Request) {
       return NextResponse.json({ error: "Untrusted request origin" }, { status: 403 });
     }
     let refreshToken: string | undefined;
-    let hasBetterAuthCookie = false;
 
     try {
       const cookieStore = await cookies();
       refreshToken = cookieStore.get("refresh_token")?.value;
-      hasBetterAuthCookie = Boolean(
-        cookieStore.get("better-auth.session_token")?.value ||
-          cookieStore.get("__Secure-better-auth.session_token")?.value
-      );
     } catch {
-      // Fallback if called outside Next.js request storage (e.g. testing)
       const cookieHeader = request?.headers.get("cookie") || "";
       refreshToken = cookieHeader.match(/(?:^|;\s*)refresh_token=([^;]+)/)?.[1];
-      hasBetterAuthCookie =
-        cookieHeader.includes("better-auth.session_token=") ||
-        cookieHeader.includes("__Secure-better-auth.session_token=");
     }
 
     let actor: { userId: string; role?: string; institutionId?: string } | undefined;
@@ -69,26 +59,6 @@ export async function POST(request?: Request) {
       if (!revoked) {
         revocationFailed = true;
         await recordAuthEvent({ kind: "logout_failed", requestId, actor, method: "refresh_token", reason: "revocation_failed_or_timed_out" });
-      }
-    }
-    if (hasBetterAuthCookie && request) {
-      let timer: NodeJS.Timeout | undefined;
-      try {
-        const signedOut = await Promise.race([
-          getAuth().api.signOut({ headers: request.headers }).then(() => true),
-          new Promise<void>((resolve) => {
-            timer = setTimeout(() => resolve(), LOGOUT_REVOCATION_TIMEOUT_MS);
-          }),
-        ]);
-        if (signedOut !== true) {
-          revocationFailed = true;
-          await recordAuthEvent({ kind: "logout_failed", requestId, actor, method: "better_auth", reason: "revocation_timed_out" });
-        }
-      } catch (error) {
-        revocationFailed = true;
-        await recordAuthEvent({ kind: "logout_failed", requestId, actor, method: "better_auth", reason: "revocation_failed", error });
-      } finally {
-        if (timer) clearTimeout(timer);
       }
     }
 

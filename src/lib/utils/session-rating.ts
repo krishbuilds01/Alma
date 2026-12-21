@@ -1,13 +1,3 @@
-/**
- * Post-Session Rating Governance Helper (Client & Server Safe)
- *
- * Rules:
- * - Cancelled sessions cannot be rated.
- * - Students may submit one overall rating (1–5 stars) for a session starting once it has ended
- *   (status === "completed" OR current time >= sessionEndMs) up to exactly 24 hours after end time.
- * - Once 24 hours pass (nowMs > sessionEndMs + 24h), ratings are permanently blocked and
- *   unrated sessions have zero impact on the mentor's rating.
- */
 
 export const SESSION_RATING_WINDOW_MS = 24 * 60 * 60 * 1000;
 

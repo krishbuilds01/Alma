@@ -4,6 +4,7 @@ import React, { useState, useEffect, useRef } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import {
+  ArrowLeft,
   MessageSquare,
   Search,
   Volume2,
@@ -45,6 +46,45 @@ const MENTOR_STARTER_PROMPTS = [
   "Feel free to share your resume, portfolio, or a repo here for review.",
 ];
 
+function isTempCopyOf(temp: ChatMessageItem, real: ChatMessageItem) {
+  return (
+    temp.id.startsWith("temp-") &&
+    temp.senderId === real.senderId &&
+    (temp.content || "") === (real.content || "") &&
+    (temp.fileName || "") === (real.fileName || "") &&
+    new Date(real.createdAt).getTime() >= new Date(temp.createdAt).getTime() - 120000
+  );
+}
+
+function mergeIncomingMessage(
+  prev: ChatMessageItem[],
+  incoming: ChatMessageItem,
+  tempId?: string
+): ChatMessageItem[] {
+  if (prev.some((m) => m.id === incoming.id)) {
+    const next = prev.filter(
+      (m) => m.id !== tempId && !isTempCopyOf(m, incoming)
+    );
+    return next.length === prev.length ? prev : next;
+  }
+  const tempIdx = prev.findIndex(
+    (m) => m.id === tempId || isTempCopyOf(m, incoming)
+  );
+  if (tempIdx >= 0) {
+    const next = [...prev];
+    next[tempIdx] = { ...incoming, isUploading: false };
+    return next;
+  }
+  return [...prev, incoming];
+}
+
+function dropMatchedTemps(list: ChatMessageItem[]): ChatMessageItem[] {
+  const real = list.filter((m) => !m.id.startsWith("temp-"));
+  return list.filter(
+    (m) => !m.id.startsWith("temp-") || !real.some((r) => isTempCopyOf(m, r))
+  );
+}
+
 export interface MenteeConversationItem {
   mentorshipId: string;
   studentId: string;
@@ -84,7 +124,6 @@ export function MentorChatWorkspace({
     return initialMentees[0] || null;
   });
 
-  // Keep selected mentee in sync if URL query params change
   useEffect(() => {
     if (initialSelectedMentorshipId) {
       const match = initialMentees.find((m) => m.mentorshipId === initialSelectedMentorshipId);
@@ -102,6 +141,9 @@ export function MentorChatWorkspace({
     }
   }, [initialSelectedMentorshipId, initialSelectedStudentId, initialMentees]);
   const [searchQuery, setSearchQuery] = useState("");
+  const [mobileView, setMobileView] = useState<"list" | "thread">(
+    initialSelectedMentorshipId || initialSelectedStudentId ? "thread" : "list"
+  );
   const [activeChannel, setActiveChannel] = useState<
     "mentee" | "broadcast" | "officer_announcements" | "grievance"
   >("mentee");
@@ -118,16 +160,18 @@ export function MentorChatWorkspace({
   const [isSending, setIsSending] = useState(false);
   const [isConnected, setIsConnected] = useState(false);
 
-  // Edit and Delete States
   const [editingMessage, setEditingMessage] = useState<{ id: string; text: string } | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const draftBackupRef = useRef<string>("");
+  const inputValueRef = useRef("");
+  useEffect(() => {
+    inputValueRef.current = inputValue;
+  }, [inputValue]);
 
   const [pendingAttachment, setPendingAttachment] =
     useState<PendingChatAttachment | null>(null);
   const [showCropModal, setShowCropModal] = useState(false);
 
-  // Escape key listener for edit mode
   useEffect(() => {
     const handleGlobalKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape" && editingMessage) {
@@ -143,14 +187,12 @@ export function MentorChatWorkspace({
     };
   }, [editingMessage]);
 
-  // Restore saved draft from localStorage when switching mentees
   useEffect(() => {
     if (typeof window !== "undefined" && selectedMentee?.mentorshipId) {
       try {
         const saved = localStorage.getItem(`alma_chat_draft_${selectedMentee.mentorshipId}`);
         setInputValue(saved || "");
       } catch {
-        // Ignore localStorage read errors
       }
     }
   }, [selectedMentee?.mentorshipId]);
@@ -166,17 +208,16 @@ export function MentorChatWorkspace({
           localStorage.removeItem(key);
         }
       } catch {
-        // Ignore quota
       }
     }
   };
 
-  // Load message history when selectedMentee changes
   useEffect(() => {
     if (!selectedMentee) return;
 
     let isMounted = true;
     setIsLoadingMessages(true);
+    setMessages([]);
     setPendingAttachment(null);
     setEditingMessage(null);
     setActionError(null);
@@ -186,11 +227,15 @@ export function MentorChatWorkspace({
         if (isMounted && res.success && res.messages) {
           setMessages(res.messages);
         } else if (isMounted && !res.success) {
+          setMessages([]);
           setActionError(res.error || "Could not load messages.");
         }
       })
       .catch(() => {
-        if (isMounted) setActionError("Network error loading messages.");
+        if (isMounted) {
+          setMessages([]);
+          setActionError("Network error loading messages.");
+        }
       })
       .finally(() => {
         if (isMounted) setIsLoadingMessages(false);
@@ -201,7 +246,6 @@ export function MentorChatWorkspace({
     };
   }, [selectedMentee?.mentorshipId]);
 
-  // PUSHER REAL-TIME WEBSOCKET SUBSCRIPTION & MEMORY LEAK CLEANUP
   useEffect(() => {
     if (!selectedMentee) return;
 
@@ -214,7 +258,6 @@ export function MentorChatWorkspace({
       return;
     }
 
-    // Subscribe to private channel
     const channel = pusher.subscribe(channelName);
 
     channel.bind("pusher:subscription_succeeded", () => {
@@ -225,15 +268,8 @@ export function MentorChatWorkspace({
       setIsConnected(false);
     });
 
-    // Listen for new-message broadcast
     channel.bind("new-message", (incoming: ChatMessageItem) => {
-      setMessages((prev) => {
-        // Prevent duplicate append if message was optimistically added
-        if (prev.some((m) => m.id === incoming.id)) {
-          return prev;
-        }
-        return [...prev, incoming];
-      });
+      setMessages((prev) => mergeIncomingMessage(prev, incoming));
     });
 
     channel.bind("message-edited", (payload: { messageId: string; content: string; isEdited: boolean; editedAt: string }) => {
@@ -263,7 +299,6 @@ export function MentorChatWorkspace({
       );
     });
 
-    // MEMORY LEAK PREVENTION: Cleanup subscription on unmount or mentorshipId switch
     return () => {
       channel.unbind_all();
       pusher.unsubscribe(channelName);
@@ -271,7 +306,6 @@ export function MentorChatWorkspace({
     };
   }, [selectedMentee?.mentorshipId]);
 
-  // AUTO-SYNC POLLING FALLBACK (Ensures instant sync when websocket is offline)
   useEffect(() => {
     if (!selectedMentee) return;
     const mentorshipId = selectedMentee.mentorshipId;
@@ -283,7 +317,7 @@ export function MentorChatWorkspace({
         .then((res) => {
           if (isMounted && res.success && res.messages) {
             const incomingMessages = res.messages;
-            setMessages((prev) => mergePolledMessages(prev, incomingMessages));
+            setMessages((prev) => dropMatchedTemps(mergePolledMessages(prev, incomingMessages)));
           }
         })
         .catch(() => {});
@@ -295,7 +329,6 @@ export function MentorChatWorkspace({
     };
   }, [selectedMentee?.mentorshipId, isConnected]);
 
-  // FILE ATTACHMENT SELECTION (Local first, upload on send)
   const stageAttachmentFile = (file: File) => {
     if (!selectedMentee) return;
     if (file.size > 10 * 1024 * 1024) {
@@ -337,7 +370,6 @@ export function MentorChatWorkspace({
     };
   }, [pendingAttachment?.previewUrl]);
 
-  // EDIT & DELETE HANDLERS
   const handleStartEdit = (msg: ChatMessageItem) => {
     if (!isMessageWithinEditWindow(msg.createdAt)) {
       alert(`Messages can only be edited within ${CHAT_MESSAGE_EDIT_WINDOW_MINUTES} minutes of sending.`);
@@ -387,14 +419,35 @@ export function MentorChatWorkspace({
     }
   };
 
-  // OPTIMISTIC MESSAGE TRANSMISSION + UPLOAD
+  const restoreFailedSend = (
+    tempId: string,
+    content: string,
+    attachment: PendingChatAttachment | null
+  ) => {
+    setMessages((prev) => prev.filter((m) => m.id !== tempId));
+    if (!inputValueRef.current.trim()) {
+      handleInputChange(content);
+    }
+    if (attachment) {
+      setPendingAttachment((prev) =>
+        prev
+          ? prev
+          : {
+              ...attachment,
+              previewUrl: attachment.isImage
+                ? URL.createObjectURL(attachment.file)
+                : attachment.previewUrl,
+            }
+      );
+    }
+  };
+
   const handleSendMessage = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     if (!selectedMentee || isSending) return;
 
     const content = inputValue.trim();
 
-    // Handle Edit Submission
     if (editingMessage) {
       if (!content) {
         setActionError("Message cannot be empty. Please enter text or cancel editing.");
@@ -433,7 +486,6 @@ export function MentorChatWorkspace({
     const tempId = `temp-${Date.now()}`;
     const mentorshipId = selectedMentee.mentorshipId;
 
-    // 1. Instant Optimistic UI Update (Shows local preview immediately)
     const optimisticMessage: ChatMessageItem = {
       id: tempId,
       mentorshipId,
@@ -461,9 +513,7 @@ export function MentorChatWorkspace({
     try {
       let uploadedAttachmentData = undefined;
 
-      // 2. Upload to Cloudinary when Mentor clicks Send
       if (attachment) {
-        // Automatically compress image client-side if oversized to prevent 413 / Next.js payload crashes
         const fileToUpload = attachment.isImage
           ? await compressChatImageFile(attachment.file)
           : attachment.file;
@@ -484,25 +534,19 @@ export function MentorChatWorkspace({
         };
       }
 
-      // 3. Transmit authoritative message to server database + Pusher broadcast
       const res = await sendMessageAction(mentorshipId, content, {
         fileAttachment: uploadedAttachmentData,
       });
 
       if (res.success && res.message) {
-        // Replace temporary optimistic message with authoritative MongoDB document
         const authoritative = res.message;
-        setMessages((prev) =>
-          prev.map((m) => (m.id === tempId ? { ...authoritative, isUploading: false } : m))
-        );
+        setMessages((prev) => mergeIncomingMessage(prev, authoritative, tempId));
       } else {
-        // Rollback on server failure
-        setMessages((prev) => prev.filter((m) => m.id !== tempId));
+        restoreFailedSend(tempId, content, attachment);
         alert(res.error || "Failed to send message. Please try again.");
       }
     } catch (err: unknown) {
-      // Rollback on network failure
-      setMessages((prev) => prev.filter((m) => m.id !== tempId));
+      restoreFailedSend(tempId, content, attachment);
       let msg = err instanceof Error ? err.message : "Network exception. Please check your connection.";
       if (msg.includes("441") || msg.includes("Server Components") || msg.includes("body")) {
         msg = "The image could not be uploaded (exceeded server payload limit or timed out). Please try selecting a smaller image.";
@@ -526,7 +570,6 @@ export function MentorChatWorkspace({
           : "alma-enter h-[calc(100vh-6.5rem)] flex flex-col bg-[#FAF6F0] rounded-2xl border border-[#E6DDD0] overflow-hidden shadow-[0_1px_2px_rgba(34,20,43,0.04)]"
       }
     >
-      {/* Compact Drawer Horizontal Channel & Mentee Strip */}
       {compactDrawer && (
         <div className="bg-white border-b border-[#E6DDD0] px-4 py-2.5 flex items-center gap-1.5 overflow-x-auto scrollbar-none shrink-0">
           {initialMentees.map((mentee) => {
@@ -540,6 +583,7 @@ export function MentorChatWorkspace({
                 onClick={() => {
                   setSelectedMentee(mentee);
                   setActiveChannel("mentee");
+                  setMobileView("thread");
                 }}
                 className={`px-3 py-1.5 rounded-full text-xs font-medium whitespace-nowrap border transition-all cursor-pointer shrink-0 ${
                   isSelected
@@ -553,7 +597,7 @@ export function MentorChatWorkspace({
           })}
           <button
             type="button"
-            onClick={() => setActiveChannel("broadcast")}
+            onClick={() => { setActiveChannel("broadcast"); setMobileView("thread"); }}
             className={`px-3 py-1.5 rounded-full text-xs font-medium whitespace-nowrap border transition-all cursor-pointer shrink-0 ${
               activeChannel === "broadcast"
                 ? "bg-primary-600 text-white border-primary-600"
@@ -564,7 +608,7 @@ export function MentorChatWorkspace({
           </button>
           <button
             type="button"
-            onClick={() => setActiveChannel("officer_announcements")}
+            onClick={() => { setActiveChannel("officer_announcements"); setMobileView("thread"); }}
             className={`px-3 py-1.5 rounded-full text-xs font-medium whitespace-nowrap border transition-all cursor-pointer shrink-0 ${
               activeChannel === "officer_announcements"
                 ? "bg-deep text-parchment border-deep"
@@ -575,7 +619,7 @@ export function MentorChatWorkspace({
           </button>
           <button
             type="button"
-            onClick={() => setActiveChannel("grievance")}
+            onClick={() => { setActiveChannel("grievance"); setMobileView("thread"); }}
             className={`px-3 py-1.5 rounded-full text-xs font-medium whitespace-nowrap border transition-all cursor-pointer shrink-0 ${
               activeChannel === "grievance"
                 ? "bg-rose-600 text-white border-rose-600"
@@ -587,11 +631,9 @@ export function MentorChatWorkspace({
         </div>
       )}
 
-      {/* Main 2-Pane Chat Workspace */}
       <div className="flex-1 flex overflow-hidden">
-        {/* Left Pane: Active Mentees & Channels (Desktop full view) */}
         {!compactDrawer && (
-          <aside className="w-72 sm:w-80 border-r border-[#E6DDD0] bg-white flex flex-col shrink-0">
+          <aside className={`${mobileView === "list" ? "flex" : "hidden"} md:flex w-full md:w-80 border-r border-[#E6DDD0] bg-white flex-col shrink-0`}>
             <div className="p-4 border-b border-[#EFE7DA] space-y-3">
               <div className="flex items-baseline justify-between">
                 <h2 className="text-lg font-semibold font-serif text-deep">Messages</h2>
@@ -631,6 +673,7 @@ export function MentorChatWorkspace({
                       onClick={() => {
                         setSelectedMentee(mentee);
                         setActiveChannel("mentee");
+                        setMobileView("thread");
                       }}
                       className={`w-full p-3.5 text-left flex items-start gap-3 transition-all duration-150 cursor-pointer border-l-[3.5px] ${
                         isSelected
@@ -673,11 +716,10 @@ export function MentorChatWorkspace({
                 </div>
               )}
 
-              {/* Utility Channels */}
               <div className="py-1.5 bg-[#FAF6F0]/45">
                 <button
                   type="button"
-                  onClick={() => setActiveChannel("broadcast")}
+                  onClick={() => { setActiveChannel("broadcast"); setMobileView("thread"); }}
                   className={`w-full px-3.5 py-2.5 text-left flex items-center gap-3 transition-colors cursor-pointer border-l-[3.5px] ${
                     activeChannel === "broadcast"
                       ? "bg-[#FAF4EC] border-l-primary-600 text-deep"
@@ -693,7 +735,7 @@ export function MentorChatWorkspace({
 
                 <button
                   type="button"
-                  onClick={() => setActiveChannel("officer_announcements")}
+                  onClick={() => { setActiveChannel("officer_announcements"); setMobileView("thread"); }}
                   className={`w-full px-3.5 py-2.5 text-left flex items-center gap-3 transition-colors cursor-pointer border-l-[3.5px] ${
                     activeChannel === "officer_announcements"
                       ? "bg-[#FAF4EC] border-l-deep text-deep"
@@ -713,7 +755,7 @@ export function MentorChatWorkspace({
 
                 <button
                   type="button"
-                  onClick={() => setActiveChannel("grievance")}
+                  onClick={() => { setActiveChannel("grievance"); setMobileView("thread"); }}
                   className={`w-full px-3.5 py-2.5 text-left flex items-center gap-3 transition-colors cursor-pointer border-l-[3.5px] ${
                     activeChannel === "grievance"
                       ? "bg-rose-50/70 border-l-rose-600 text-rose-900"
@@ -728,8 +770,19 @@ export function MentorChatWorkspace({
           </aside>
         )}
 
-        {/* Right Pane: Active Thread or Channel Panel */}
-        <section className="flex-1 flex flex-col overflow-hidden">
+        <section className={`${compactDrawer || mobileView === "thread" ? "flex" : "hidden"} md:flex flex-1 flex-col overflow-hidden min-w-0`}>
+          {!compactDrawer && (
+            <div className="md:hidden bg-white border-b border-[#E6DDD0] px-3 py-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setMobileView("list")}
+                className="inline-flex items-center gap-1.5 text-xs font-medium text-deep cursor-pointer"
+              >
+                <ArrowLeft className="w-4 h-4" />
+                All conversations
+              </button>
+            </div>
+          )}
           {activeChannel === "officer_announcements" ? (
             <OfficerAnnouncementsPanel
               initialBroadcasts={officerBroadcasts}
@@ -744,7 +797,6 @@ export function MentorChatWorkspace({
             />
           ) : selectedMentee ? (
             <>
-              {/* Clean Editorial Conversation Header */}
               <div className="px-4 sm:px-5 py-3 bg-white border-b border-[#E6DDD0] flex items-center justify-between gap-3 shrink-0">
                 <div className="flex items-center gap-3 min-w-0">
                   {selectedMentee.avatarUrl ? (
@@ -770,7 +822,7 @@ export function MentorChatWorkspace({
                 {unreadAnnouncementCount > 0 && (
                   <button
                     type="button"
-                    onClick={() => setActiveChannel("officer_announcements")}
+                    onClick={() => { setActiveChannel("officer_announcements"); setMobileView("thread"); }}
                     className="text-xs font-medium text-primary-700 hover:text-deep underline underline-offset-4 cursor-pointer shrink-0"
                   >
                     {unreadAnnouncementCount} office notice

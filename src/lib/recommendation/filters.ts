@@ -35,7 +35,9 @@ export function applyHardEligibilityFilters(
   const activeIds = options.activeMentorIds || new Set<string>();
   const pendingIds = options.pendingMentorIds || new Set<string>();
   const enforceInst = options.enforceInstitution ?? true;
-  const targetInst = options.requiredInstitutionId || mentee.institutionId || "INST-001";
+  const normalizeInst = (id?: string) =>
+    !id?.trim() || id.trim() === "Lovely Professional University" ? "INST-001" : id.trim();
+  const targetInst = normalizeInst(options.requiredInstitutionId || mentee.institutionId);
 
   const reasonsCount: Record<string, number> = {
     self_match: 0,
@@ -51,22 +53,19 @@ export function applyHardEligibilityFilters(
   const eligibleMentors: MentorCandidate[] = [];
 
   for (const mentor of mentors) {
-    // 1. Self Match Guard
     if (mentor.mentorId === mentee.studentId) {
       reasonsCount.self_match++;
       continue;
     }
 
-    // 2. Multi-Tenant Scoping
     if (enforceInst) {
-      const mentorInst = mentor.institutionId || "INST-001";
+      const mentorInst = normalizeInst(mentor.institutionId);
       if (mentorInst !== targetInst) {
         reasonsCount.institution_mismatch++;
         continue;
       }
     }
 
-    // 3. Verification Guard (Alumni must be explicitly verified)
     if (
       mentor.isVerified !== true ||
       (mentor.verificationStatus !== undefined && mentor.verificationStatus !== "verified")
@@ -75,25 +74,23 @@ export function applyHardEligibilityFilters(
       continue;
     }
 
-    // 4. Inactive Account Guard
     if (mentor.isDeleted === true) {
       reasonsCount.inactive_account++;
       continue;
     }
 
-    // 5. Explicitly Stopped / Paused Availability
     const isPaused =
       mentor.acceptingRequests === false ||
       mentor.status === "paused" ||
       mentor.availability === "stopped" ||
-      mentor.availability === "waitlist";
+      mentor.availability === "waitlist" ||
+      (mentor.availability as string) === "paused";
 
     if (isPaused) {
       reasonsCount.availability_stopped++;
       continue;
     }
 
-    // 6. Invariant 1: Mentor Declared Capacity Must Never Be Exceeded
     // Formula: available_slots = total_capacity - active_mentees - pending_reservations
     const totalCapacity = mentor.maxMentees ?? 1;
     const active = mentor.activeMentees ?? 0;
@@ -105,13 +102,11 @@ export function applyHardEligibilityFilters(
       continue;
     }
 
-    // 7. Prevent Duplicate Active Mentorship
     if (activeIds.has(mentor.mentorId)) {
       reasonsCount.already_active_mentorship++;
       continue;
     }
 
-    // 8. Prevent Duplicate Pending Request
     if (pendingIds.has(mentor.mentorId)) {
       reasonsCount.existing_pending_request++;
       continue;

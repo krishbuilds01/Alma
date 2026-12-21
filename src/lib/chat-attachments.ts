@@ -1,31 +1,16 @@
-/**
- * Chat Attachment Utilities for Alma
- * Handles Cloudinary delivery transformations, forced downloads, and file type classification.
- */
 
-/**
- * Returns a secure proxy URL to download any chat attachment with the exact original filename.
- * Routes through the Alma server which uses Cloudinary signed credentials to bypass
- * free-tier ACL blocks on PDFs and cross-origin download restrictions.
- */
 export function getAttachmentDownloadUrl(fileUrl: string, fileName?: string): string {
   if (!fileUrl) return "";
   const nameParam = fileName ? `&filename=${encodeURIComponent(fileName)}` : "";
   return `/api/v1/chat/download?url=${encodeURIComponent(fileUrl)}${nameParam}`;
 }
 
-/**
- * Returns a secure proxy URL to preview or view an attachment inline in a new browser tab.
- */
 export function getAttachmentViewUrl(fileUrl: string, fileName?: string): string {
   if (!fileUrl) return "";
   const nameParam = fileName ? `&filename=${encodeURIComponent(fileName)}` : "";
   return `/api/v1/chat/download?url=${encodeURIComponent(fileUrl)}${nameParam}&inline=true`;
 }
 
-/**
- * Checks whether a given attachment is an image.
- */
 export function isImageFile(fileType?: string, fileName?: string, fileUrl?: string): boolean {
   if (fileType?.startsWith("image/")) return true;
   if (
@@ -39,9 +24,6 @@ export function isImageFile(fileType?: string, fileName?: string, fileUrl?: stri
   return false;
 }
 
-/**
- * Checks whether a given attachment is a PDF.
- */
 export function isPdfFile(fileType?: string, fileName?: string, fileUrl?: string): boolean {
   if (fileType?.toLowerCase() === "application/pdf" || fileType?.toLowerCase() === "pdf") {
     return true;
@@ -58,9 +40,6 @@ export type FileTypeInfo = {
   label: string;
 };
 
-/**
- * Classifies files to render distinct, beautiful visual badges in the chat bubble.
- */
 export function getFileTypeInfo(fileName?: string, fileType?: string): FileTypeInfo {
   const name = (fileName || "").toLowerCase();
   const type = (fileType || "").toLowerCase();
@@ -141,12 +120,51 @@ export function getFileTypeInfo(fileName?: string, fileType?: string): FileTypeI
   };
 }
 
-/**
- * Formats byte size into human readable string.
- */
 export function formatAttachmentBytes(bytes?: number): string {
   if (!bytes) return "";
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function expectedCloudName(): string | null {
+  const direct =
+    process.env.CLOUDINARY_CLOUD_NAME || process.env.NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME;
+  if (direct) return direct;
+  const url = process.env.CLOUDINARY_URL || "";
+  const match = url.match(/^cloudinary:\/\/[^@]+@([^/?#]+)/);
+  return match ? match[1] : null;
+}
+
+export function parseCloudinaryUrl(url: string, folder: string): string | null {
+  const cloud = expectedCloudName();
+  if (!cloud || typeof url !== "string") return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return null;
+  }
+  if (
+    parsed.protocol !== "https:" ||
+    parsed.hostname !== "res.cloudinary.com" ||
+    parsed.username ||
+    parsed.password ||
+    parsed.port
+  ) {
+    return null;
+  }
+  if (/%2f|%5c|\.\./i.test(parsed.pathname)) return null;
+  const parts = parsed.pathname.split("/").filter(Boolean);
+  if (parts.length < 5 || parts[0] !== cloud) return null;
+  if (!["image", "raw", "video"].includes(parts[1]) || parts[2] !== "upload") return null;
+  const rest = /^v\d+$/.test(parts[3]) ? parts.slice(4) : parts.slice(3);
+  if (rest.length !== 2 || rest[0] !== folder || !rest[1]) return null;
+  const name = rest[1].replace(/\.[a-zA-Z0-9]+$/, "");
+  if (!name || !/^[a-zA-Z0-9_-]+$/.test(name)) return null;
+  return `${folder}/${name}`;
+}
+
+export function isChatAttachmentUrl(url: string): boolean {
+  return parseCloudinaryUrl(url, "alma_chat_attachments") !== null;
 }

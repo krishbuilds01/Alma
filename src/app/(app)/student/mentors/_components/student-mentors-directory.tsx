@@ -13,6 +13,55 @@ import { MentorPublicProfileModal } from "./mentor-public-profile-modal";
 import { STANDARD_INDUSTRIES } from "@/lib/recommendation/taxonomy";
 import { AlmaDropdown, type DropdownOption } from "./alma-dropdown";
 
+
+function wordsOf(value: string): string[] {
+  return value.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+}
+
+function phraseInWords(words: string[], phrase: string): boolean {
+  const needle = wordsOf(phrase);
+  if (needle.length === 0) return false;
+  for (let i = 0; i + needle.length <= words.length; i++) {
+    if (needle.every((w, j) => words[i + j] === w)) return true;
+  }
+  const compact = needle.join("");
+  for (let i = 0; i < words.length; i++) {
+    let joined = "";
+    for (let j = i; j < words.length && joined.length < compact.length; j++) {
+      joined += words[j];
+      if (joined === compact) return true;
+    }
+  }
+  return false;
+}
+
+function industryMatches(mentorIndustry: string, selected: string): boolean {
+  const words = wordsOf(mentorIndustry);
+  const category = STANDARD_INDUSTRIES.find(
+    (c) => c.value.toLowerCase() === selected.toLowerCase()
+  );
+  if (!category) return words.join(" ") === wordsOf(selected).join(" ");
+  if (words.join(" ") === wordsOf(category.value).join(" ")) return true;
+  return category.aliases.some((alias) => phraseInWords(words, alias));
+}
+
+function resolveIndustryValue(raw: string): string | null {
+  const words = wordsOf(raw);
+  let best: { value: string; length: number } | null = null;
+  for (const category of STANDARD_INDUSTRIES) {
+    if (category.value === "all") continue;
+    const candidates = [category.value, category.label, ...category.aliases];
+    for (const candidate of candidates) {
+      const exact = words.join(" ") === wordsOf(candidate).join(" ");
+      if (exact || phraseInWords(words, candidate)) {
+        const length = wordsOf(candidate).join("").length + (exact ? 100 : 0);
+        if (!best || length > best.length) best = { value: category.value, length };
+      }
+    }
+  }
+  return best?.value ?? null;
+}
+
 interface StudentMentorsDirectoryProps {
   initialMentors: Mentor[];
   studentFocusIndustry?: string;
@@ -24,22 +73,15 @@ export function StudentMentorsDirectory({
   studentFocusIndustry,
   studentSkills = [],
 }: StudentMentorsDirectoryProps) {
-  // Search & Filter States
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedIndustry, setSelectedIndustry] = useState<string>("all");
   const [selectedSkill, setSelectedSkill] = useState<string>("all");
   const [minMatchScore, setMinMatchScore] = useState<number>(0);
   const [availableOnly, setAvailableOnly] = useState<boolean>(false);
   const [sortBy, setSortBy] = useState<"matchScore" | "remainingSpots" | "name">("matchScore");
-
-  // Public Profile Modal State
   const [selectedMentorForModal, setSelectedMentorForModal] = useState<Mentor | null>(null);
   const [sentMentorIds, setSentMentorIds] = useState<Set<string>>(new Set());
-
-  // Recently Viewed Mentors State (persisted in localStorage)
   const [recentlyViewedIds, setRecentlyViewedIds] = useState<string[]>([]);
-
-  // Load recently viewed mentor IDs on client mount
   useEffect(() => {
     if (typeof window !== "undefined") {
       try {
@@ -51,12 +93,9 @@ export function StudentMentorsDirectory({
           }
         }
       } catch {
-        // Ignore localStorage read errors
       }
     }
   }, []);
-
-  // Map recently viewed IDs to authoritative Mentor objects
   const recentlyViewedMentors = useMemo(() => {
     if (recentlyViewedIds.length === 0) return [];
     const mentorMap = new Map<string, Mentor>();
@@ -68,8 +107,6 @@ export function StudentMentorsDirectory({
       .map((id) => mentorMap.get(id))
       .filter((m): m is Mentor => Boolean(m));
   }, [recentlyViewedIds, initialMentors]);
-
-  // Track mentor view and open modal
   const handleOpenMentorModal = (mentor: Mentor) => {
     setSelectedMentorForModal(mentor);
     if (typeof window !== "undefined") {
@@ -82,7 +119,6 @@ export function StudentMentorsDirectory({
         localStorage.setItem(key, JSON.stringify(updated));
         setRecentlyViewedIds(updated);
       } catch {
-        // Ignore localStorage quota errors
       }
     }
   };
@@ -94,52 +130,31 @@ export function StudentMentorsDirectory({
         localStorage.removeItem("alma_recently_viewed_mentors");
         setRecentlyViewedIds([]);
       } catch {
-        // Ignore
       }
     }
   };
-
-  // Extract unique industries from standard taxonomy plus mentors list with counts
   const industryOptions = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const m of initialMentors) {
-      const ind = m.industry?.trim();
-      if (ind) {
-        counts.set(ind.toLowerCase(), (counts.get(ind.toLowerCase()) || 0) + 1);
-      }
-    }
-
-    const seen = new Set<string>();
     const options: Array<{ label: string; value: string; count: number }> = [];
-
     for (const std of STANDARD_INDUSTRIES) {
       if (std.value === "all") continue;
-      seen.add(std.value.toLowerCase());
-      let count = counts.get(std.value.toLowerCase()) || 0;
-      for (const [rawInd, c] of counts.entries()) {
-        if (
-          rawInd !== std.value.toLowerCase() &&
-          (std.aliases.some((a) => rawInd.includes(a)) || rawInd.includes(std.value.toLowerCase()))
-        ) {
-          count += c;
-        }
-      }
+      const count = initialMentors.filter(
+        (m) => m.industry && industryMatches(m.industry, std.value)
+      ).length;
       options.push({ label: std.label, value: std.value, count });
     }
-
+    const seenRaw = new Set<string>();
     for (const m of initialMentors) {
       const raw = m.industry?.trim();
-      if (raw && !seen.has(raw.toLowerCase())) {
-        seen.add(raw.toLowerCase());
-        const count = counts.get(raw.toLowerCase()) || 1;
-        options.push({ label: raw, value: raw, count });
-      }
+      if (!raw || seenRaw.has(raw.toLowerCase()) || resolveIndustryValue(raw)) continue;
+      seenRaw.add(raw.toLowerCase());
+      const count = initialMentors.filter(
+        (other) => other.industry && industryMatches(other.industry, raw)
+      ).length;
+      options.push({ label: raw, value: raw, count });
     }
-
     return options;
   }, [initialMentors]);
 
-  // Extract unique skills / expertise tags from mentors list
   const availableSkills = useMemo(() => {
     const set = new Set<string>();
     for (const m of initialMentors) {
@@ -151,8 +166,6 @@ export function StudentMentorsDirectory({
     }
     return Array.from(set).sort();
   }, [initialMentors]);
-
-  // Memoized options for custom Alma dropdowns with website typography & warm hover states
   const industryDropdownOptions: DropdownOption[] = useMemo(() => {
     return [
       { label: `All Industries (${initialMentors.length})`, value: "all" },
@@ -182,8 +195,6 @@ export function StudentMentorsDirectory({
     ],
     []
   );
-
-  // Filter & sort logic
   const filteredMentors = useMemo(() => {
     const list = initialMentors.map((m) => {
       if (sentMentorIds.has(m.mentorId)) {
@@ -193,7 +204,6 @@ export function StudentMentorsDirectory({
     });
 
     return list.filter((m) => {
-      // 1. Search Query Filter
       if (searchQuery.trim()) {
         const query = searchQuery.trim().toLowerCase();
         const nameMatch = m.name?.toLowerCase().includes(query);
@@ -206,29 +216,10 @@ export function StudentMentorsDirectory({
           return false;
         }
       }
-
-      // 2. Industry Filter
       if (selectedIndustry !== "all") {
-        if (!m.industry) return false;
-        const mentorInd = m.industry.toLowerCase();
-        const targetInd = selectedIndustry.toLowerCase();
-        const directMatch =
-          mentorInd === targetInd ||
-          mentorInd.includes(targetInd) ||
-          targetInd.includes(mentorInd);
-
-        if (!directMatch) {
-          const categoryObj = STANDARD_INDUSTRIES.find(
-            (c) => c.value.toLowerCase() === targetInd
-          );
-          const aliasMatch = categoryObj?.aliases.some((a) => mentorInd.includes(a));
-          if (!aliasMatch) {
-            return false;
-          }
-        }
+        if (!m.industry || !industryMatches(m.industry, selectedIndustry)) return false;
       }
 
-      // 3. Skill / Expertise Filter
       if (selectedSkill !== "all") {
         if (
           !m.expertiseTags ||
@@ -237,16 +228,12 @@ export function StudentMentorsDirectory({
           return false;
         }
       }
-
-      // 4. Minimum Match Score Filter
       if (minMatchScore > 0) {
         const normalizedScore = m.matchScore > 1 ? m.matchScore / 100 : m.matchScore;
         if (normalizedScore < minMatchScore) {
           return false;
         }
       }
-
-      // 5. Availability Filter
       if (availableOnly) {
         const remaining = m.capacity?.remainingSpots ?? 1;
         if (remaining <= 0) {
@@ -303,7 +290,6 @@ export function StudentMentorsDirectory({
 
   return (
     <div className="space-y-6">
-      {/* Recently Viewed Mentors Carousel */}
       {recentlyViewedMentors.length > 0 && (
         <div className="alma-enter bg-white rounded-2xl border border-[#E6DDD0] p-4 sm:p-5 shadow-[0_1px_2px_rgba(34,20,43,0.04)] space-y-3">
           <div className="flex items-center justify-between">
@@ -367,12 +353,8 @@ export function StudentMentorsDirectory({
           </div>
         </div>
       )}
-
-      {/* Search & Filter Command Center Card */}
       <div className="alma-enter bg-white rounded-2xl border border-[#E6DDD0] p-5 sm:p-6 shadow-[0_1px_2px_rgba(34,20,43,0.04)] space-y-4">
-        {/* Row 1: Search Input & Quick Controls */}
         <div className="grid grid-cols-1 md:grid-cols-12 gap-3.5">
-          {/* Main Keyword Search Bar */}
           <div className="md:col-span-6 relative">
             <Search className="w-4 h-4 text-muted absolute left-3.5 top-1/2 -translate-y-1/2" />
             <input
@@ -393,8 +375,6 @@ export function StudentMentorsDirectory({
               </button>
             )}
           </div>
-
-          {/* Industry Filter Dropdown */}
           <div className="md:col-span-3">
             <AlmaDropdown
               value={selectedIndustry}
@@ -404,8 +384,6 @@ export function StudentMentorsDirectory({
               ariaLabel="Filter by industry"
             />
           </div>
-
-          {/* Skills Filter Dropdown */}
           <div className="md:col-span-3">
             <AlmaDropdown
               value={selectedSkill}
@@ -416,16 +394,11 @@ export function StudentMentorsDirectory({
             />
           </div>
         </div>
-
-        {/* Row 2: Secondary Quick Filter Toggles & Sorting */}
         <div className="pt-3 border-t border-[#EFE7DA] flex flex-wrap items-center justify-between gap-3 text-xs">
-          {/* Left: Score Pills & Availability Toggle */}
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-[11px] font-semibold text-muted mr-1">
               Affinity:
             </span>
-
-            {/* Score Filters */}
             {[
               { label: "All Scores", value: 0 },
               { label: "80%+ Score", value: 0.8 },
@@ -450,8 +423,6 @@ export function StudentMentorsDirectory({
             })}
 
             <span className="w-px h-4 bg-[#E6DDD0] mx-1 hidden sm:inline-block" />
-
-            {/* Available Spots Toggle */}
             <button
               type="button"
               onClick={() => setAvailableOnly(!availableOnly)}
@@ -469,8 +440,6 @@ export function StudentMentorsDirectory({
               <span>Open Spots Only</span>
             </button>
           </div>
-
-          {/* Right: Sort By Selection */}
           <div className="flex items-center gap-2 ml-auto">
             <span className="text-muted text-xs shrink-0">Sort by:</span>
             <AlmaDropdown
@@ -483,29 +452,35 @@ export function StudentMentorsDirectory({
             />
           </div>
         </div>
-
-        {/* Row 3: Active Filter Chips & Clear Action */}
         <div className="flex flex-wrap items-center justify-between gap-2 pt-2 text-xs">
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-muted font-medium tabular-nums">
               Showing <strong className="text-deep">{filteredMentors.length}</strong> of{" "}
               {initialMentors.length} verified mentors
             </span>
-
-            {/* Personalized Context Pill */}
-            {studentFocusIndustry && selectedIndustry === "all" && (
+            {studentFocusIndustry &&
+              selectedIndustry === "all" &&
+              industryDropdownOptions.some(
+                (o) => o.value === (resolveIndustryValue(studentFocusIndustry) ?? studentFocusIndustry)
+              ) && (
               <button
                 type="button"
-                onClick={() => setSelectedIndustry(studentFocusIndustry)}
+                onClick={() =>
+                  setSelectedIndustry(
+                    resolveIndustryValue(studentFocusIndustry) ?? studentFocusIndustry
+                  )
+                }
                 className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-[#E6DDD0] bg-[#FAF4EC] px-2.5 py-1 text-[11px] font-semibold text-primary-700 transition-colors hover:border-primary-500"
                 title="Filter by your declared target industry"
               >
                 <span>Target: {studentFocusIndustry}</span>
               </button>
             )}
-
-            {/* Student skill quick pills */}
-            {studentSkills.slice(0, 2).map((sk) => (
+            {studentSkills
+              .map((sk) => availableSkills.find((a) => a.toLowerCase() === sk.trim().toLowerCase()))
+              .filter((sk): sk is string => Boolean(sk))
+              .slice(0, 2)
+              .map((sk) => (
               <button
                 key={sk}
                 type="button"
@@ -516,8 +491,6 @@ export function StudentMentorsDirectory({
                 <span>#{sk}</span>
               </button>
             ))}
-
-            {/* Active Filters List */}
             {selectedIndustry !== "all" && (
               <span className="inline-flex items-center gap-1 rounded-lg border border-[#E6DDD0] bg-[#FAF4EC] px-2.5 py-1 text-[11px] font-semibold text-deep">
                 <span>Industry: {selectedIndustry}</span>
@@ -570,8 +543,6 @@ export function StudentMentorsDirectory({
               </span>
             )}
           </div>
-
-          {/* Reset All Filters Button */}
           {hasActiveFilters && (
             <button
               type="button"
@@ -584,8 +555,6 @@ export function StudentMentorsDirectory({
           )}
         </div>
       </div>
-
-      {/* Mentor Cards Grid */}
       {filteredMentors.length > 0 ? (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
           {filteredMentors.map((mentor) => (
@@ -604,12 +573,17 @@ export function StudentMentorsDirectory({
           </div>
           <div>
             <h3 className="text-lg font-semibold font-serif text-deep">
-              No mentors match your search criteria
+              {initialMentors.length === 0
+                ? "No mentors available yet"
+                : "No mentors match your search criteria"}
             </h3>
             <p className="text-xs text-stone-500 max-w-md mx-auto mt-1 leading-relaxed">
-              We couldn&apos;t find any alumni mentors matching your current filters. Try searching for different keywords, lowering the match affinity score, or clearing active filters.
+              {initialMentors.length === 0
+                ? "Verified alumni mentors will appear here once they join and open their roster. Check back soon."
+                : "We couldn't find any alumni mentors matching your current filters. Try searching for different keywords, lowering the match affinity score, or clearing active filters."}
             </p>
           </div>
+          {initialMentors.length > 0 && (
           <button
             type="button"
             onClick={handleResetFilters}
@@ -618,10 +592,9 @@ export function StudentMentorsDirectory({
             <RotateCcw className="w-3.5 h-3.5" />
             <span>Reset All Filters</span>
           </button>
+          )}
         </div>
       )}
-
-      {/* Public Profile Modal */}
       <MentorPublicProfileModal
         isOpen={!!selectedMentorForModal}
         onClose={() => setSelectedMentorForModal(null)}

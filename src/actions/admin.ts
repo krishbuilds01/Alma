@@ -203,7 +203,6 @@ async function resolveInstitutionOptions(): Promise<AdminInstitutionOption[]> {
 async function probeServiceHealth(): Promise<ServiceProbeStatus[]> {
   const probes: ServiceProbeStatus[] = [];
 
-  // 1. MongoDB Atlas ping
   const mongoStart = Date.now();
   try {
     await connectDB();
@@ -228,7 +227,6 @@ async function probeServiceHealth(): Promise<ServiceProbeStatus[]> {
     });
   }
 
-  // 2. Upstash Redis ping
   const redisStart = Date.now();
   if (!process.env.UPSTASH_REDIS_REST_URL || !process.env.UPSTASH_REDIS_REST_TOKEN) {
     probes.push({
@@ -270,7 +268,6 @@ async function probeServiceHealth(): Promise<ServiceProbeStatus[]> {
     });
   }
 
-  // 3. FastAPI ML Service /api/health
   const mlStart = Date.now();
   const mlUrl = getConfiguredMlServiceUrl();
   const mlConfigured = Boolean(mlUrl);
@@ -294,7 +291,6 @@ async function probeServiceHealth(): Promise<ServiceProbeStatus[]> {
     });
   }
 
-  // 4. Resend Email Dispatch
   probes.push({
     key: "resend",
     label: "Resend Transactional Email",
@@ -304,7 +300,6 @@ async function probeServiceHealth(): Promise<ServiceProbeStatus[]> {
       : "RESEND_API_KEY unset",
   });
 
-  // 5. Pusher Realtime Channels
   const pusherOk = Boolean(
     process.env.PUSHER_APP_ID &&
       process.env.PUSHER_KEY &&
@@ -319,7 +314,6 @@ async function probeServiceHealth(): Promise<ServiceProbeStatus[]> {
       : "Pusher credentials incomplete",
   });
 
-  // 6. Cloudinary Object Storage
   const cloudinaryOk = Boolean(
     process.env.CLOUDINARY_CLOUD_NAME &&
       process.env.CLOUDINARY_API_KEY &&
@@ -334,7 +328,6 @@ async function probeServiceHealth(): Promise<ServiceProbeStatus[]> {
       : "Cloudinary credentials unset",
   });
 
-  // 7. Grafana Cloud Loki External Log Sink
   const lokiProbe = await probeGrafanaLoki();
   probes.push({
     key: "grafana_loki",
@@ -868,9 +861,10 @@ export async function beginAdminTotpEnrollment(): Promise<{
       secret,
     });
 
-    await User.updateOne(
+    // Pending only: the live secret stays valid until the new code is confirmed.
+    await User.collection.updateOne(
       { _id: new mongoose.Types.ObjectId(ctx.adminId) },
-      { $set: { twoFactorSecret: secret } }
+      { $set: { pendingTwoFactorSecret: secret } }
     );
 
     return { success: true, secret, otpauthUrl };
@@ -894,13 +888,18 @@ export async function confirmAdminTotpEnrollment(code: string): Promise<{
       return { success: false, error: "Please enter the 6-digit code from your authenticator app." };
     }
 
-    const user = await User.findById(ctx.adminId).select("+twoFactorSecret");
-    if (!user || !user.twoFactorSecret) {
+    const doc = await User.collection.findOne(
+      { _id: new mongoose.Types.ObjectId(ctx.adminId) },
+      { projection: { pendingTwoFactorSecret: 1 } }
+    );
+    const pendingSecret =
+      typeof doc?.pendingTwoFactorSecret === "string" ? doc.pendingTwoFactorSecret : "";
+    if (!pendingSecret) {
       return { success: false, error: "Please generate a new setup secret first." };
     }
 
     const check = verifySync({
-      secret: user.twoFactorSecret,
+      secret: pendingSecret,
       token: cleanCode,
       epochTolerance: 30,
     });
@@ -909,8 +908,13 @@ export async function confirmAdminTotpEnrollment(code: string): Promise<{
       return { success: false, error: "Authenticator code did not match. Please verify device time and try again." };
     }
 
-    user.twoFactorEnabled = true;
-    await user.save();
+    await User.collection.updateOne(
+      { _id: new mongoose.Types.ObjectId(ctx.adminId), pendingTwoFactorSecret: pendingSecret },
+      {
+        $set: { twoFactorSecret: pendingSecret, twoFactorEnabled: true },
+        $unset: { pendingTwoFactorSecret: "" },
+      }
+    );
 
     await writeSystemLog({
       level: "info",
@@ -958,6 +962,10 @@ export async function disableAdminTotp(currentPassword: string): Promise<{
     user.twoFactorEnabled = false;
     user.twoFactorSecret = undefined;
     await user.save();
+    await User.collection.updateOne(
+      { _id: user._id },
+      { $unset: { pendingTwoFactorSecret: "" } }
+    );
 
     await writeSystemLog({
       level: "warn",
@@ -1009,6 +1017,10 @@ export async function updateAdminPassword(input: {
 
     user.password = await bcrypt.hash(input.newPassword, 12);
     await user.save();
+    await AuthRefreshToken.updateMany(
+      { userId: user._id, revokedAt: null },
+      { $set: { revokedAt: new Date() } }
+    );
 
     await writeSystemLog({
       level: "info",

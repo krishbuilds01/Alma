@@ -8,7 +8,7 @@ interface AddMenteeTaskModalProps {
   isOpen: boolean;
   onClose: () => void;
   mentee: {
-    id: string; // studentId
+    id: string;
     name: string;
     mentorshipId?: string;
   } | null;
@@ -23,7 +23,8 @@ const TASK_STEPS = [
 function offsetDateIso(days: number): string {
   const d = new Date();
   d.setDate(d.getDate() + days);
-  return d.toISOString().split("T")[0];
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
 export function AddMenteeTaskModal({
@@ -182,7 +183,7 @@ export function AddMenteeTaskModal({
               type="date"
               required
               disabled={isSubmitting}
-              min={new Date().toISOString().split("T")[0]}
+              min={offsetDateIso(0)}
               value={dueDate}
               onChange={(e) => setDueDate(e.target.value)}
               className="w-full px-3.5 py-2.5 bg-[#FAF6F0] border border-[#E6DDD0] rounded-xl text-xs font-mono text-deep focus:bg-white focus:outline-none focus:border-deep"

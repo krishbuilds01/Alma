@@ -2,10 +2,10 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import mongoose from "mongoose";
 import { connectDB, startSafeTransaction, isDatabaseUnavailableError } from "@/lib/db";
-import { MentorshipRequest, MentorCapacity, Mentorship } from "@/lib/models";
+import { MentorshipRequest, MentorCapacity, Mentorship, User } from "@/lib/models";
 import { requireAuthenticatedDbUser } from "@/lib/app-tokens";
 import { checkOriginIfPresent, rateLimit } from "@/lib/auth-security";
-import { isMentorRole } from "@/lib/token-verify";
+import { isMentorRole, isStudentRole } from "@/lib/token-verify";
 import { MAX_MENTEES_PER_MENTOR, MAX_MENTORS_PER_STUDENT } from "@/lib/config";
 import { invalidateMentorDirectoryCache } from "@/lib/dal";
 import { acquireMentorLock, releaseMentorLock } from "@/lib/redis";
@@ -67,11 +67,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Invalid requestId format" }, { status: 400 });
     }
 
-    // -------------------------------------------------------------------------
-    // REDIS CONCURRENCY GUARD: Acquire exclusive lock for this mentor
-    // Serializes concurrent acceptance calls and prevents race conditions with requests
-    // -------------------------------------------------------------------------
-    const lockToken = await acquireMentorLock(mentorId, mentorId);
+    const lockToken = await acquireMentorLock(mentorId, mentorId, { ttlSeconds: 10, retryCount: 10, retryDelayMs: 200 });
     if (!lockToken) {
       return NextResponse.json(
         {
@@ -82,11 +78,32 @@ export async function POST(request: Request) {
       );
     }
 
+    let studentLockToken: string | null = null;
+    let studentLockKey = "";
     try {
-      // CRITICAL INVARIANT: Execute acceptance atomically inside a transaction if supported
+      const requestPreview = await MentorshipRequest.findById(requestId)
+        .select("studentId mentorId")
+        .lean();
+      if (!requestPreview) {
+        return NextResponse.json({ error: "Mentorship request not found" }, { status: 404 });
+      }
+      if (String(requestPreview.mentorId) !== mentorId) {
+        return NextResponse.json(
+          { error: "Forbidden: Only the requested mentor can accept this request" },
+          { status: 403 }
+        );
+      }
+      studentLockKey = `student:${String(requestPreview.studentId)}`;
+      studentLockToken = await acquireMentorLock(studentLockKey, mentorId, {
+        ttlSeconds: 10,
+        retryCount: 10,
+        retryDelayMs: 200,
+      });
+      if (!studentLockToken) {
+        return NextResponse.json({ error: "Please try again in a few moments." }, { status: 409 });
+      }
       session = await startSafeTransaction();
 
-      // 1. Find the request inside the transaction (or fallback)
       const mentorshipRequest = session
         ? await MentorshipRequest.findById(requestId).session(session)
         : await MentorshipRequest.findById(requestId);
@@ -112,7 +129,6 @@ export async function POST(request: Request) {
       );
     }
 
-    // Verify authorized user is the designated mentor
     if (String(mentorshipRequest.mentorId) !== dbAuth.userId) {
       if (session) {
         await session.abortTransaction();
@@ -125,26 +141,50 @@ export async function POST(request: Request) {
       );
     }
 
-    // 2. Find mentor's MentorCapacity, verify intake/limits, and guard duplicate mentorships
-    const [capacity, existingActive, studentActiveCount] = await Promise.all([
-      session
-        ? MentorCapacity.findOne({ mentorId: mentorshipRequest.mentorId }).session(session)
-        : MentorCapacity.findOne({ mentorId: mentorshipRequest.mentorId }),
-      session
-        ? Mentorship.findOne({
-            studentId: mentorshipRequest.studentId,
-            mentorId: mentorshipRequest.mentorId,
-            status: "active",
-          }).session(session)
-        : Mentorship.findOne({
-            studentId: mentorshipRequest.studentId,
-            mentorId: mentorshipRequest.mentorId,
-            status: "active",
-          }),
-      session
-        ? Mentorship.countDocuments({ studentId: mentorshipRequest.studentId, status: "active" }).session(session)
-        : Mentorship.countDocuments({ studentId: mentorshipRequest.studentId, status: "active" }),
-    ]);
+    const capacity = session
+      ? await MentorCapacity.findOne({ mentorId: mentorshipRequest.mentorId }).session(session)
+      : await MentorCapacity.findOne({ mentorId: mentorshipRequest.mentorId });
+    const existingActive = session
+      ? await Mentorship.findOne({
+          studentId: mentorshipRequest.studentId,
+          mentorId: mentorshipRequest.mentorId,
+          status: "active",
+          isDeleted: { $ne: true },
+        }).session(session)
+      : await Mentorship.findOne({
+          studentId: mentorshipRequest.studentId,
+          mentorId: mentorshipRequest.mentorId,
+          status: "active",
+          isDeleted: { $ne: true },
+        });
+    const studentActiveCount = session
+      ? await Mentorship.countDocuments({
+          studentId: mentorshipRequest.studentId,
+          status: "active",
+          isDeleted: { $ne: true },
+        }).session(session)
+      : await Mentorship.countDocuments({
+          studentId: mentorshipRequest.studentId,
+          status: "active",
+          isDeleted: { $ne: true },
+        });
+    const student = session
+      ? await User.findById(mentorshipRequest.studentId).session(session)
+      : await User.findById(mentorshipRequest.studentId);
+    if (
+      !student ||
+      student.isDeleted ||
+      student.isSuspended ||
+      !isStudentRole(student.role) ||
+      (student.institutionId || "INST-001") !== (dbAuth.institutionId || "INST-001")
+    ) {
+      if (session) {
+        await session.abortTransaction();
+        session.endSession();
+        session = null;
+      }
+      return NextResponse.json({ error: "Student account is unavailable" }, { status: 400 });
+    }
 
     if (existingActive) {
       if (session) {
@@ -207,7 +247,6 @@ export async function POST(request: Request) {
       );
     }
 
-      // 3. ATOMIC CAPACITY INVARIANT: Atomically increment activeMentees ONLY if activeMentees < maxMentees & effectiveLimit
       const updatedCapacity = await MentorCapacity.findOneAndUpdate(
         {
           mentorId: mentorshipRequest.mentorId,
@@ -250,7 +289,6 @@ export async function POST(request: Request) {
 
       let newMentorship;
       try {
-        // 4. Atomically transition request status from 'pending' to 'accepted'
         const updatedRequest = await MentorshipRequest.findOneAndUpdate(
           { _id: requestId, mentorId: dbAuth.userId, status: "pending" },
           { $set: { status: "accepted" } },
@@ -260,7 +298,6 @@ export async function POST(request: Request) {
           throw new Error("Request was already processed");
         }
 
-        // 5. Insert new Mentorship document
         [newMentorship] = await Mentorship.create(
           [
             {
@@ -288,14 +325,12 @@ export async function POST(request: Request) {
         throw downstreamErr;
       }
 
-    // 7. Commit atomic transaction if replica set
     if (session) {
       await session.commitTransaction();
       session.endSession();
       session = null;
     }
 
-    // Invalidate distributed mentor directory cache & sync updated capacity slots (non-fatal post-commit)
     await invalidateMentorDirectoryCache(dbAuth.institutionId).catch(() => {});
     void syncMentorProfileToMlService(mentorId).catch(() => {});
 
@@ -308,6 +343,7 @@ export async function POST(request: Request) {
       { status: 200 }
     );
     } finally {
+      if (studentLockToken) await releaseMentorLock(studentLockKey, studentLockToken);
       await releaseMentorLock(mentorId, lockToken);
     }
   } catch (error) {
@@ -317,7 +353,6 @@ export async function POST(request: Request) {
         await session.abortTransaction();
         session.endSession();
       } catch {
-        // Session already aborted or terminated
       }
     }
     if (isDatabaseUnavailableError(error)) {

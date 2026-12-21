@@ -12,17 +12,6 @@ import { logApiRequestException } from "@/lib/api-error-logging";
 
 export const dynamic = "force-dynamic";
 
-/**
- * Step 1: Pusher Private Channel Authentication Handshake
- *
- * Route: POST /api/pusher/auth
- * Handles subscription handshakes for 'private-chat-${mentorshipId}'.
- * Strict Security Checks:
- * 1. Verifies caller has valid HttpOnly access_token JWT.
- * 2. Parses target mentorshipId and queries active Mentorship contract in MongoDB.
- * 3. Enforces that caller is strictly the studentId or mentorId on that active document.
- * 4. Returns 403 Forbidden if the caller is not a bilateral participant.
- */
 export async function POST(request: NextRequest) {
   try {
     if (!checkOriginIfPresent(request)) {
@@ -33,7 +22,6 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Too many authorization requests" }, { status: 429 });
     }
 
-    // 1. Authenticate user from JWT cookie
     let token: string | undefined;
     try {
       const cookieStore = await cookies();
@@ -71,7 +59,6 @@ export async function POST(request: NextRequest) {
     const authenticatedUserId = String(dbUser._id);
     const dbRole = String((dbUser as { role?: string }).role || "");
 
-    // 2. Parse socket_id and channel_name from request body
     let socketId = "";
     let channelName = "";
 
@@ -102,7 +89,6 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // 3. Authorize Admin Ops & Officer-Admin Support channels, or Mentorship chat channel
     if (channelName === "private-admin-ops") {
       if (!isAdminRole(dbRole)) {
         return NextResponse.json(
@@ -119,6 +105,36 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({
           auth: `mock-pusher-key:mock-auth-signature-${Date.now()}`,
         });
+      }
+      return NextResponse.json(pusher.authorizeChannel(socketId, channelName));
+    }
+
+    const broadcastMatch = channelName.match(/^private-mentor-broadcast-([0-9a-fA-F]{24})$/);
+    if (broadcastMatch) {
+      const mentorId = broadcastMatch[1];
+      const isMentor = mentorId === authenticatedUserId && isMentorRole(dbRole);
+      const isActiveMentee =
+        !isMentor &&
+        isStudentRole(dbRole) &&
+        Boolean(
+          await Mentorship.findOne({
+            mentorId,
+            studentId: authenticatedUserId,
+            status: "active",
+            isDeleted: { $ne: true },
+          })
+            .select("_id")
+            .lean()
+        );
+      if (!isMentor && !isActiveMentee) {
+        return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+      }
+      const pusher = getPusherServer();
+      if (!pusher) {
+        if (process.env.NODE_ENV === "production") {
+          return NextResponse.json({ error: "Real-time service unavailable" }, { status: 503 });
+        }
+        return NextResponse.json({ auth: `mock-pusher-key:mock-auth-signature-${Date.now()}` });
       }
       return NextResponse.json(pusher.authorizeChannel(socketId, channelName));
     }
@@ -159,7 +175,6 @@ export async function POST(request: NextRequest) {
       return NextResponse.json(pusher.authorizeChannel(socketId, channelName));
     }
 
-    // 4. Extract mentorshipId from private channel name (private-chat-<mentorshipId>)
     const match = channelName.match(/^private-chat-([0-9a-fA-F]{24})$/);
     if (!match) {
       return NextResponse.json(
@@ -169,7 +184,6 @@ export async function POST(request: NextRequest) {
     }
     const mentorshipId = match[1];
 
-    // 4. Validate existence and bilateral participation in MongoDB
     await connectDB();
 
     if (!mongoose.Types.ObjectId.isValid(mentorshipId)) {
@@ -198,14 +212,12 @@ export async function POST(request: NextRequest) {
     const isMentor = String(mentorship.mentorId) === authenticatedUserId && isMentorRole(dbRole);
 
     if (!isStudent && !isMentor) {
-      // Invariant 2: Contact Details & Workspace Must Never Leak to unauthorized parties
       return NextResponse.json(
         { error: "Forbidden: You are not an active participant in this mentorship." },
         { status: 403 }
       );
     }
 
-    // 5. Generate Pusher authorization token
     const pusher = getPusherServer();
     if (!pusher) {
       if (process.env.NODE_ENV === "production") {
@@ -214,7 +226,6 @@ export async function POST(request: NextRequest) {
           { status: 503 }
         );
       }
-      // Fallback only for non-production local dev when Pusher keys are not yet configured
       return NextResponse.json({
         auth: `mock-pusher-key:mock-auth-signature-${Date.now()}`,
       });

@@ -35,16 +35,18 @@ export function getTenantUserFilter(institutionId: string) {
         { institutionId: { $in: tenantIds } },
         { institutionId: { $exists: false } },
         { institutionId: null },
+        { institutionId: "" },
       ],
     };
   }
   return { institutionId: { $in: tenantIds } };
 }
 
-/**
- * Authenticates the current caller as an institutional officer or administrator
- * and resolves their tenant institution scope.
- */
+// Same scoping for non-User collections (verification requests, broadcasts, grievances).
+export function getTenantInstitutionFilter(institutionId: string) {
+  return getTenantUserFilter(institutionId);
+}
+
 export async function getOfficerContext(options?: {
   allowPendingPasswordChange?: boolean;
 }) {
@@ -60,7 +62,9 @@ export async function getOfficerContext(options?: {
   }
 
   await connectDB();
-  const user = await User.findById(payload.sub).lean();
+  const user = await User.findById(payload.sub)
+    .select("name role institutionId isDeleted isSuspended mustChangePassword")
+    .lean();
   if (!user || user.isDeleted === true) {
     throw new Error("User record not found.");
   }

@@ -1,5 +1,3 @@
-"""FastAPI application entrypoint with lifespan-managed BGE model initialization."""
-
 from __future__ import annotations
 
 import logging
@@ -40,7 +38,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             )
             raise
 
-        # Lazily migrate/re-embed only outdated or unembedded rows once at startup
         reembed_stats = db.reembed_outdated_profiles(embedding_service, force=False)
         logger.info("Startup embedding audit: %s", reembed_stats)
 
@@ -62,7 +59,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         CORSMiddleware,
         allow_origins=list(cfg.cors_origins),
         allow_credentials=True,
-        allow_methods=["GET", "POST", "OPTIONS"],
+        allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
         allow_headers=["*"],
     )
 

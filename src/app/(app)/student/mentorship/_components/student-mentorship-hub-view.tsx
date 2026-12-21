@@ -46,6 +46,7 @@ import {
 import { TerminateMentorshipModal } from "@/components/shared/terminate-mentorship-modal";
 import { useChatDrawer } from "@/components/shared/chat-drawer";
 import { isTaskExpired } from "@/lib/utils/tasks";
+import { parseSessionInterval } from "@/lib/utils/session-time";
 import { toggleActionCompletion } from "@/actions/tasks";
 import { submitSessionRatingAction } from "@/actions/feedback";
 import {
@@ -136,6 +137,20 @@ function resolveSessionRatingEval(sess: MentorshipSessionItem) {
   };
 }
 
+function sessionStartEndMs(sess: MentorshipSessionItem) {
+  const durationMs = (sess.durationMinutes || 45) * 60 * 1000;
+  if (sess.endTimeIso) {
+    const endMs = new Date(sess.endTimeIso).getTime();
+    if (!Number.isNaN(endMs)) return { startMs: endMs - durationMs, endMs };
+  }
+  const { start, end } = parseSessionInterval(
+    sess.rawDate,
+    sess.time,
+    sess.durationMinutes || 45
+  );
+  return { startMs: start.getTime(), endMs: end.getTime() };
+}
+
 interface StudentMentorshipHubViewProps {
   mentorships: ActiveMentorshipData[];
   initialOfficerBroadcasts?: OfficerBroadcastItem[];
@@ -187,7 +202,6 @@ export function StudentMentorshipHubView({
     };
   }, [isMentorMenuOpen]);
 
-  // Post-Session 24h Rating Modal State
   const [ratingTargetSession, setRatingTargetSession] = useState<MentorshipSessionItem | null>(null);
   const [selectedStars, setSelectedStars] = useState<number>(5);
   const [hoveredStar, setHoveredStar] = useState<number>(0);
@@ -235,7 +249,6 @@ export function StudentMentorshipHubView({
         return;
       }
 
-      // Optimistically update session rating state in list
       setMentorshipList((prev) =>
         prev.map((m) =>
           m.mentorshipId === current.mentorshipId
@@ -355,7 +368,6 @@ export function StudentMentorshipHubView({
       setCopiedNoteId(note.id);
       setTimeout(() => setCopiedNoteId(null), 2500);
     } catch {
-      // Fallback
     }
   };
 
@@ -407,11 +419,19 @@ export function StudentMentorshipHubView({
     .toUpperCase();
 
   const allSessions = current.sessions || [];
+  const nowMs = Date.now();
   const scheduledSessions = allSessions
-    .filter((s) => s.status === "scheduled")
-    .sort((a, b) => new Date(a.rawDate).getTime() - new Date(b.rawDate).getTime());
+    .filter(
+      (s) => s.status === "scheduled" && sessionStartEndMs(s).endMs >= nowMs
+    )
+    .sort((a, b) => sessionStartEndMs(a).startMs - sessionStartEndMs(b).startMs);
   const completedSessions = allSessions.filter((s) => s.status === "completed");
   const nextScheduledSession = scheduledSessions[0] || null;
+  const nextSessionRoomOpen = nextScheduledSession
+    ? Boolean(nextScheduledSession.location) &&
+      nowMs >= sessionStartEndMs(nextScheduledSession).startMs - 15 * 60 * 1000 &&
+      nowMs <= sessionStartEndMs(nextScheduledSession).endMs
+    : false;
   const pendingRatingSession =
     completedSessions.find((s) => resolveSessionRatingEval(s).status === "open") || null;
 
@@ -434,9 +454,6 @@ export function StudentMentorshipHubView({
           : "max-w-[1440px] mx-auto space-y-6"
       }
     >
-      {/* =====================================================================
-          HEADER HERO WITH MENTOR SWITCHER & REAL-TIME CHAT CTA
-      ====================================================================== */}
       <section className="alma-enter bg-white rounded-2xl border border-[#E6DDD0] p-6 sm:p-8 shadow-[0_1px_2px_rgba(34,20,43,0.04)]">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-6 pb-6 border-b border-[#EFE7DA]">
           <div className="flex items-center gap-4">
@@ -464,7 +481,6 @@ export function StudentMentorshipHubView({
                 </span>
               </div>
 
-              {/* Custom Context Switcher Dropdown (if multiple mentors) */}
               {mentorshipList.length > 1 ? (
                 <div ref={mentorMenuRef} className="relative inline-block mt-1">
                   <button
@@ -575,7 +591,6 @@ export function StudentMentorshipHubView({
             </div>
           </div>
 
-          {/* Primary CTA: Launch Full-Screen Chat Room, Office Announcements, Formal Grievance & Leave Mentorship */}
           <div className="flex items-center gap-2.5 flex-wrap">
             {unreadAnnouncementCount > 0 && (
               <button
@@ -636,7 +651,6 @@ export function StudentMentorshipHubView({
           </div>
         </div>
 
-        {/* Quick Relationship Highlights */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 pt-6">
           <div className="p-4 rounded-xl bg-[#FAF6F0] border border-[#E6DDD0]">
             <p className="text-xs text-muted">Paired Date</p>
@@ -668,9 +682,6 @@ export function StudentMentorshipHubView({
         </div>
       </section>
 
-      {/* =====================================================================
-          NAVIGATION TABS (OVERVIEW / SHARED NOTES / TASK TIMELINE / PREVIOUS SESSIONS)
-      ====================================================================== */}
       <div className="flex items-center gap-2 border-b border-[#E6DDD0] pb-px overflow-x-auto scrollbar-none">
         <button
           type="button"
@@ -756,15 +767,9 @@ export function StudentMentorshipHubView({
         </button>
       </div>
 
-      {/* =====================================================================
-          TAB CONTENT PANELS
-      ====================================================================== */}
-      {/* 1. WORKSPACE OVERVIEW */}
       {activeTab === "overview" && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          {/* Left Column (7 cols): Next Session Spotlight, Recent Shared Notes, Channels */}
           <div className="lg:col-span-7 space-y-5">
-            {/* Next Session & Feedback Card */}
             <div className="bg-white rounded-3xl border border-stone-200/90 p-5 sm:p-6 shadow-xs space-y-4">
               <div className="flex items-center justify-between gap-3">
                 <h3 className="text-sm font-bold text-stone-900 flex items-center gap-2">
@@ -809,7 +814,7 @@ export function StudentMentorshipHubView({
                   <div className="pt-2.5 border-t border-stone-200/70 flex flex-wrap items-center justify-between gap-2.5">
                     <div className="flex items-center gap-2 text-xs text-stone-600">
                       <Video className="w-4 h-4 text-primary-600 shrink-0" />
-                      {nextScheduledSession.location ? (
+                      {nextSessionRoomOpen ? (
                         <span className="font-medium text-emerald-700">
                           Video room open now
                         </span>
@@ -851,7 +856,7 @@ export function StudentMentorshipHubView({
                           <span>Prep Note</span>
                         </button>
                       )}
-                      {nextScheduledSession.location && (
+                      {nextSessionRoomOpen && nextScheduledSession.location && (
                         <a
                           href={nextScheduledSession.location}
                           target="_blank"
@@ -906,7 +911,6 @@ export function StudentMentorshipHubView({
               )}
             </div>
 
-            {/* Recent Shared Notes Preview */}
             <div className="bg-white rounded-3xl border border-stone-200/90 p-5 sm:p-6 shadow-xs space-y-4">
               <div className="flex items-center justify-between">
                 <h3 className="text-sm font-bold text-stone-900 flex items-center gap-2">
@@ -969,7 +973,6 @@ export function StudentMentorshipHubView({
               )}
             </div>
 
-            {/* Communication & Support Channels */}
             <div className="bg-white rounded-3xl border border-stone-200/90 p-5 sm:p-6 shadow-xs space-y-3">
               <h3 className="text-sm font-bold text-stone-900">
                 Mentorship Channels &amp; Support
@@ -1059,7 +1062,6 @@ export function StudentMentorshipHubView({
             </div>
           </div>
 
-          {/* Right Column (5 cols): Mentorship Momentum & Action Checklist */}
           <div className="lg:col-span-5 bg-white rounded-3xl border border-stone-200/90 p-5 sm:p-6 shadow-xs flex flex-col justify-between gap-5">
             <div className="space-y-4">
               <div className="flex items-center justify-between gap-2">
@@ -1076,7 +1078,6 @@ export function StudentMentorshipHubView({
                 </button>
               </div>
 
-              {/* Momentum Progress Bar */}
               <div className="p-3.5 rounded-2xl bg-stone-50 border border-stone-200/80 space-y-2">
                 <div className="flex items-center justify-between text-xs">
                   <span className="font-semibold text-stone-700">Milestone Progress</span>
@@ -1135,7 +1136,6 @@ export function StudentMentorshipHubView({
                 </div>
               )}
 
-              {/* Pending Tasks Shown First */}
               {activeTasks.length > 0 || current.completedTasks.length > 0 ? (
                 <div className="h-[288px] overflow-y-auto overflow-x-hidden overscroll-contain alma-thin-scroll pr-1 space-y-2.5">
                   {activeTasks.map((task) => {
@@ -1221,7 +1221,6 @@ export function StudentMentorshipHubView({
         </div>
       )}
 
-      {/* 2. MENTOR ANNOUNCEMENTS & POLLS */}
       {activeTab === "broadcasts" && (
         <StudentBroadcastFeed
           mentorId={current.mentorId}
@@ -1229,7 +1228,6 @@ export function StudentMentorshipHubView({
         />
       )}
 
-      {/* 2B. SEPARATE OFFICER ANNOUNCEMENTS TAB */}
       {activeTab === "office_announcements" && (
         <div className="bg-white rounded-3xl border border-stone-200/90 p-5 sm:p-6 shadow-2xs">
           <OfficerAnnouncementsPanel
@@ -1240,7 +1238,6 @@ export function StudentMentorshipHubView({
         </div>
       )}
 
-      {/* 3. SHARED NOTES FEED */}
       {activeTab === "notes" && (
         <div className="bg-white rounded-3xl border border-stone-200/90 p-6 sm:p-8 shadow-xs space-y-6">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-4 border-b border-stone-100">
@@ -1291,7 +1288,6 @@ export function StudentMentorshipHubView({
                         </p>
                       )}
 
-                      {/* File Attachment Card if note has attached file */}
                       {hasFile && (
                         <div className="mt-3.5 p-3 rounded-xl bg-white border border-stone-200/90 shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                           <div className="flex items-center gap-3 overflow-hidden min-w-0">
@@ -1339,7 +1335,6 @@ export function StudentMentorshipHubView({
                         </div>
                       )}
 
-                      {/* Action Bar if note has NO binary file attachment (Text-only note) */}
                       {!hasFile && (
                         <div className="mt-3.5 pt-2.5 border-t border-stone-200/50 flex items-center justify-end gap-2">
                           <button
@@ -1386,7 +1381,6 @@ export function StudentMentorshipHubView({
         </div>
       )}
 
-      {/* 4. PREVIOUS SESSIONS FEED */}
       {activeTab === "sessions" && (
         <div className="bg-white rounded-3xl border border-stone-200/90 p-6 sm:p-8 shadow-xs space-y-6">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-stone-100">
@@ -1399,7 +1393,6 @@ export function StudentMentorshipHubView({
               </p>
             </div>
 
-            {/* Filter pills */}
             <div className="flex items-center gap-1.5 bg-stone-100/80 p-1 rounded-xl self-start sm:self-center">
               {(["all", "completed", "scheduled"] as const).map((filterKey) => {
                 const count =
@@ -1491,7 +1484,6 @@ export function StudentMentorshipHubView({
                           </h4>
                         </div>
 
-                        {/* Date & Time pill */}
                         <div className="flex items-center gap-2.5 text-xs text-stone-600 font-mono bg-white px-3 py-1.5 rounded-xl border border-stone-200 self-start">
                           <div className="flex items-center gap-1.5 text-stone-800 font-semibold">
                             <Calendar className="w-3.5 h-3.5 text-primary-600" />
@@ -1507,7 +1499,6 @@ export function StudentMentorshipHubView({
                         </div>
                       </div>
 
-                      {/* Attached Note / PDF Pill if available */}
                       {sess.attachedNote && (() => {
                         const fileInfo = getFileTypeInfo(
                           sess.attachedNote.fileName,
@@ -1600,7 +1591,6 @@ export function StudentMentorshipHubView({
                         );
                       })()}
 
-                      {/* Video Room link for scheduled session */}
                       {isScheduled && (
                         <div className="pt-2 border-t border-stone-200/60 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
                           <div className="flex items-center gap-2 text-stone-600">
@@ -1630,7 +1620,6 @@ export function StudentMentorshipHubView({
                         </div>
                       )}
 
-                      {/* Post-Session 24-Hour Student Rating Footer */}
                       {!isCancelled && (() => {
                         const evalResult = resolveSessionRatingEval(sess);
 
@@ -1709,7 +1698,6 @@ export function StudentMentorshipHubView({
         </div>
       )}
 
-      {/* 3. TASK TIMELINE */}
       {activeTab === "timeline" && (
         <div className="bg-white rounded-3xl border border-stone-200/90 p-6 sm:p-8 shadow-xs space-y-6">
           <div className="pb-4 border-b border-stone-100">
@@ -1725,7 +1713,6 @@ export function StudentMentorshipHubView({
             <div className="relative pl-6 space-y-6 before:absolute before:left-2 before:top-2 before:bottom-2 before:w-0.5 before:bg-stone-200">
               {current.completedTasks.map((task) => (
                 <div key={task.id} className="relative">
-                  {/* Timeline dot */}
                   <div className="absolute -left-6 top-1 w-4 h-4 rounded-full bg-emerald-500 border-2 border-white shadow-xs flex items-center justify-center" />
 
                   <div className="p-4 rounded-2xl bg-stone-50 border border-stone-200/80">
@@ -1755,7 +1742,6 @@ export function StudentMentorshipHubView({
                 const isMissed = task.dueDate ? isTaskExpired(task.dueDate) : false;
                 return (
                   <div key={task.id} className="relative">
-                    {/* Timeline dot */}
                     <div
                       className={`absolute -left-6 top-1 w-4 h-4 rounded-full border-2 border-white shadow-xs flex items-center justify-center ${
                         isMissed ? "bg-rose-500" : "bg-blue-500"
@@ -1821,7 +1807,6 @@ export function StudentMentorshipHubView({
         </div>
       )}
 
-      {/* Note View / Reading Modal */}
       {viewingNote && (
         <ModalPortal>
           <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-deep/35 backdrop-blur-sm">
@@ -1851,7 +1836,6 @@ export function StudentMentorshipHubView({
               </button>
             </div>
 
-            {/* Note text content */}
             <div className="max-h-80 overflow-y-auto pr-1 space-y-3">
               {viewingNote.content ? (
                 <p className="text-sm text-body whitespace-pre-wrap leading-relaxed">
@@ -1864,7 +1848,6 @@ export function StudentMentorshipHubView({
               )}
             </div>
 
-            {/* Attached file if present in note */}
             {viewingNote.fileUrl && (() => {
               const fileInfo = getFileTypeInfo(viewingNote.fileName, viewingNote.fileType);
               const downloadUrl = getAttachmentDownloadUrl(viewingNote.fileUrl, viewingNote.fileName);
@@ -1915,7 +1898,6 @@ export function StudentMentorshipHubView({
               );
             })()}
 
-            {/* Modal actions */}
             <div className="pt-4 border-t border-[#EFE7DA] flex items-center justify-between gap-3">
               <div className="flex items-center gap-2">
                 <button
@@ -1958,7 +1940,6 @@ export function StudentMentorshipHubView({
         </ModalPortal>
       )}
 
-      {/* Post-Session Rating Modal (24-Hour Window) */}
       {ratingTargetSession && current && (
         <ModalPortal>
           <div
@@ -2087,7 +2068,6 @@ export function StudentMentorshipHubView({
         </ModalPortal>
       )}
 
-      {/* Terminate Mentorship Confirmation Modal */}
       {current && (
         <TerminateMentorshipModal
           isOpen={isTerminateModalOpen}

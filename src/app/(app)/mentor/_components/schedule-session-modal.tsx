@@ -42,11 +42,14 @@ const SESSION_STEPS = [
 function getRelativeDateIso(daysOffset: number): string {
   const d = new Date();
   d.setDate(d.getDate() + daysOffset);
-  return d.toISOString().split("T")[0];
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
-function generateRoomLink(): string {
-  return `https://meet.alma.edu/session/${Math.random().toString(36).substring(2, 9)}`;
+function sessionStart(date: string, time: string): Date | null {
+  if (!date || !time) return null;
+  const start = new Date(`${date}T${time}:00`);
+  return Number.isNaN(start.getTime()) ? null : start;
 }
 
 function formatTime12Label(hhmm: string): string {
@@ -84,7 +87,7 @@ export function ScheduleSessionModal({
   const [date, setDate] = useState(tomorrow);
   const [time, setTime] = useState("15:00");
   const [durationMinutes, setDurationMinutes] = useState<number>(45);
-  const [location, setLocation] = useState(generateRoomLink);
+  const [location, setLocation] = useState("");
 
   const [showNotesSection, setShowNotesSection] = useState(false);
   const [noteTitle, setNoteTitle] = useState("");
@@ -96,15 +99,25 @@ export function ScheduleSessionModal({
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    if (isOpen) {
-      setStep(0);
-      setFormError(null);
-      const matched =
-        initialMenteeId && activeMentees.some((m) => m.id === initialMenteeId)
-          ? initialMenteeId
-          : activeMentees[0]?.id || "all";
-      setSelectedMenteeId(matched);
-    }
+    if (!isOpen) return;
+    setStep(0);
+    setFormError(null);
+    setIsSubmitting(false);
+    setTitle("");
+    setDate(getRelativeDateIso(1));
+    setTime("15:00");
+    setDurationMinutes(45);
+    setLocation("");
+    setShowNotesSection(false);
+    setNoteTitle("");
+    setNoteContent("");
+    setNoteFile(null);
+    if (fileInputRef.current) fileInputRef.current.value = "";
+    const matched =
+      initialMenteeId && activeMentees.some((m) => m.id === initialMenteeId)
+        ? initialMenteeId
+        : activeMentees[0]?.id || "all";
+    setSelectedMenteeId(matched);
   }, [isOpen, activeMentees, initialMenteeId]);
 
   const handleStepChange = (nextStep: number) => {
@@ -122,9 +135,16 @@ export function ScheduleSessionModal({
           return;
         }
       }
-      if (step === 1 && !date) {
-        setFormError("Choose a session date to continue.");
-        return;
+      if (step === 1) {
+        const start = sessionStart(date, time);
+        if (!start) {
+          setFormError("Choose a session date and time to continue.");
+          return;
+        }
+        if (start.getTime() <= Date.now()) {
+          setFormError("Pick a date and time in the future.");
+          return;
+        }
       }
     }
     setStep(nextStep);
@@ -138,6 +158,18 @@ export function ScheduleSessionModal({
     }
     if (!title.trim() || !date || !time.trim() || !location.trim()) {
       setFormError("Please complete the topic, date, time, and room URL.");
+      return;
+    }
+    const start = sessionStart(date, time.trim());
+    if (!start || start.getTime() <= Date.now()) {
+      setFormError("Pick a date and time in the future.");
+      return;
+    }
+    try {
+      const url = new URL(location.trim());
+      if (url.protocol !== "https:" && url.protocol !== "http:") throw new Error();
+    } catch {
+      setFormError("Enter a valid meeting link, e.g. https://meet.google.com/abc-defg-hij.");
       return;
     }
 
@@ -259,7 +291,6 @@ export function ScheduleSessionModal({
       error={formError}
       maxWidthClass="max-w-xl"
     >
-      {/* STEP 1: PARTICIPANT & TOPIC */}
       {step === 0 && (
         <div className="space-y-5">
           <div className="space-y-2">
@@ -357,8 +388,6 @@ export function ScheduleSessionModal({
           </div>
         </div>
       )}
-
-      {/* STEP 2: DATE & INTERACTIVE CIRCULAR CLOCK */}
       {step === 1 && (
         <div className="space-y-5">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-[#EFE7DA]">
@@ -381,7 +410,7 @@ export function ScheduleSessionModal({
             <input
               type="date"
               required
-              min={new Date().toISOString().split("T")[0]}
+              min={getRelativeDateIso(0)}
               value={date}
               onChange={(e) => setDate(e.target.value)}
               className="px-3 py-1.5 rounded-xl bg-[#FAF6F0] border border-[#E6DDD0] text-xs font-mono text-deep focus:outline-none focus:bg-white focus:border-deep"
@@ -396,26 +425,16 @@ export function ScheduleSessionModal({
           />
         </div>
       )}
-
-      {/* STEP 3: VIDEO LINK & PREP NOTES */}
       {step === 2 && (
         <div className="space-y-5">
           <div className="space-y-1.5">
-            <div className="flex items-center justify-between">
-              <label className="text-xs font-medium text-deep">
-                Video consultation room URL *
-              </label>
-              <button
-                type="button"
-                onClick={() => setLocation(generateRoomLink())}
-                className="text-xs font-medium text-primary-700 hover:text-deep cursor-pointer"
-              >
-                New link
-              </button>
-            </div>
+            <label className="block text-xs font-medium text-deep">
+              Video consultation room URL *
+            </label>
             <input
               type="url"
               required
+              placeholder="https://meet.google.com/abc-defg-hij"
               value={location}
               onChange={(e) => setLocation(e.target.value)}
               className="w-full px-3.5 py-2.5 rounded-xl bg-[#FAF6F0] border border-[#E6DDD0] text-xs font-mono text-deep focus:outline-none focus:bg-white focus:border-deep"
@@ -533,4 +552,3 @@ export function ScheduleSessionModal({
   );
 }
 
-export default ScheduleSessionModal;

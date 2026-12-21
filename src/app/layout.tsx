@@ -1,19 +1,11 @@
 import type { Metadata } from "next";
-import { Newsreader, Plus_Jakarta_Sans, JetBrains_Mono } from "next/font/google";
+import { Poppins, JetBrains_Mono } from "next/font/google";
 import "./globals.css";
 
-const newsreader = Newsreader({
+const poppins = Poppins({
   subsets: ["latin"],
-  weight: ["400", "500", "600", "700"],
-  style: ["normal", "italic"],
-  variable: "--font-newsreader",
-  display: "swap",
-});
-
-const plusJakarta = Plus_Jakarta_Sans({
-  subsets: ["latin"],
-  weight: ["400", "500", "600", "700", "800"],
-  variable: "--font-plus-jakarta",
+  weight: ["300", "400", "500", "600", "700", "800"],
+  variable: "--font-poppins",
   display: "swap",
 });
 
@@ -45,7 +37,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
       data-scroll-behavior="smooth"
       suppressHydrationWarning
       style={{ colorScheme: "light" }}
-      className={`h-full bg-background antialiased scroll-smooth ${newsreader.variable} ${plusJakarta.variable} ${jetbrainsMono.variable}`}
+      className={`h-full bg-background antialiased scroll-smooth ${poppins.variable} ${jetbrainsMono.variable}`}
     >
       <body className="min-h-full flex flex-col font-sans text-body bg-background">
         {children}

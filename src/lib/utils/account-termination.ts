@@ -1,5 +1,5 @@
 import mongoose from "mongoose";
-import { db } from "@/lib/auth";
+import { db } from "@/lib/db";
 import {
   User,
   StudentProfile,

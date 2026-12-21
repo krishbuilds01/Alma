@@ -19,6 +19,18 @@ import {
 
 export const dynamic = "force-dynamic";
 
+function gateMeetingLink<T extends { status: string; startTime: string; endTime: string; meetingLink: string | null }>(
+  session: T
+): T {
+  const now = Date.now();
+  const start = new Date(session.startTime).getTime();
+  const end = new Date(session.endTime).getTime();
+  if (session.status !== "scheduled" || now < start - 15 * 60 * 1000 || now > end) {
+    return { ...session, meetingLink: null };
+  }
+  return session;
+}
+
 const createSessionSchema = z
   .object({
     startTime: z.string().datetime({ message: "startTime must be a valid ISO-8601 UTC string" }),
@@ -37,20 +49,12 @@ const createSessionSchema = z
       .array(z.string().min(1, "Mentee ID cannot be empty"))
       .min(1, "At least one mentee is required")
       .max(20, "A session cannot include more than 20 mentees")
-      .transform((arr) => Array.from(new Set(arr))), // Deduplicate
+      .transform((arr) => Array.from(new Set(arr))),
     meetingLink: z.string().trim().min(1, "Meeting link is required"),
     requestId: z.string().trim().optional(),
   })
   .strict();
 
-/**
- * POST /api/sessions
- * Creates a new mentor–mentee session with:
- * 1. Strict input validation
- * 2. Active mentee membership enforcement
- * 3. Layer 1 friendly overlap pre-check
- * 4. Layer 2 race-condition safe 5-minute bucket slot reservations
- */
 export async function POST(request: NextRequest) {
   try {
     if (!checkOriginIfPresent(request)) {
@@ -92,12 +96,10 @@ export async function POST(request: NextRequest) {
     const { durationMinutes, topic, menteeIds, meetingLink, requestId } = parsed.data;
     let startTime = new Date(parsed.data.startTime);
 
-    // Round or check 5-minute increment
     if (!isFiveMinuteIncrement(startTime)) {
       startTime = roundToFiveMinutes(startTime);
     }
 
-    // Must be at least 5 minutes in the future
     const now = Date.now();
     const MINIMUM_FUTURE_MS = 5 * 60 * 1000;
     if (startTime.getTime() < now + MINIMUM_FUTURE_MS) {
@@ -110,7 +112,6 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Validate meeting link against secure allow-list
     const linkValidation = validateMeetingLink(meetingLink);
     if (!linkValidation.isValid || !linkValidation.normalized) {
       return NextResponse.json(
@@ -120,7 +121,6 @@ export async function POST(request: NextRequest) {
     }
     const normalizedMeetingLink = linkValidation.normalized;
 
-    // Check for idempotency via requestId
     if (requestId) {
       const existingRequestSession = await MentorSession.findOne({
         mentorId: dbAuth.userId,
@@ -128,12 +128,12 @@ export async function POST(request: NextRequest) {
       }).lean();
 
       if (existingRequestSession) {
-        const serialized = serializeSession(existingRequestSession, dbAuth.userId, role);
+        const found = serializeSession(existingRequestSession, dbAuth.userId, role);
+        const serialized = found ? gateMeetingLink(found) : found;
         return NextResponse.json({ success: true, session: serialized }, { status: 200 });
       }
     }
 
-    // Validate all menteeIds are valid ObjectIds
     for (const mId of menteeIds) {
       if (!mongoose.Types.ObjectId.isValid(mId)) {
         return NextResponse.json(
@@ -144,10 +144,6 @@ export async function POST(request: NextRequest) {
     }
     const menteeObjectIds = menteeIds.map((id) => new mongoose.Types.ObjectId(id));
 
-    // =========================================================================
-    // ACTIVE MENTEE ELIGIBILITY VERIFICATION
-    // Mentee is eligible if an active, non-deleted Mentorship exists with this mentor.
-    // =========================================================================
     const activeMentorships = await Mentorship.find({
       mentorId: dbAuth.userId,
       studentId: { $in: menteeObjectIds },
@@ -169,14 +165,8 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Calculate endTime
     const endTime = new Date(startTime.getTime() + durationMinutes * 60 * 1000);
 
-    // =========================================================================
-    // LAYER 1: FRIENDLY PRE-CHECK OVERLAP DETECTION
-    // Formula: newStart < existingEnd AND newEnd > existingStart
-    // Status must be "scheduled"
-    // =========================================================================
     const conflictingSession = await MentorSession.findOne({
       mentorId: dbAuth.userId,
       status: "scheduled",
@@ -200,7 +190,19 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Also check legacy Session collection for overlapping scheduled calls using the exact UTC instant
+    const menteeConflict = await MentorSession.findOne({
+      menteeIds: { $in: menteeObjectIds },
+      status: "scheduled",
+      startTime: { $lt: endTime },
+      endTime: { $gt: startTime },
+    }).lean();
+    if (menteeConflict) {
+      return NextResponse.json(
+        { error: "A selected mentee already has a scheduled session during this time window", code: "SESSION_OVERLAP" },
+        { status: 409 }
+      );
+    }
+
     const legacyOverlap = await checkSessionOverlap({
       mentorId: dbAuth.userId,
       date: startTime,
@@ -219,22 +221,16 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // =========================================================================
-    // LAYER 2: RACE-CONDITION SAFETY VIA MentorSessionSlot (Standalone MongoDB)
-    // Inserts 5-minute slot documents with unique index on { mentorId, slot }.
-    // =========================================================================
     const sessionId = new mongoose.Types.ObjectId();
     const slotDates = generate5MinSlots(startTime, durationMinutes);
-    const slotDocs = slotDates.map((slot) => ({
-      mentorId: new mongoose.Types.ObjectId(dbAuth.userId),
-      slot,
-      sessionId,
-    }));
+    const participantIds = [new mongoose.Types.ObjectId(dbAuth.userId), ...menteeObjectIds];
+    const slotDocs = participantIds.flatMap((participantId) =>
+      slotDates.map((slot) => ({ mentorId: participantId, slot, sessionId }))
+    );
 
     try {
       await MentorSessionSlot.insertMany(slotDocs, { ordered: true });
     } catch (insertErr: unknown) {
-      // Clean up any slots that might have been partially written for this sessionId
       await MentorSessionSlot.deleteMany({ sessionId });
 
       const isDuplicateKey =
@@ -255,7 +251,6 @@ export async function POST(request: NextRequest) {
       throw insertErr;
     }
 
-    // Insert the session document
     try {
       const newSession = await MentorSession.create({
         _id: sessionId,
@@ -270,10 +265,10 @@ export async function POST(request: NextRequest) {
         requestId: requestId || undefined,
       });
 
-      const serialized = serializeSession(newSession, dbAuth.userId, role);
+      const created = serializeSession(newSession, dbAuth.userId, role);
+      const serialized = created ? gateMeetingLink(created) : created;
       return NextResponse.json({ success: true, session: serialized }, { status: 201 });
     } catch (createErr) {
-      // Rollback inserted slots if creating MentorSession failed
       await MentorSessionSlot.deleteMany({ sessionId });
       throw createErr;
     }
@@ -286,12 +281,6 @@ export async function POST(request: NextRequest) {
   }
 }
 
-/**
- * GET /api/sessions
- * Returns sessions for the authenticated user (mentor or mentee).
- * Supports filters: ?status=scheduled|cancelled|completed & ?from=ISO & ?to=ISO
- * Serializes sessions enforcing the 15-minute meeting link privacy gate for mentees.
- */
 export async function GET(request: NextRequest) {
   try {
     await connectDB();
@@ -346,7 +335,8 @@ export async function GET(request: NextRequest) {
 
     const serializedSessions = sessions
       .map((s) => serializeSession(s, dbAuth.userId, role))
-      .filter((s): s is NonNullable<typeof s> => s !== null);
+      .filter((s): s is NonNullable<typeof s> => s !== null)
+      .map(gateMeetingLink);
 
     return NextResponse.json({ sessions: serializedSessions });
   } catch (err: unknown) {

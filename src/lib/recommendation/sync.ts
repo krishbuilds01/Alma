@@ -61,7 +61,10 @@ export async function syncMentorProfileToMlService(mentorUserId: string): Promis
     const candidate: MentorCandidate = {
       mentorId: String(userDoc._id),
       name: (userDoc.name as string) || "Alumni Mentor",
-      institutionId: (userDoc.institutionId as string) || "INST-001",
+      institutionId:
+        !userDoc.institutionId || userDoc.institutionId === "Lovely Professional University"
+          ? "INST-001"
+          : (userDoc.institutionId as string),
       isVerified: Boolean(userDoc.isVerified) && userDoc.verificationStatus === "verified",
       verificationStatus: userDoc.verificationStatus || "pending",
       isDeleted: Boolean(userDoc.isDeleted),

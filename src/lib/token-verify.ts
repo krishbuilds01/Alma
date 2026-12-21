@@ -1,5 +1,5 @@
 import { jwtVerify, type JWTPayload } from "jose";
-import { NextResponse, type NextRequest } from "next/server";
+import { NextResponse } from "next/server";
 
 export interface VerifiedTokenPayload extends JWTPayload {
   sub: string;
@@ -8,7 +8,6 @@ export interface VerifiedTokenPayload extends JWTPayload {
   institutionId?: string;
 }
 
-const DEFAULT_SECRET = "default_development_secret_change_me";
 const SAFE_HOST_PATTERN = /^(\[[0-9a-fA-F:]+\]|[a-zA-Z0-9.-]+)(:\d+)?$/;
 
 function getConfiguredTrustedHosts(): Set<string> {
@@ -23,11 +22,11 @@ function getConfiguredTrustedHosts(): Set<string> {
       hosts.add(trimmed.toLowerCase());
     }
   }
-  if (process.env.BETTER_AUTH_URL) {
+  const appUrl = process.env.APP_URL || process.env.BETTER_AUTH_URL;
+  if (appUrl) {
     try {
-      hosts.add(new URL(process.env.BETTER_AUTH_URL).host.toLowerCase());
+      hosts.add(new URL(appUrl).host.toLowerCase());
     } catch {
-      // Ignore malformed BETTER_AUTH_URL
     }
   }
   return hosts;
@@ -60,7 +59,6 @@ export function getEffectiveRequestOrigins(request: Request): string[] {
     parsedUrlHost = parsedUrl.host;
     origins.add(parsedUrl.origin);
   } catch {
-    // Ignore malformed request.url
   }
 
   const forwardedProtoRaw = request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim().toLowerCase();
@@ -95,7 +93,6 @@ export function getEffectiveRequestOrigin(request: Request): string {
     parsedUrlHost = parsedUrl.host;
     fallbackOrigin = parsedUrl.origin;
   } catch {
-    // Keep fallbackOrigin
   }
 
   const effectiveProto =
@@ -118,7 +115,7 @@ export function getEffectiveRequestOrigin(request: Request): string {
 
 export function isSecureRequest(request?: Request): boolean {
   if (!request) {
-    return process.env.BETTER_AUTH_URL?.startsWith("https://") ?? true;
+    return (process.env.APP_URL || process.env.BETTER_AUTH_URL)?.startsWith("https://") ?? true;
   }
 
   const forwardedProto = request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim().toLowerCase();
@@ -128,13 +125,12 @@ export function isSecureRequest(request?: Request): boolean {
   try {
     if (new URL(request.url).protocol === "https:") return true;
   } catch {
-    // Ignore malformed request.url
   }
 
-  const betterAuthUrl = process.env.BETTER_AUTH_URL;
-  if (betterAuthUrl?.startsWith("https://")) {
+  const appUrl = process.env.APP_URL || process.env.BETTER_AUTH_URL;
+  if (appUrl?.startsWith("https://")) {
     try {
-      const configuredHost = new URL(betterAuthUrl).host;
+      const configuredHost = new URL(appUrl).host;
       const incomingHost =
         request.headers.get("x-forwarded-host")?.split(",")[0]?.trim() ||
         request.headers.get("host")?.split(",")[0]?.trim();
@@ -142,7 +138,6 @@ export function isSecureRequest(request?: Request): boolean {
         return true;
       }
     } catch {
-      // Ignore malformed BETTER_AUTH_URL
     }
   }
 
@@ -154,12 +149,13 @@ export function shouldUseSecureCookies(request?: Request): boolean {
 }
 
 function getSecretKey(): Uint8Array {
-  const secret = process.env.BETTER_AUTH_SECRET;
-  if (!secret) {
-    if (process.env.NODE_ENV === "production") {
-      throw new Error("BETTER_AUTH_SECRET must be configured in production.");
-    }
-    return new TextEncoder().encode(DEFAULT_SECRET);
+  const secret = process.env.AUTH_SECRET || process.env.BETTER_AUTH_SECRET;
+  if (
+    !secret ||
+    (process.env.NODE_ENV === "production" &&
+      (secret.length < 32 || secret === "default_development_secret_change_me"))
+  ) {
+    throw new Error("AUTH_SECRET is missing or invalid.");
   }
   return new TextEncoder().encode(secret);
 }
@@ -200,11 +196,6 @@ function setCachedTokenPayload(token: string, payload: VerifiedTokenPayload | nu
   });
 }
 
-/**
- * Verifies a JWT access token using Web Crypto (jose) with sub-millisecond in-memory caching.
- * Safe to run in Edge Middleware, Server Components, and Node.js runtimes.
- * Returns the decoded payload if valid and unexpired; returns null otherwise.
- */
 export async function verifyAccessToken(token: string | undefined | null): Promise<VerifiedTokenPayload | null> {
   if (!token || typeof token !== "string" || token.trim() === "") {
     return null;
@@ -215,11 +206,15 @@ export async function verifyAccessToken(token: string | undefined | null): Promi
     return cached;
   }
 
-  const key = getSecretKey();
-  const configuredIssuer = process.env.BETTER_AUTH_URL || "alma-network";
+  let key: Uint8Array;
+  try {
+    key = getSecretKey();
+  } catch {
+    return null;
+  }
+  const configuredIssuer = process.env.APP_URL || process.env.BETTER_AUTH_URL || "alma-network";
 
   try {
-    // Attempt standard verification with configured issuer and audience
     const { payload } = await jwtVerify(token, key, {
       issuer: configuredIssuer,
       audience: "alumni-api",
@@ -235,7 +230,6 @@ export async function verifyAccessToken(token: string | undefined | null): Promi
     setCachedTokenPayload(token, verified, Math.min(expMs, 60_000));
     return verified;
   } catch {
-    // Reject tokens failing issuer, audience, expiration, or signature verification
     setCachedTokenPayload(token, null, 10_000);
     return null;
   }
@@ -243,37 +237,6 @@ export async function verifyAccessToken(token: string | undefined | null): Promi
 
 export const ADMIN_2FA_COOKIE_NAME = "admin_2fa_challenge";
 
-const AUTH_COOKIE_NAMES = [
-  "access_token",
-  "refresh_token",
-  ADMIN_2FA_COOKIE_NAME,
-  "better-auth.session_token",
-  "better-auth.session_data",
-  "better-auth.two_factor",
-  "__Secure-better-auth.session_token",
-  "__Secure-better-auth.session_data",
-  "__Secure-better-auth.two_factor",
-  "csrf_token",
-] as const;
-
-export function hasAnyAuthCookie(request: NextRequest | Request): boolean {
-  if ("cookies" in request && typeof request.cookies?.get === "function") {
-    return AUTH_COOKIE_NAMES.some((name) => Boolean(request.cookies.get(name)?.value));
-  }
-  const cookieHeader = request.headers.get("cookie") || "";
-  if (!cookieHeader) return false;
-  return AUTH_COOKIE_NAMES.some((name) =>
-    cookieHeader.split(";").some((part) => {
-      const [rawName, ...rest] = part.trim().split("=");
-      return rawName === name && rest.join("=").length > 0;
-    })
-  );
-}
-
-/**
- * Purges all authentication session and CSRF cookies from an outgoing HTTP response.
- * Sets maxAge=0 and expires in the past with path=/ to ensure the browser discards them.
- */
 export function clearResponseAuthCookies(response: NextResponse, request?: Request): void {
   const secure = shouldUseSecureCookies(request);
   const clearHttpOnlyOptions = {
@@ -300,7 +263,6 @@ export function clearResponseAuthCookies(response: NextResponse, request?: Reque
     secure,
   });
 
-  // Always emit __Secure- prefixed deletions in production or when connection/host supports Secure cookies
   let isLocalhost = false;
   if (request) {
     try {
@@ -321,27 +283,6 @@ export function clearResponseAuthCookies(response: NextResponse, request?: Reque
   }
 }
 
-/**
- * Creates a redirect to /login and forcibly clears all authentication cookies.
- * This completely breaks infinite redirect loops (login <-> dashboard) caused by corrupt/expired cookies.
- */
-export function redirectToLoginWithCleanCookies(
-  request: NextRequest,
-  callbackPath?: string
-): NextResponse {
-  const redirectUrl = new URL("/login", getEffectiveRequestOrigin(request));
-  if (callbackPath && callbackPath !== "/" && callbackPath !== "/dashboard") {
-    redirectUrl.searchParams.set("callbackUrl", callbackPath);
-  }
-
-  const response = NextResponse.redirect(redirectUrl);
-  clearResponseAuthCookies(response, request);
-  return response;
-}
-
-/**
- * Role categorization helpers.
- */
 export function isMentorRole(role?: string): boolean {
   if (!role) return false;
   const normalized = role.toLowerCase();
@@ -373,9 +314,6 @@ export function isStudentRole(role?: string): boolean {
   return normalized === "student";
 }
 
-/**
- * Returns the canonical dashboard route for a given user role.
- */
 export function getRoleDashboard(role?: string): string {
   if (isAdminRole(role)) {
     return "/admin";

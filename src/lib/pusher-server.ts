@@ -62,7 +62,7 @@ export async function broadcastToMentorChannel(
   data: unknown
 ): Promise<boolean> {
   const server = getPusherServer();
-  const channel = `mentor-broadcast-${mentorId}`;
+  const channel = `private-mentor-broadcast-${mentorId}`;
 
   if (!server) {
     if (process.env.NODE_ENV === "development") {

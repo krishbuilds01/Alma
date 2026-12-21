@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { X, AlertTriangle, Loader2 } from "lucide-react";
 import { terminateMentorshipAction } from "@/actions/mentorship";
 import { ModalPortal } from "./modal-portal";
@@ -26,27 +26,33 @@ export function TerminateMentorshipModal({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  // Focus lock and Escape key listener
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && isOpen && !isSubmitting) {
-        onClose();
-      }
-    };
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  const wasOpenRef = useRef(false);
 
-    if (isOpen) {
-      document.body.style.overflow = "hidden";
-      window.addEventListener("keydown", handleKeyDown);
+  useEffect(() => {
+    if (isOpen && !wasOpenRef.current) {
       setReason("");
       setErrorMessage(null);
       setIsSubmitting(false);
     }
+    wasOpenRef.current = isOpen;
+  }, [isOpen]);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !isSubmitting) {
+        onCloseRef.current();
+      }
+    };
+    document.body.style.overflow = "hidden";
+    window.addEventListener("keydown", handleKeyDown);
     return () => {
       document.body.style.overflow = "";
       window.removeEventListener("keydown", handleKeyDown);
     };
-  }, [isOpen, isSubmitting, onClose]);
+  }, [isOpen, isSubmitting]);
 
   if (!isOpen) return null;
 
@@ -100,7 +106,6 @@ export function TerminateMentorshipModal({
       }}
     >
       <div className="alma-pop-in bg-white rounded-2xl border border-[#E6DDD0] shadow-[0_24px_60px_-15px_rgba(34,20,43,0.22)] max-w-md w-full overflow-hidden">
-        {/* Modal Top Bar */}
         <div className="flex items-start justify-between px-6 sm:px-7 pt-6 pb-4 border-b border-[#EFE7DA]">
           <div>
             <h2
@@ -128,7 +133,6 @@ export function TerminateMentorshipModal({
           </button>
         </div>
 
-        {/* Modal Body */}
         <form onSubmit={handleConfirm} className="px-6 sm:px-7 py-5 space-y-4">
           <div className="pl-3.5 border-l-2 border-rose-400 text-xs text-body space-y-1">
             <p className="font-medium text-deep">
@@ -139,7 +143,6 @@ export function TerminateMentorshipModal({
             </p>
           </div>
 
-          {/* Mandatory reason feedback */}
           <div>
             <div className="flex items-center justify-between mb-1.5">
               <label
@@ -180,7 +183,6 @@ export function TerminateMentorshipModal({
             </p>
           </div>
 
-          {/* Error Message */}
           {errorMessage && (
             <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-center gap-2">
               <AlertTriangle className="w-3.5 h-3.5 text-rose-600 shrink-0" />
@@ -188,7 +190,6 @@ export function TerminateMentorshipModal({
             </div>
           )}
 
-          {/* Modal Action Buttons */}
           <div className="pt-3 border-t border-[#EFE7DA] flex items-center justify-between gap-3">
             <button
               type="button"

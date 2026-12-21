@@ -44,6 +44,7 @@ interface MentorRequestsListProps {
     stoppedByName?: string;
     stoppedAt?: string;
   };
+  onResolved?: (requestId: string, outcome: "accepted" | "declined") => void;
 }
 
 export function MentorRequestsList({
@@ -52,6 +53,7 @@ export function MentorRequestsList({
   maxMenteesLimit,
   isIntakePaused = false,
   intakeLock,
+  onResolved,
 }: MentorRequestsListProps) {
   const [requests, setRequests] = useState<PendingRequestItem[]>(initialRequests);
   const [activeCount, setActiveCount] = useState(activeMenteesCount);
@@ -88,6 +90,7 @@ export function MentorRequestsList({
           });
           setRequests((prev) => prev.filter((r) => r.id !== requestId));
           setActiveCount((c) => c + 1);
+          onResolved?.(requestId, "accepted");
         } else {
           setNotification({
             type: "error",
@@ -119,6 +122,7 @@ export function MentorRequestsList({
             message: "Mentorship request declined.",
           });
           setRequests((prev) => prev.filter((r) => r.id !== requestId));
+          onResolved?.(requestId, "declined");
         } else {
           setNotification({
             type: "error",
@@ -138,7 +142,6 @@ export function MentorRequestsList({
 
   return (
     <div className="space-y-6">
-      {/* Capacity Status Banner */}
       <div className="alma-enter p-4 sm:p-5 rounded-2xl bg-white border border-[#E6DDD0] shadow-[0_1px_2px_rgba(34,20,43,0.03)] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-2.5">
@@ -190,8 +193,6 @@ export function MentorRequestsList({
           </span>
         </div>
       </div>
-
-      {/* Officer Intake Stop Banner */}
       {isStoppedByOfficer && (
         <div className="p-4 rounded-2xl bg-rose-50 border border-rose-200 text-xs text-rose-950 space-y-2">
           <div className="flex items-start gap-2.5">
@@ -214,8 +215,6 @@ export function MentorRequestsList({
           )}
         </div>
       )}
-
-      {/* Action Notification Alert */}
       {notification && (
         <div
           className={`alma-step-enter p-4 rounded-xl text-xs flex items-start gap-2.5 ${
@@ -232,8 +231,6 @@ export function MentorRequestsList({
           <span>{notification.message}</span>
         </div>
       )}
-
-      {/* Requests List */}
       {requests.length > 0 ? (
         <div className="space-y-4">
           {requests.map((req, idx) => {
@@ -246,7 +243,6 @@ export function MentorRequestsList({
                 className="alma-enter alma-card-interactive bg-white rounded-2xl border border-[#E6DDD0] p-6 shadow-[0_1px_2px_rgba(34,20,43,0.04)] flex flex-col md:flex-row md:items-start justify-between gap-6 cursor-pointer group"
                 style={{ "--stagger": `${idx * 50}ms` } as React.CSSProperties}
               >
-                {/* Left: Student Identity & Note */}
                 <div className="flex items-start gap-4 flex-1">
                   <div className="w-12 h-12 rounded-xl overflow-hidden bg-[#EFE7DA] border border-[#E6DDD0] relative shrink-0">
                     {req.studentAvatarUrl ? (
@@ -283,8 +279,6 @@ export function MentorRequestsList({
                         {req.studentMajor}
                       </p>
                     </div>
-
-                    {/* Introductory Note Quote Box */}
                     <div className="p-3.5 rounded-xl bg-[#FAF6F0] border border-[#E6DDD0] text-xs text-deep leading-relaxed italic">
                       &ldquo;{req.message}&rdquo;
                     </div>
@@ -310,8 +304,6 @@ export function MentorRequestsList({
                     </div>
                   </div>
                 </div>
-
-                {/* Right: Actions */}
                 <div
                   className="flex sm:flex-col md:flex-row items-center gap-2.5 shrink-0 self-end md:self-center"
                   onClick={(e) => e.stopPropagation()}
@@ -364,8 +356,6 @@ export function MentorRequestsList({
           </p>
         </div>
       )}
-
-      {/* Student Career Profile Modal */}
       {selectedRequestForProfile && (
         <StudentCareerProfileModal
           isOpen={Boolean(selectedRequestForProfile)}
@@ -384,7 +374,7 @@ export function MentorRequestsList({
             setSelectedRequestForProfile(null);
           }}
           isProcessing={isPending && activeActionId === selectedRequestForProfile.id}
-          isAtCapacity={acceptDisabled}
+          acceptDisabled={acceptDisabled}
           acceptDisabledReason={acceptDisabled ? acceptDisabledLabel : undefined}
         />
       )}

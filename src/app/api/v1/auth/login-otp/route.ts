@@ -46,7 +46,6 @@ export async function POST(request: Request) {
     const { email, otp } = parsed.data;
     const normalizedEmail = email.toLowerCase().trim();
 
-    // Rate limit login attempts
     const allowed = await checkRateLimit(`login-otp:${normalizedEmail}`);
     if (!allowed) {
       await recordAuthEvent({ kind: "login_rate_limited", requestId, method: "email_otp", reason: "account_limit" });
@@ -58,14 +57,72 @@ export async function POST(request: Request) {
 
     await connectDB();
 
-    // Verify user account exists
     const user = await User.findOne({ email: normalizedEmail });
     if (!user) {
       await recordAuthEvent({ kind: "login_invalid_credentials", requestId, method: "email_otp" });
       return NextResponse.json(
-        { error: "Invalid verification code or account." },
+        { error: "Invalid or expired verification code." },
         { status: 401 }
       );
+    }
+
+    const redisCheck = await verifyRedisOtp(normalizedEmail, otp, "login");
+
+    if (!redisCheck.valid) {
+      if (redisCheck.reason === "too_many_attempts") {
+        await recordAuthEvent({ kind: "login_rate_limited", requestId, method: "email_otp", reason: "otp_attempt_limit" });
+        return NextResponse.json(
+          { error: "Too many failed attempts. Please request a new code." },
+          { status: 400 }
+        );
+      }
+
+      if (redisCheck.reason === "invalid") {
+        await recordAuthEvent({ kind: "login_invalid_credentials", requestId, method: "email_otp", reason: "invalid_otp" });
+        return NextResponse.json(
+          { error: "Invalid or expired verification code." },
+          { status: 400 }
+        );
+      }
+
+      const otpRecord = await AuthEmailOtp.findOne({ email: normalizedEmail, purpose: "login" });
+      if (!otpRecord) {
+        await recordAuthEvent({ kind: "login_invalid_credentials", requestId, method: "email_otp", reason: "otp_missing" });
+        return NextResponse.json(
+          { error: "Invalid or expired verification code." },
+          { status: 400 }
+        );
+      }
+
+      if (new Date() > otpRecord.expiresAt) {
+        await AuthEmailOtp.deleteOne({ _id: otpRecord._id });
+        await recordAuthEvent({ kind: "login_invalid_credentials", requestId, method: "email_otp", reason: "otp_expired" });
+        return NextResponse.json(
+          { error: "Invalid or expired verification code." },
+          { status: 400 }
+        );
+      }
+
+      if (otpRecord.attempts >= 5) {
+        await AuthEmailOtp.deleteOne({ _id: otpRecord._id });
+        await recordAuthEvent({ kind: "login_rate_limited", requestId, method: "email_otp", reason: "otp_attempt_limit" });
+        return NextResponse.json(
+          { error: "Too many failed attempts. Please request a new code." },
+          { status: 400 }
+        );
+      }
+
+      if (otpRecord.otp !== otp) {
+        otpRecord.attempts += 1;
+        await otpRecord.save();
+        await recordAuthEvent({ kind: "login_invalid_credentials", requestId, method: "email_otp", reason: "invalid_otp" });
+        return NextResponse.json(
+          { error: "Invalid or expired verification code." },
+          { status: 400 }
+        );
+      }
+
+      await AuthEmailOtp.deleteMany({ email: normalizedEmail, purpose: "login" });
     }
 
     if (user.isSuspended) {
@@ -102,69 +159,6 @@ export async function POST(request: Request) {
       );
     }
 
-    // 1. Verify against Upstash Redis
-    const redisCheck = await verifyRedisOtp(normalizedEmail, otp, "login");
-
-    if (!redisCheck.valid) {
-      if (redisCheck.reason === "too_many_attempts") {
-        await recordAuthEvent({ kind: "login_rate_limited", requestId, method: "email_otp", reason: "otp_attempt_limit" });
-        return NextResponse.json(
-          { error: "Too many failed attempts. Please request a new code." },
-          { status: 400 }
-        );
-      }
-
-      if (redisCheck.reason === "invalid") {
-        await recordAuthEvent({ kind: "login_invalid_credentials", requestId, method: "email_otp", reason: "invalid_otp" });
-        return NextResponse.json(
-          { error: "Invalid verification code. Please check and try again." },
-          { status: 400 }
-        );
-      }
-
-      // 2. Fall back to MongoDB scoped to login purpose if not in Redis
-      const otpRecord = await AuthEmailOtp.findOne({ email: normalizedEmail, purpose: "login" });
-      if (!otpRecord) {
-        await recordAuthEvent({ kind: "login_invalid_credentials", requestId, method: "email_otp", reason: "otp_missing" });
-        return NextResponse.json(
-          { error: "No active verification code found. Please request a new code." },
-          { status: 400 }
-        );
-      }
-
-      if (new Date() > otpRecord.expiresAt) {
-        await AuthEmailOtp.deleteOne({ _id: otpRecord._id });
-        await recordAuthEvent({ kind: "login_invalid_credentials", requestId, method: "email_otp", reason: "otp_expired" });
-        return NextResponse.json(
-          { error: "Verification code has expired. Please request a new code." },
-          { status: 400 }
-        );
-      }
-
-      if (otpRecord.attempts >= 5) {
-        await AuthEmailOtp.deleteOne({ _id: otpRecord._id });
-        await recordAuthEvent({ kind: "login_rate_limited", requestId, method: "email_otp", reason: "otp_attempt_limit" });
-        return NextResponse.json(
-          { error: "Too many failed attempts. Please request a new code." },
-          { status: 400 }
-        );
-      }
-
-      if (otpRecord.otp !== otp) {
-        otpRecord.attempts += 1;
-        await otpRecord.save();
-        await recordAuthEvent({ kind: "login_invalid_credentials", requestId, method: "email_otp", reason: "invalid_otp" });
-        return NextResponse.json(
-          { error: "Invalid verification code. Please check and try again." },
-          { status: 400 }
-        );
-      }
-
-      // Consumed from MongoDB
-      await AuthEmailOtp.deleteMany({ email: normalizedEmail, purpose: "login" });
-    }
-
-    // OTP is valid - clear rate limit
     await resetRateLimit(`login-otp:${normalizedEmail}`);
 
     const terminationCheck = await evaluateUserTerminationOnLogin(user);
@@ -216,8 +210,8 @@ export async function POST(request: Request) {
     });
 
     const secureCookie = shouldUseSecureCookies(request);
-    const SESSION_MAX_AGE = 7 * 24 * 60 * 60; // 7 days (604,800 seconds)
-    const REFRESH_MAX_AGE = 30 * 24 * 60 * 60; // 30 days
+    const SESSION_MAX_AGE = 7 * 24 * 60 * 60;
+    const REFRESH_MAX_AGE = 30 * 24 * 60 * 60;
 
     response.cookies.set("access_token", accessToken, {
       httpOnly: true,

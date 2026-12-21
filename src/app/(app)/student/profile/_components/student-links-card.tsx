@@ -61,7 +61,6 @@ export function StudentLinksCard({
 
   const isSafeHttpUrl = (rawUrl: string): boolean => normalizeSafeHttpUrl(rawUrl) !== null;
 
-  // Modals state
   const [showSocialModal, setShowSocialModal] = useState(false);
   const [socialPlatform, setSocialPlatform] = useState("LinkedIn");
   const [socialUrl, setSocialUrl] = useState("");

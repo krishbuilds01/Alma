@@ -1,5 +1,3 @@
-"""One-time setup script to download and verify BAAI/bge-small-en-v1.5 into local cache."""
-
 from __future__ import annotations
 
 import argparse
@@ -8,8 +6,10 @@ from pathlib import Path
 
 from fastembed import TextEmbedding
 
-MODEL_NAME = "BAAI/bge-small-en-v1.5"
-DEFAULT_CACHE_DIR = Path(__file__).resolve().parent.parent / "models_cache"
+MODEL_NAME = os.getenv("ALMA_EMBEDDING_MODEL", "BAAI/bge-small-en-v1.5")
+DEFAULT_CACHE_DIR = Path(
+    os.getenv("ALMA_MODEL_CACHE_DIR", str(Path(__file__).resolve().parent.parent / "models_cache"))
+)
 
 
 def dir_size_bytes(path: Path) -> int:
@@ -23,7 +23,8 @@ def dir_size_bytes(path: Path) -> int:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Download BAAI/bge-small-en-v1.5 for offline CPU inference.")
+    parser = argparse.ArgumentParser(description="Download the embedding model for offline CPU inference.")
+    parser.add_argument("--model", default=MODEL_NAME, help="Model name (default: ALMA_EMBEDDING_MODEL).")
     parser.add_argument(
         "--cache-dir",
         type=Path,
@@ -35,17 +36,16 @@ def main() -> None:
     cache_dir: Path = args.cache_dir.resolve()
     cache_dir.mkdir(parents=True, exist_ok=True)
 
-    print(f"Downloading / verifying {MODEL_NAME} in {cache_dir} ...")
-    model = TextEmbedding(
-        model_name=MODEL_NAME,
+    print(f"Downloading / verifying {args.model} in {cache_dir} ...")
+    TextEmbedding(
+        model_name=args.model,
         cache_dir=str(cache_dir),
         providers=["CPUExecutionProvider"],
         local_files_only=False,
     )
 
-    # Verify offline loading succeeds with local_files_only=True
     offline_model = TextEmbedding(
-        model_name=MODEL_NAME,
+        model_name=args.model,
         cache_dir=str(cache_dir),
         providers=["CPUExecutionProvider"],
         local_files_only=True,
@@ -54,7 +54,7 @@ def main() -> None:
 
     size_bytes = dir_size_bytes(cache_dir)
     size_mb = size_bytes / (1024 * 1024)
-    print(f"Model ready: {MODEL_NAME}")
+    print(f"Model ready: {args.model}")
     print(f"Embedding shape: {sample_vec.shape}, dtype: {sample_vec.dtype}")
     print(f"Model cache size on disk: {size_mb:.2f} MB ({size_bytes} bytes)")
 

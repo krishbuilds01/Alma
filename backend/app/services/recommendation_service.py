@@ -201,7 +201,6 @@ class RecommendationService:
         if request.student_id:
             exclude_ids.append(request.student_id)
 
-        # 1. Parse student query (NL + structured fields)
         parsed = parse_student_query(
             request.query,
             current_skills=request.current_skills,
@@ -213,7 +212,6 @@ class RecommendationService:
             department=request.student_department,
         )
 
-        # 2. Stage A: Candidate Filtering in SQLite BEFORE similarity computation
         # Note: Department is applied ONLY when explicitly provided in request.filters.department.
         candidates = self.db.query_eligible_mentors(
             institution_id=filters.institution_id,
@@ -226,7 +224,6 @@ class RecommendationService:
             embedding_service=self.embedding_service,
         )
 
-        # Optional industry, skills, and interests hard filters when explicitly requested
         if filters.industry and filters.industry.strip().lower() != "all":
             candidates = [
                 m
@@ -282,7 +279,6 @@ class RecommendationService:
                 timing_ms=elapsed_ms,
             )
 
-        # 3. Stage B: Vectorized Cosine Similarity via NumPy (dot product of normalized float32 vectors)
         valid_candidates: list[dict[str, Any]] = []
         vectors: list[np.ndarray] = []
         for mentor in candidates:
@@ -310,7 +306,6 @@ class RecommendationService:
         if parsed.embedding_text:
             query_vec = self.embedding_service.embed_query(parsed.embedding_text)
             matrix = np.vstack(vectors).astype(np.float32, copy=False)  # shape (N, 384)
-            # Raw cosine similarity in [-1.0, 1.0]; negative similarities are preserved as negative
             raw_similarities = np.clip(matrix @ query_vec, -1.0, 1.0)
         else:
             raw_similarities = np.zeros(len(valid_candidates), dtype=np.float32)
@@ -321,7 +316,6 @@ class RecommendationService:
             or parsed.known_skills
         )
 
-        # 4. Hybrid Ranking Signals
         scored_rows: list[tuple[float, int, MentorSearchResultItem]] = []
         for idx, mentor in enumerate(valid_candidates):
             sim_score = float(raw_similarities[idx])
@@ -374,7 +368,6 @@ class RecommendationService:
             )
             scored_rows.append((float(final_score), int(mentor.get("mentee_slots") or 0), item))
 
-        # Fast top-K selection using NumPy argpartition when pool > top_k
         top_k = min(request.top_k, self.settings.max_top_k, len(scored_rows))
         scores_arr = np.array([row[0] for row in scored_rows], dtype=np.float64)
         if len(scored_rows) > top_k:

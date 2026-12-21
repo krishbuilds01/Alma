@@ -1,5 +1,3 @@
-"""API routes for semantic mentor search, profile embedding sync, and model health."""
-
 from __future__ import annotations
 
 import hmac
@@ -25,12 +23,24 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api", tags=["mentors", "embeddings"])
 
 
+def _is_production() -> bool:
+    env = ""
+    for key in ("ENVIRONMENT", "APP_ENV", "NODE_ENV", "ENV", "RAILWAY_ENVIRONMENT"):
+        env = os.getenv(key, "").strip().lower()
+        if env:
+            break
+    return (
+        env in ("production", "prod", "staging")
+        or os.getenv("RENDER", "").strip().lower() == "true"
+        or bool(os.getenv("VERCEL") or os.getenv("FLY_APP_NAME") or os.getenv("DYNO"))
+    )
+
+
 def _verify_internal_secret(request: Request) -> None:
     expected = os.getenv("ALMA_ML_INTERNAL_SECRET", "").strip()
-    require_auth = (
-        os.getenv("RENDER", "").strip().lower() == "true"
-        or os.getenv("ALMA_ML_REQUIRE_AUTH", "").strip().lower() == "true"
-    )
+    require_auth = _is_production() or os.getenv(
+        "ALMA_ML_REQUIRE_AUTH", ""
+    ).strip().lower() == "true"
     if not expected:
         if require_auth:
             raise HTTPException(
@@ -61,17 +71,15 @@ def health_check(request: Request) -> JSONResponse:
     rec: RecommendationService | None = getattr(request.app.state, "recommendation_service", None)
     db_ok = True
     try:
-        db_counts = rec.db.count_mentors() if rec is not None else {"total_mentors": 0, "embedded_mentors": 0}
+        if rec is not None:
+            rec.db.count_mentors()
     except Exception:
         logger.exception("Health check database query failed")
         db_ok = False
-        db_counts = {"total_mentors": 0, "embedded_mentors": 0}
     payload = {
         "status": "ok" if (emb is not None and emb.is_loaded and db_ok) else "degraded",
         "model_loaded": bool(emb and emb.is_loaded),
         "database_ok": db_ok,
-        "model_info": emb.get_model_info() if emb else None,
-        "database": db_counts,
     }
     return JSONResponse(
         content=payload,
@@ -99,7 +107,6 @@ def search_mentors(payload: MentorSearchRequest, request: Request) -> MentorSear
 
 @router.post("/mentors/sync")
 def sync_mentors(payload: MentorSyncRequest, request: Request) -> dict[str, Any]:
-    """Upsert mentor profiles into SQLite and update embeddings only when profile text or model changed."""
     emb, rec = _get_services(request)
     synced_count = 0
     reembedded_count = 0
@@ -127,9 +134,23 @@ def sync_mentors(payload: MentorSyncRequest, request: Request) -> dict[str, Any]
     }
 
 
+@router.delete("/mentors/{external_id}")
+def deactivate_mentor(external_id: str, request: Request) -> dict[str, Any]:
+    _, rec = _get_services(request)
+    return {"deactivated": rec.db.deactivate_mentors([external_id])}
+
+
+@router.post("/mentors/deactivate")
+def deactivate_mentors(payload: dict[str, Any], request: Request) -> dict[str, Any]:
+    _, rec = _get_services(request)
+    ids = payload.get("external_ids")
+    if not isinstance(ids, list) or not ids:
+        raise HTTPException(status_code=400, detail="external_ids must be a non-empty list.")
+    return {"deactivated": rec.db.deactivate_mentors([str(i) for i in ids[:5000]])}
+
+
 @router.post("/mentors/reembed")
 def reembed_mentors(request: Request, force: bool = False) -> dict[str, Any]:
-    """Batch re-embed outdated or missing mentor profiles in SQLite."""
     emb, rec = _get_services(request)
     try:
         stats = rec.db.reembed_outdated_profiles(emb, force=force)

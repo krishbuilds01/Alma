@@ -72,14 +72,10 @@ export function MentorPublicProfileModal({
   const [profile, setProfile] = useState<MentorPublicProfileViewData | null>(null);
   const [loading, setLoading] = useState<boolean>(false);
   const [fetchError, setFetchError] = useState<string | null>(null);
-
-  // Request intro form state
   const [message, setMessage] = useState<string>("");
   const [sendError, setSendError] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
   const [isSent, setIsSent] = useState<boolean>(false);
-
-  // Close on Escape key press and prevent background scrolling
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
@@ -93,8 +89,6 @@ export function MentorPublicProfileModal({
       document.body.style.overflow = "unset";
     };
   }, [isOpen, onClose]);
-
-  // Fetch full public profile when mentor changes (skipped in officer mode when prefetched)
   useEffect(() => {
     if (!isOpen || !mentor) {
       setProfile(null);
@@ -109,15 +103,12 @@ export function MentorPublicProfileModal({
     }
 
     setIsSent(mentor.hasPendingRequest || false);
-    
-    // Restore auto-saved draft if present in localStorage
     let savedDraft = "";
     if (typeof window !== "undefined") {
       try {
         const draftKey = `alma_draft_intro_${mentor.mentorId || mentor.id}`;
         savedDraft = localStorage.getItem(draftKey) || "";
       } catch {
-        // Ignore localStorage read errors
       }
     }
     setMessage(savedDraft);
@@ -175,13 +166,12 @@ export function MentorPublicProfileModal({
           localStorage.removeItem(draftKey);
         }
       } catch {
-        // Ignore localStorage quota errors
       }
     }
   };
 
   const handleSendRequest = () => {
-    if (isPending || isSent) return;
+    if (isPending || isSent || mentor.isPaired) return;
     setSendError(null);
     const trimmed = message.trim();
     if (!trimmed) {
@@ -198,7 +188,6 @@ export function MentorPublicProfileModal({
             try {
               localStorage.removeItem(`alma_draft_intro_${mentor.mentorId || mentor.id}`);
             } catch {
-              // Ignore
             }
           }
           if (onRequestSent) {
@@ -215,16 +204,12 @@ export function MentorPublicProfileModal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 overflow-y-auto">
-      {/* Dimmed Backdrop */}
       <div
         className="fixed inset-0 bg-stone-950/60 backdrop-blur-xs transition-opacity"
         onClick={onClose}
         aria-hidden="true"
       />
-
-      {/* Modal Dialog Container */}
       <div className="relative w-full max-w-4xl lg:max-w-5xl bg-background rounded-3xl border border-stone-200/90 shadow-2xl overflow-hidden my-auto z-10 flex flex-col max-h-[92vh]">
-        {/* Top Header Bar */}
         <div className="px-6 py-4 bg-white border-b border-[#E6DDD0] flex items-center justify-between shrink-0">
           <div className="min-w-0">
             <span className="text-xs font-medium text-primary-700 block">
@@ -243,8 +228,6 @@ export function MentorPublicProfileModal({
             <X className="w-5 h-5" />
           </button>
         </div>
-
-        {/* Scrollable Content Body */}
         <div className="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8 space-y-6">
           {loading ? (
             <div className="py-24 flex flex-col items-center justify-center gap-3">
@@ -263,11 +246,7 @@ export function MentorPublicProfileModal({
             </div>
           ) : (
             <>
-              {/* =====================================================================
-                  1. HERO BANNER & IDENTITY SECTION
-              ====================================================================== */}
               <section className="bg-white rounded-3xl border border-blue-100/90 overflow-hidden shadow-xs">
-                {/* Banner Container */}
                 <div className="relative">
                   {profile?.bannerUrl ? (
                     <div className="relative h-36 sm:h-48 w-full overflow-hidden bg-slate-100">
@@ -320,8 +299,6 @@ export function MentorPublicProfileModal({
                       </svg>
                     </div>
                   )}
-
-                  {/* Overlapping Circular Avatar */}
                   <div className="absolute -bottom-10 sm:-bottom-12 left-6 z-10">
                     <div className="relative w-22 h-22 sm:w-26 sm:h-26 rounded-full overflow-hidden border-4 border-white shadow-md bg-stone-100 shrink-0">
                       {profile?.avatarUrl ? (
@@ -340,8 +317,6 @@ export function MentorPublicProfileModal({
                     </div>
                   </div>
                 </div>
-
-                {/* Profile Info Bar */}
                 <div className="px-6 pt-13 sm:pt-15 pb-6">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                     <div>
@@ -386,10 +361,7 @@ export function MentorPublicProfileModal({
                         </p>
                       )}
                     </div>
-
-                    {/* Quick Stat Badges on Right */}
                     <div className="flex items-center gap-2.5 self-start sm:self-center flex-wrap">
-                      {/* Match Score Badge (Student Discovery Only) */}
                       {viewerMode !== "officer" && (
                         <div className="px-3.5 py-2 rounded-xl bg-[#FAF4EC] border border-[#E6DDD0] flex items-center gap-1.5 text-deep font-semibold text-xs tabular-nums">
                           <span>
@@ -397,8 +369,6 @@ export function MentorPublicProfileModal({
                           </span>
                         </div>
                       )}
-
-                      {/* Capacity Indicator */}
                       <div className="px-3.5 py-2 rounded-xl bg-white border border-[#E6DDD0] flex items-center gap-2 text-xs font-medium text-deep">
                         <span
                           className={`w-2 h-2 rounded-[2px] ${
@@ -423,10 +393,6 @@ export function MentorPublicProfileModal({
                   </div>
                 </div>
               </section>
-
-              {/* =====================================================================
-                  2. MATCH RATIONALE CALLOUT CARD (Student Discovery Only)
-              ====================================================================== */}
               {viewerMode !== "officer" && (
                 <section className="bg-[#FAF4EC] border border-[#E6DDD0] rounded-2xl p-4.5 sm:p-5 flex items-start gap-3.5">
                   <div className="w-8 h-8 rounded-xl bg-primary-600 text-white flex items-center justify-center shrink-0">
@@ -447,12 +413,7 @@ export function MentorPublicProfileModal({
                   </div>
                 </section>
               )}
-
-              {/* =====================================================================
-                  3. MAIN CONTENT TWO-COLUMN GRID
-              ====================================================================== */}
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-                {/* LEFT COLUMN (8 COLS): REQUEST BOX OR OFFICER OVERVIEW, THEN BIO, AREAS, EXPERIENCE */}
                 <div className="lg:col-span-8 space-y-6">
                   {viewerMode === "officer" ? (
                     <section className="bg-white rounded-2xl border border-stone-200/90 p-5 sm:p-6 shadow-xs space-y-3">
@@ -509,7 +470,17 @@ export function MentorPublicProfileModal({
                       </div>
                     </div>
 
-                    {isSent ? (
+                    {mentor.isPaired ? (
+                      <div className="p-4 bg-[#FAF4EC] border border-[#E6DDD0] rounded-xl text-center space-y-1.5">
+                        <Check className="w-5 h-5 text-primary-700 mx-auto" />
+                        <p className="text-xs font-semibold text-deep">
+                          You are already paired with {displayName.split(" ")[0]}
+                        </p>
+                        <p className="text-[11px] text-body leading-normal">
+                          Message them or schedule a session from your dashboard.
+                        </p>
+                      </div>
+                    ) : isSent ? (
                       <div className="p-4 bg-[#FAF4EC] border border-[#E6DDD0] rounded-xl text-center space-y-1.5 animate-in fade-in duration-200">
                         <Check className="w-5 h-5 text-primary-700 mx-auto" />
                         <p className="text-xs font-semibold text-deep">
@@ -592,8 +563,6 @@ export function MentorPublicProfileModal({
                     )}
                     </section>
                   )}
-
-                  {/* POSITION 2: About & Mentorship Philosophy (Directly below Request Mentorship) */}
                   <section className="bg-white rounded-2xl border border-stone-200/80 p-5 sm:p-6 shadow-xs">
                     <div className="flex items-center gap-2 mb-3">
                       <Compass className="w-4 h-4 text-blue-600" />
@@ -607,8 +576,6 @@ export function MentorPublicProfileModal({
                         "Dedicated alumni mentor passionate about helping students navigate technical careers, system architecture, and professional growth."}
                     </p>
                   </section>
-
-                  {/* Mentorship Focus Areas */}
                   {(profile?.mentorshipAreas || []).length > 0 && (
                     <section className="bg-white rounded-2xl border border-stone-200/80 p-5 sm:p-6 shadow-xs">
                       <div className="flex items-center justify-between mb-4">
@@ -642,8 +609,6 @@ export function MentorPublicProfileModal({
                       </div>
                     </section>
                   )}
-
-                  {/* Career Journey & Experience */}
                   {(profile?.experience || []).length > 0 && (
                     <section className="bg-white rounded-2xl border border-stone-200/80 p-5 sm:p-6 shadow-xs">
                       <div className="flex items-center justify-between mb-4">
@@ -702,8 +667,6 @@ export function MentorPublicProfileModal({
                                 </span>
                               )}
                             </div>
-
-                            {/* Bullets */}
                             {exp.bullets && exp.bullets.length > 0 && (
                               <ul className="mt-3 space-y-1 text-xs text-stone-600 pl-4 list-disc marker:text-blue-500">
                                 {exp.bullets.map((b, bIdx) => (
@@ -713,8 +676,6 @@ export function MentorPublicProfileModal({
                                 ))}
                               </ul>
                             )}
-
-                            {/* Skills Tags */}
                             {exp.skills && exp.skills.length > 0 && (
                               <div className="flex flex-wrap items-center gap-1.5 mt-3 pt-3 border-t border-stone-200/60">
                                 {exp.skills.map((s, sIdx) => (
@@ -732,8 +693,6 @@ export function MentorPublicProfileModal({
                       </div>
                     </section>
                   )}
-
-                  {/* Featured Work / Contributions */}
                   {(profile?.featuredWork || []).length > 0 && (
                     <section className="bg-white rounded-2xl border border-stone-200/80 p-5 sm:p-6 shadow-xs">
                       <div className="flex items-center justify-between mb-4">
@@ -796,10 +755,7 @@ export function MentorPublicProfileModal({
                     </section>
                   )}
                 </div>
-
-                {/* RIGHT COLUMN (4 COLS): SKILLS, STATS, PRIVACY */}
                 <div className="lg:col-span-4 space-y-6">
-                  {/* Endorsed Skills & Expertise */}
                   <section className="bg-white rounded-2xl border border-stone-200/80 p-5 shadow-xs">
                     <h3 className="font-serif font-semibold text-deep text-sm mb-3">
                       Skills & Expertise
@@ -826,8 +782,6 @@ export function MentorPublicProfileModal({
                       ))}
                     </div>
                   </section>
-
-                  {/* Track Record & Stats */}
                   <section className="bg-white rounded-2xl border border-[#E6DDD0] p-5 space-y-3">
                     <h3 className="font-serif font-medium text-deep text-base">
                       Mentorship track record
@@ -858,8 +812,6 @@ export function MentorPublicProfileModal({
                       <span>Typically responds in 24–48 hours</span>
                     </p>
                   </section>
-
-                  {/* Governance / Invariant 2 Privacy Notice */}
                   <section className="p-4 bg-[#FAF4EC] rounded-2xl border border-[#E6DDD0] flex items-start gap-2.5 text-[11px] text-body">
                     <Lock className="w-4 h-4 text-primary-700 shrink-0 mt-0.5" />
                     <span>
@@ -873,8 +825,6 @@ export function MentorPublicProfileModal({
             </>
           )}
         </div>
-
-        {/* Bottom Footer Bar */}
         <div className="px-6 py-3.5 bg-white border-t border-[#E6DDD0] flex items-center justify-between text-xs text-body shrink-0">
           <span className="flex items-center gap-1.5 font-medium">
             <ShieldCheck className="w-3.5 h-3.5 text-primary-700" />

@@ -137,11 +137,9 @@ def parse_student_query(
         if skill not in known_set and skill not in inferred_desired:
             inferred_desired.append(skill)
 
-    # Merge explicit structured fields
     merged_known = normalize_skills([*(current_skills or []), *known_detected])
     merged_desired = normalize_skills([*(desired_skills or []), *inferred_desired])
 
-    # Career goals & role extraction
     goals_list: list[str] = []
     if target_role and target_role.strip():
         goals_list.append(target_role.strip())
@@ -158,7 +156,6 @@ def parse_student_query(
         if pattern.search(raw_query) and label not in goals_list:
             goals_list.append(label)
 
-    # Interest extraction
     interest_list: list[str] = []
     for item in interests or []:
         cleaned = str(item).strip()
@@ -168,7 +165,6 @@ def parse_student_query(
         if pattern.search(raw_query) and label not in interest_list:
             interest_list.append(label)
 
-    # Topics combine explicit interests, goals, and desired skills
     topics_seen: set[str] = set()
     topics: list[str] = []
     for candidate in [*interest_list, *goals_list, *merged_desired]:
@@ -177,7 +173,6 @@ def parse_student_query(
             topics_seen.add(norm.lower())
             topics.append(norm)
 
-    # Build complete embedding input text combining natural-language query & structured context
     embedding_parts: list[str] = []
     if raw_query:
         embedding_parts.append(raw_query)

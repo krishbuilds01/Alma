@@ -1,10 +1,3 @@
-/**
- * Real Semantic Embedding Client & Vector Math Utilities.
- *
- * Delegates all inference to the Python FastAPI + FastEmbed (BAAI/bge-small-en-v1.5,
- * 384-d float32 ONNX CPU) service and SQLite persistent embedding store.
- * Zero hash-based or random-projection pseudo-embeddings are present.
- */
 
 import type { MentorCandidate } from "./types";
 
@@ -12,8 +5,6 @@ export const EMBEDDING_DIMENSION = 384;
 export const BGE_MODEL_NAME = "BAAI/bge-small-en-v1.5";
 export const BGE_QUERY_INSTRUCTION = "Represent this sentence for searching relevant passages: ";
 
-export const RENDER_ML_SERVICE_NAME = "alma-ml-recommendations";
-const RENDER_ML_SERVICE_URL = `https://${RENDER_ML_SERVICE_NAME}.onrender.com`;
 const LOCAL_ML_SERVICE_URL = "http://127.0.0.1:8000";
 const ML_SEARCH_TIMEOUT_MS = Number(process.env.ALMA_ML_SEARCH_TIMEOUT_MS) || 2500;
 const ML_SYNC_TIMEOUT_MS = Number(process.env.ALMA_ML_SYNC_TIMEOUT_MS) || 5000;
@@ -86,28 +77,42 @@ export function formatMlError(err: unknown): string {
   return err.message;
 }
 
-export function getMlServiceUrl(): string {
-  return (getConfiguredMlServiceUrl() || LOCAL_ML_SERVICE_URL).replace(/\/+$/, "");
+export function getMlServiceUrl(): string | null {
+  const configured = getConfiguredMlServiceUrl();
+  if (configured) return configured;
+  // No implicit third-party default: production must set ALMA_ML_SERVICE_URL,
+  // otherwise callers fall back to structured-only scoring.
+  return process.env.NODE_ENV === "production" ? null : LOCAL_ML_SERVICE_URL;
 }
 
-/**
- * Resolves the service URL for every server-side ML call. Explicit overrides take
- * precedence; production automatically targets the Render service defined by its name.
- */
 export function getConfiguredMlServiceUrl(): string | null {
   const configuredUrl = process.env.ALMA_ML_SERVICE_URL?.trim() || process.env.ML_SERVICE_URL?.trim();
-  if (configuredUrl) return configuredUrl.replace(/\/+$/, "");
-
-  if (process.env.VERCEL === "1" || process.env.NODE_ENV === "production") {
-    return RENDER_ML_SERVICE_URL;
+  if (!configuredUrl) return null;
+  try {
+    const url = new URL(configuredUrl);
+    if (url.protocol !== "https:" && url.protocol !== "http:") return null;
+    return configuredUrl.replace(/\/+$/, "");
+  } catch {
+    return null;
   }
-
-  return null;
 }
 
-/**
- * Validates vector dimensions (384), finiteness (no NaN/Inf), and L2-normalizes to float32.
- */
+function mlEndpoint(path: string): string {
+  const base = getMlServiceUrl();
+  if (!base) {
+    throw new Error("ML service URL is not configured (set ALMA_ML_SERVICE_URL).");
+  }
+  const secret = process.env.ALMA_ML_INTERNAL_SECRET?.trim();
+  if (secret) {
+    const url = new URL(base);
+    const loopback = ["127.0.0.1", "localhost", "::1"].includes(url.hostname);
+    if (url.protocol !== "https:" && !loopback) {
+      throw new Error("ML service URL must use HTTPS when ALMA_ML_INTERNAL_SECRET is set.");
+    }
+  }
+  return `${base}${path}`;
+}
+
 export function validateAndNormalizeEmbedding(
   vector: Float32Array | number[]
 ): Float32Array {
@@ -170,7 +175,7 @@ async function postMlJson<TResponse>(
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const internalSecret = process.env.ALMA_ML_INTERNAL_SECRET?.trim();
-    const res = await fetch(`${getMlServiceUrl()}${path}`, {
+    const res = await fetch(mlEndpoint(path), {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -204,15 +209,11 @@ async function postMlJson<TResponse>(
   }
 }
 
-/**
- * Requests a genuine 384-d BGE-small-en-v1.5 normalized float32 embedding
- * from the FastAPI FastEmbed ONNX CPU service.
- */
 export async function getDenseEmbedding(
   text: string,
   isQuery: boolean = false
 ): Promise<Float32Array> {
-  const cleaned = text.trim();
+  const cleaned = text.trim().slice(0, 8000);
   if (!cleaned) {
     throw new Error("Cannot generate embedding for empty text.");
   }
@@ -261,6 +262,17 @@ export function serializeMentorsForSync(mentors: MentorCandidate[]) {
   };
   const clipStr = (val: unknown, maxLen: number, fallback = ""): string =>
     typeof val === "string" ? val.trim().slice(0, maxLen) : fallback;
+  const clipList = (val: unknown, maxItems = 200, maxLen = 200): string[] =>
+    Array.isArray(val)
+      ? val
+          .filter((v): v is string => typeof v === "string" && v.trim().length > 0)
+          .slice(0, maxItems)
+          .map((v) => v.trim().slice(0, maxLen))
+      : [];
+  const clipYear = (val: unknown): number | null => {
+    const year = Math.round(Number(val));
+    return Number.isFinite(year) && year >= 1950 && year <= 2100 ? year : null;
+  };
 
   return mentors.map((m) => {
     const declaredZeroCap = m.maxMentees === 0;
@@ -281,26 +293,26 @@ export function serializeMentorsForSync(mentors: MentorCandidate[]) {
         : null;
 
     return {
-      external_id: m.mentorId,
-      institution_id: clipStr(m.institutionId, 100) || "INST-001",
+      external_id: clipStr(m.mentorId, 128),
+      institution_id: clipStr(m.institutionId, 128) || "INST-001",
       name: safeName,
-      skills: Array.isArray(m.skills) ? m.skills : [],
-      skills_can_teach: Array.isArray(m.skillsCanTeach) ? m.skillsCanTeach : [],
-      interests: Array.isArray(m.interests)
-        ? m.interests
-        : Array.isArray(m.topicsCanMentor)
-        ? m.topicsCanMentor
-        : Array.isArray(m.expertiseTags)
-        ? m.expertiseTags
-        : [],
-      career_goals: clipStr(m.careerGoals, 1000),
+      skills: clipList(m.skills),
+      skills_can_teach: clipList(m.skillsCanTeach),
+      interests: clipList(
+        Array.isArray(m.interests)
+          ? m.interests
+          : Array.isArray(m.topicsCanMentor)
+          ? m.topicsCanMentor
+          : m.expertiseTags
+      ),
+      career_goals: clipStr(m.careerGoals, 4000),
       company: clipStr(m.company, 200),
       job_title: clipStr(m.jobTitle, 200),
       industry: clipStr(m.industry, 200),
       headline: clipStr(m.headline, 500),
       bio: clipStr(m.bio, 4000),
       department: clipStr(m.department, 200),
-      graduation_year: m.graduationYear ?? null,
+      graduation_year: clipYear(m.graduationYear),
       years_of_experience: clampNum(m.yearsOfExperience ?? 0, 0, 80, 0),
       mentee_slots: menteeSlots,
       max_mentees: maxMentees,
@@ -312,8 +324,21 @@ export function serializeMentorsForSync(mentors: MentorCandidate[]) {
       availability,
       preferred_mentoring_style: clipStr(m.preferredMentoringStyle, 80) || "any",
       meeting_preference: clipStr(m.meetingPreference, 40) || "remote",
-      availability_schedule: Array.isArray(m.availabilitySchedule) ? m.availabilitySchedule : [],
-      reliability_stats: m.reliabilityStats || {},
+      availability_schedule: Array.isArray(m.availabilitySchedule)
+        ? m.availabilitySchedule.slice(0, 50).map((slot) => ({
+            dayOfWeek: Math.min(6, Math.max(0, Math.round(Number(slot?.dayOfWeek) || 0))),
+            startTime: clipStr(slot?.startTime, 10),
+            endTime: clipStr(slot?.endTime, 10),
+          }))
+        : [],
+      reliability_stats:
+        m.reliabilityStats && typeof m.reliabilityStats === "object"
+          ? Object.fromEntries(
+              Object.entries(m.reliabilityStats)
+                .filter(([, v]) => typeof v === "number" && Number.isFinite(v))
+                .slice(0, 20)
+            )
+          : {},
       average_rating: safeRating,
       review_count: Math.max(0, Math.round(clampNum(m.reviewCount ?? 0, 0, 100000, 0))),
     };
@@ -329,12 +354,34 @@ export async function syncMentorsWithMlService(
   }
 
   const serializedAll = serializeMentorsForSync(mentors);
+  const fingerprintOf = (item: (typeof serializedAll)[number]): string =>
+    JSON.stringify({
+      external_id: item.external_id,
+      institution_id: item.institution_id,
+      name: item.name,
+      skills: item.skills,
+      skills_can_teach: item.skills_can_teach,
+      interests: item.interests,
+      career_goals: item.career_goals,
+      company: item.company,
+      job_title: item.job_title,
+      industry: item.industry,
+      headline: item.headline,
+      bio: item.bio,
+      department: item.department,
+      graduation_year: item.graduation_year,
+      years_of_experience: item.years_of_experience,
+      is_active: item.is_active,
+      is_verified: item.is_verified,
+      accepting_requests: item.accepting_requests,
+      availability: item.availability,
+      mentee_slots: item.mentee_slots > 0,
+    });
   const pendingPayloads = options.force
     ? serializedAll
-    : serializedAll.filter((item) => {
-        const fp = JSON.stringify(item);
-        return syncedMentorFingerprints.get(item.external_id) !== fp;
-      });
+    : serializedAll.filter(
+        (item) => syncedMentorFingerprints.get(item.external_id) !== fingerprintOf(item)
+      );
 
   if (pendingPayloads.length === 0) {
     return { synced: 0, reembedded: 0, skipped_unchanged: mentors.length };
@@ -365,7 +412,7 @@ export async function syncMentorsWithMlService(
         const oldest = syncedMentorFingerprints.keys().next().value;
         if (oldest) syncedMentorFingerprints.delete(oldest);
       }
-      syncedMentorFingerprints.set(item.external_id, JSON.stringify(item));
+      syncedMentorFingerprints.set(item.external_id, fingerprintOf(item));
     }
   }
 
@@ -392,23 +439,32 @@ export async function searchMentorsViaMlService(params: {
   targetRole?: string;
   targetIndustry?: string;
 }): Promise<MlSearchResponse> {
+  const clip = (v: string | undefined, max: number) =>
+    v?.trim() ? v.trim().slice(0, max) : null;
+  const clipList = (v: string[] | undefined, maxItems: number) =>
+    (v || [])
+      .filter((s) => typeof s === "string" && s.trim())
+      .slice(0, maxItems)
+      .map((s) => s.trim().slice(0, 200));
   return postMlJson<MlSearchResponse>("/api/mentors/search", {
     query: (params.query || "mentorship").slice(0, 4000),
-    top_k: Math.max(1, Math.min(500, params.topK)),
+    top_k: Math.max(1, Math.min(500, Math.round(params.topK) || 1)),
     filters: {
-      institution_id: params.institutionId || null,
-      department: params.department || null,
-      industry: params.industry || null,
+      institution_id: clip(params.institutionId, 128),
+      department: clip(params.department, 200),
+      industry: clip(params.industry, 200),
     },
-    student_id: params.studentId || null,
-    exclude_mentor_ids: params.excludeMentorIds || [],
-    candidate_external_ids: params.candidateExternalIds || null,
-    current_skills: params.currentSkills || [],
-    desired_skills: params.desiredSkills || [],
-    career_goals: params.careerGoals || null,
-    interests: params.interests || [],
-    target_role: params.targetRole || null,
-    target_industry: params.targetIndustry || null,
+    student_id: clip(params.studentId, 128),
+    exclude_mentor_ids: clipList(params.excludeMentorIds, 20000),
+    candidate_external_ids: params.candidateExternalIds
+      ? clipList(params.candidateExternalIds, 20000)
+      : null,
+    current_skills: clipList(params.currentSkills, 200),
+    desired_skills: clipList(params.desiredSkills, 200),
+    career_goals: clip(params.careerGoals, 4000),
+    interests: clipList(params.interests, 200),
+    target_role: clip(params.targetRole, 200),
+    target_industry: clip(params.targetIndustry, 200),
   });
 }
 
@@ -418,10 +474,14 @@ export interface MlServiceHealthResult {
 }
 
 export async function probeMlServiceHealth(): Promise<MlServiceHealthResult> {
+  const base = getMlServiceUrl();
+  if (!base) {
+    return { healthy: false, detail: "ML service URL is not configured (set ALMA_ML_SERVICE_URL)." };
+  }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 1000);
   try {
-    const res = await fetch(`${getMlServiceUrl()}/api/health`, {
+    const res = await fetch(`${base}/api/health`, {
       method: "GET",
       signal: controller.signal,
       cache: "no-store",

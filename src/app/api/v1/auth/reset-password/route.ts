@@ -44,7 +44,6 @@ export async function POST(request: Request) {
     const { email, otp, newPassword } = parsed.data;
     const normalizedEmail = email.toLowerCase().trim();
 
-    // Rate limit reset attempts
     const allowed = await checkRateLimit(`reset-pass:${normalizedEmail}`);
     if (!allowed) {
       await recordAuthEvent({ kind: "password_reset_failed", requestId, method: "email_otp", reason: "account_rate_limit" });
@@ -56,31 +55,15 @@ export async function POST(request: Request) {
 
     await connectDB();
 
-    // Verify user exists without exposing email existence selectively
     const user = await User.findOne({ email: normalizedEmail });
     if (!user) {
       await recordAuthEvent({ kind: "password_reset_failed", requestId, method: "email_otp", reason: "account_or_code_invalid" });
       return NextResponse.json(
-        { error: "Invalid email or verification code." },
+        { error: "Invalid or expired verification code." },
         { status: 400 }
       );
     }
 
-    if (user.isSuspended) {
-      await recordAuthEvent({
-        kind: "password_reset_failed",
-        requestId,
-        method: "email_otp",
-        reason: "account_suspended",
-        actor: { userId: String(user._id), role: user.role, institutionId: user.institutionId },
-      });
-      return NextResponse.json(
-        { error: "This account is suspended. Please contact System Administration." },
-        { status: 403 }
-      );
-    }
-
-    // 1. Verify against Upstash Redis
     const redisCheck = await verifyRedisOtp(normalizedEmail, otp, "reset-password");
 
     if (!redisCheck.valid) {
@@ -95,17 +78,16 @@ export async function POST(request: Request) {
       if (redisCheck.reason === "invalid") {
         await recordAuthEvent({ kind: "password_reset_failed", requestId, method: "email_otp", reason: "invalid_otp" });
         return NextResponse.json(
-          { error: "Invalid verification code. Please check and try again." },
+          { error: "Invalid or expired verification code." },
           { status: 400 }
         );
       }
 
-      // 2. Fall back to MongoDB scoped to reset-password purpose if not in Redis
       const otpRecord = await AuthEmailOtp.findOne({ email: normalizedEmail, purpose: "reset-password" });
       if (!otpRecord) {
         await recordAuthEvent({ kind: "password_reset_failed", requestId, method: "email_otp", reason: "otp_missing" });
         return NextResponse.json(
-          { error: "No active verification code found. Please request a new code." },
+          { error: "Invalid or expired verification code." },
           { status: 400 }
         );
       }
@@ -114,7 +96,7 @@ export async function POST(request: Request) {
         await AuthEmailOtp.deleteOne({ _id: otpRecord._id });
         await recordAuthEvent({ kind: "password_reset_failed", requestId, method: "email_otp", reason: "otp_expired" });
         return NextResponse.json(
-          { error: "Verification code has expired. Please request a new code." },
+          { error: "Invalid or expired verification code." },
           { status: 400 }
         );
       }
@@ -133,16 +115,28 @@ export async function POST(request: Request) {
         await otpRecord.save();
         await recordAuthEvent({ kind: "password_reset_failed", requestId, method: "email_otp", reason: "invalid_otp" });
         return NextResponse.json(
-          { error: "Invalid verification code. Please check and try again." },
+          { error: "Invalid or expired verification code." },
           { status: 400 }
         );
       }
 
-      // Consumed from MongoDB
       await AuthEmailOtp.deleteMany({ email: normalizedEmail, purpose: "reset-password" });
     }
 
-    // Hash new password securely and revoke all active refresh token families
+    if (user.isSuspended) {
+      await recordAuthEvent({
+        kind: "password_reset_failed",
+        requestId,
+        method: "email_otp",
+        reason: "account_suspended",
+        actor: { userId: String(user._id), role: user.role, institutionId: user.institutionId },
+      });
+      return NextResponse.json(
+        { error: "This account is suspended. Please contact System Administration." },
+        { status: 403 }
+      );
+    }
+
     const hashedPassword = await bcrypt.hash(newPassword, 12);
     user.password = hashedPassword;
     user.mustChangePassword = false;
@@ -153,7 +147,6 @@ export async function POST(request: Request) {
       { $set: { revokedAt: new Date() } }
     );
 
-    // Reset rate limits
     await resetRateLimit(`reset-pass:${normalizedEmail}`);
 
     await recordAuthEvent({

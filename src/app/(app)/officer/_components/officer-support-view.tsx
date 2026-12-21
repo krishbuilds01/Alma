@@ -58,19 +58,20 @@ export function OfficerSupportView({
   const [messages, setMessages] = useState<SerializedSupportMessage[]>(initialMessages);
   const [showNewForm, setShowNewForm] = useState(initialTickets.length === 0);
 
-  // New ticket form state
   const [subject, setSubject] = useState("");
   const [category, setCategory] = useState<SupportTicketCategory>("bug");
   const [priority, setPriority] = useState<SupportTicketPriority>("normal");
   const [initialMessage, setInitialMessage] = useState("");
   const [creating, setCreating] = useState(false);
 
-  // Active thread reply state
   const [replyText, setReplyText] = useState("");
   const [sending, setSending] = useState(false);
   const [loadingThread, setLoadingThread] = useState(false);
   const [feedback, setFeedback] = useState<{ type: "ok" | "err"; text: string } | null>(null);
   const endRef = useRef<HTMLDivElement | null>(null);
+  const threadSeqRef = useRef(0);
+  const activeTicketIdRef = useRef(activeTicketId);
+  activeTicketIdRef.current = activeTicketId;
 
   const activeTicket = useMemo(
     () => tickets.find((t) => t.id === activeTicketId) || null,
@@ -93,7 +94,7 @@ export function OfficerSupportView({
         message?: SerializedSupportMessage;
         ticket?: SerializedSupportTicket;
       }) => {
-        if (payload.message) {
+        if (payload.message && payload.message.ticketId === activeTicketIdRef.current) {
           setMessages((prev) =>
             prev.some((m) => m.id === payload.message!.id) ? prev : [...prev, payload.message!]
           );
@@ -127,6 +128,7 @@ export function OfficerSupportView({
 
     const timer = window.setInterval(async () => {
       const res = await getOfficerTicketMessages(activeTicketId);
+      if (activeTicketIdRef.current !== activeTicketId) return;
       if (res.success && res.messages) {
         setMessages(res.messages);
         if (res.ticket) {
@@ -140,13 +142,17 @@ export function OfficerSupportView({
 
   async function selectTicket(id: string) {
     if (id === activeTicketId) return;
+    const seq = ++threadSeqRef.current;
     setActiveTicketId(id);
     setShowNewForm(false);
+    setReplyText("");
+    setMessages([]);
     setLoadingThread(true);
     setFeedback(null);
 
     try {
       const res = await getOfficerTicketMessages(id);
+      if (threadSeqRef.current !== seq) return;
       if (res.success && res.messages) {
         setMessages(res.messages);
         if (res.ticket) {
@@ -156,7 +162,7 @@ export function OfficerSupportView({
         setFeedback({ type: "err", text: res.error || "Unable to load messages." });
       }
     } finally {
-      setLoadingThread(false);
+      if (threadSeqRef.current === seq) setLoadingThread(false);
     }
   }
 
@@ -179,8 +185,10 @@ export function OfficerSupportView({
         return;
       }
 
+      threadSeqRef.current++;
       setTickets((prev) => [res.ticket!, ...prev]);
       setActiveTicketId(res.ticket.id);
+      setReplyText("");
       setMessages([res.message]);
       setSubject("");
       setInitialMessage("");
@@ -199,11 +207,12 @@ export function OfficerSupportView({
     event.preventDefault();
     if (!activeTicketId || !replyText.trim() || sending) return;
 
+    const ticketId = activeTicketId;
     setSending(true);
     setFeedback(null);
     try {
       const res = await sendOfficerSupportMessage({
-        ticketId: activeTicketId,
+        ticketId,
         body: replyText.trim(),
       });
       if (!res.success || !res.message) {
@@ -211,10 +220,12 @@ export function OfficerSupportView({
         return;
       }
 
-      setReplyText("");
-      setMessages((prev) =>
-        prev.some((m) => m.id === res.message!.id) ? prev : [...prev, res.message!]
-      );
+      if (activeTicketIdRef.current === ticketId) {
+        setReplyText("");
+        setMessages((prev) =>
+          prev.some((m) => m.id === res.message!.id) ? prev : [...prev, res.message!]
+        );
+      }
       if (res.ticket) {
         setTickets((prev) => [res.ticket!, ...prev.filter((t) => t.id !== res.ticket!.id)]);
       }
@@ -354,7 +365,6 @@ export function OfficerSupportView({
         </section>
       )}
 
-      {/* Split Workspace */}
       <div className="grid min-h-[480px] grid-cols-1 overflow-hidden rounded-2xl border border-[#eee7e0] bg-white lg:grid-cols-12">
         <aside className="border-b border-[#eee7e0] lg:col-span-4 lg:border-b-0 lg:border-r">
           <div className="border-b border-[#eee7e0] bg-[#fffcf8] px-4 py-3 text-xs font-semibold text-[#57505f]">
