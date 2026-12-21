@@ -7,6 +7,7 @@ import { checkOriginIfPresent, checkRateLimit, rateLimit } from "@/lib/auth-secu
 import { storeRedisOtp } from "@/lib/redis";
 import { DEFAULT_INSTITUTION_NAME, REDIS_OTP_TTL_SECONDS } from "@/lib/config";
 import { buildAlmaEmailHtml, buildEmailUrl, escapeHtml, sendAlmaEmail } from "@/lib/email";
+import { getSafeRequestId, logApiException } from "@/lib/api-error-logging";
 
 export const runtime = "nodejs";
 
@@ -18,6 +19,7 @@ const sendOtpSchema = z
   .strict();
 
 export async function POST(request: Request) {
+  const requestId = getSafeRequestId(request.headers);
   try {
     if (!checkOriginIfPresent(request)) {
       return NextResponse.json({ error: "Untrusted request origin" }, { status: 403 });
@@ -142,7 +144,10 @@ export async function POST(request: Request) {
     if (sendResult.skipped) {
       console.warn("RESEND_API_KEY is not defined. Email dispatch skipped.");
     } else if (sendResult.error) {
-      console.error("Resend dispatch error:", sendResult.error);
+      await logApiException(
+        new Error("Email provider rejected verification delivery."),
+        { route: "/api/v1/auth/send-otp", method: "POST", requestId }
+      );
       return NextResponse.json(
         { error: "Failed to dispatch verification email. Please try again." },
         { status: 500 }
@@ -157,7 +162,7 @@ export async function POST(request: Request) {
       message: "Verification code sent to your email",
     });
   } catch (error) {
-    console.error("Send OTP error:", error);
+    await logApiException(error, { route: "/api/v1/auth/send-otp", method: "POST", requestId, statusCode: isDatabaseUnavailableError(error) ? 503 : 500 });
     if (isDatabaseUnavailableError(error)) {
       return NextResponse.json(
         { error: "Service temporarily unavailable due to a database connection issue. Please try again shortly." },

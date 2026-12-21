@@ -1,50 +1,58 @@
 openapi: 3.1.0
 info:
-  title: P11 Alumni Mentorship and Career Network API
-  version: 1.0.0
+  title: Alma — Alumni Mentorship and Career Network API
+  version: 1.1.0
   description: |
-    REST API contract for Project P11 — Verified Alumni Mentorship Matching and Engagement Platform.
-    The API is versioned under /api/v1 (with supporting root endpoints under /api/) and is derived from the P11 PRD, SRS, HLD, and live codebase reality.
-    
+    REST API contract for Project P11 (Alma) — Verified Alumni Mentorship Matching and Engagement Platform (`ayush` branch, `0ce264f`).
+    Live Next.js 16.3.4 Route Handlers live under `/api/v1/*` and root `/api/*` (plus Python FastAPI ML endpoints under `backend/app/routes/mentor_routes.py` documented in `docs/RECOMMENDATION_ENGINE.md`).
+
     Architecture Note:
-    In Alma's Next.js 16 App Router architecture, web UI mutations (such as messaging, task management, mentor broadcasts, poll voting, and verification reviews) are implemented directly via typed Server Actions in `src/actions/` backed by CSRF validation, Better Auth session cookies, Upstash Redis distributed mutex locks, and atomic MongoDB operations.
-    The REST endpoints documented here provide programmatic access, token lifecycle rotation, discovery retrieval, session slot management, Pusher WebSocket channel authorization, and secure Cloudinary media streaming.
-    
-    Cookie-authenticated state-changing requests require a valid X-CSRF-Token, SameSite cookie policy, and Origin/Referer validation. Access tokens are short-lived; refresh tokens are rotated and revoked server-side.
+    Interactive web portal mutations (messaging, tasks, broadcasts/polls, verification decisions, officer governance, grievances, job board referrals, and admin ops/telemetry) are implemented via typed Next.js Server Actions in `src/actions/*`.
+    Baseline paths retained below for SRS traceability are explicitly noted as **Server Action** or **Deferred Integration**.
+
+    Cookie-authenticated state-changing requests require SameSite cookies and Origin/Referer validation (`checkOrigin` or `checkOriginIfPresent`), with `X-CSRF-Token` double-submit enforcement on `POST /auth/session` and `requireRole` routes. Access tokens carry a 7-day TTL (`604,800s`); refresh tokens use 30-day rotating families (`AuthRefreshToken`).
 
 servers:
   - url: /api/v1
-    description: Application API
+    description: Versioned Application API (`/api/v1`)
+  - url: /api
+    description: Root Application API (`/api`)
 
 tags:
   - name: Identity
-    description: Current authenticated user context.
+    description: Current authenticated user context and session tokens.
+  - name: Authentication
+    description: Password, OTP, registration, Better Auth, logout, and mandatory Admin 2FA.
   - name: Alumni Verification
-    description: Alumni verification workflow.
+    description: Alumni verification workflow (baseline contract; web mutations via `src/actions/officer.ts`).
   - name: Mentor Profile
-    description: Verified mentor profile, capacity, and availability.
+    description: Verified mentor profile, capacity, and active mentee queries.
   - name: Student Profile
-    description: Student career profile.
+    description: Student career profile (baseline contract; web mutations via `src/actions/profile.ts`).
   - name: Matching
-    description: Mentor discovery, ranking, and match explanations.
+    description: Mentor discovery, 9-factor + BGE semantic ranking, and match explanations.
   - name: Mentorship Requests
-    description: Mentorship request lifecycle.
+    description: Mentorship request & acceptance lifecycle.
   - name: Mentorships
     description: Accepted mentoring relationships.
   - name: Sessions
-    description: Mentoring session scheduling and records.
+    description: Dual-layer mentoring session scheduling, 5-minute slot locking, and cancellation.
   - name: Goals
-    description: Mentoring goals and action items.
+    description: Mentoring goals and action items (via `src/actions/tasks.ts`).
   - name: Feedback
-    description: Bidirectional mentorship feedback.
+    description: Bidirectional mentorship & 24h post-session ratings (via `src/actions/feedback.ts`).
   - name: Engagement
-    description: Mentorship relationship engagement.
+    description: Mentorship relationship engagement (via `src/actions/officer.ts`).
   - name: Messaging
-    description: Relationship-scoped in-platform messaging.
+    description: Relationship-scoped chat file proxy & real-time Pusher auth (`src/actions/chat.ts`).
   - name: Analytics
     description: Programme-level analytics.
   - name: Administration
-    description: Programme configuration.
+    description: Programme configuration (baseline contract; live ops UI in `/admin/*` via `src/actions/admin*.ts`).
+  - name: Admin Ops & Health
+    description: Live System Administrator diagnostics (`/api/admin/health`).
+  - name: Realtime
+    description: Pusher private channel authorization (`/api/pusher/auth`).
 
 security:
   - accessToken: []
@@ -68,41 +76,556 @@ paths:
         '500':
           $ref: '#/components/responses/InternalServerError'
 
+  /auth/login:
+    post:
+      security: []
+      tags: [Authentication]
+      operationId: loginWithPassword
+      summary: Sign in with email and password
+      description: "Verifies credentials (`bcryptjs`), enforces IP/account rate limits and suspension checks, evaluates 7-day termination purges, and either sets `access_token` + `refresh_token` cookies or returns `{ requiresAdmin2fa: true, method }` with `admin_2fa_challenge` cookie for Administrators."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email:
+                  type: string
+                  format: email
+                password:
+                  type: string
+      responses:
+        '200':
+          description: Signed in or Administrator 2FA challenge issued.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
+  /auth/admin-verify-2fa:
+    post:
+      security: []
+      tags: [Authentication]
+      operationId: verifyAdmin2fa
+      summary: Complete or resend Administrator 2FA challenge
+      description: "Validates the `admin_2fa_challenge` cookie and verifies either an enrolled `otplib` TOTP token or 6-digit Resend Email OTP (`action: verify | resend`)."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - type: object
+                  required: [code]
+                  properties:
+                    action:
+                      type: string
+                      enum: [verify]
+                    code:
+                      type: string
+                      pattern: '^\d{6}$'
+                - type: object
+                  required: [action]
+                  properties:
+                    action:
+                      type: string
+                      enum: [resend]
+      responses:
+        '200':
+          description: Admin 2FA verified and session cookies issued, or new Email OTP sent.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
+  /auth/login-otp:
+    post:
+      security: []
+      tags: [Authentication]
+      operationId: loginWithEmailOtp
+      summary: Passwordless OTP sign-in (disabled for Administrators)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, otp]
+              properties:
+                email:
+                  type: string
+                  format: email
+                otp:
+                  type: string
+                  minLength: 6
+                  maxLength: 6
+      responses:
+        '200':
+          description: Signed in and session cookies issued.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /auth/register:
+    post:
+      security: []
+      tags: [Authentication]
+      operationId: registerUser
+      summary: Register a new student or alumni account
+      description: Accepts `application/json` or `multipart/form-data` (`idProof`, `extraDocument`, `faceCapture` for `live_face_capture` alumni verification). Self-signup allows only `student` or `alumni`.
+      responses:
+        '201':
+          description: Account registered and session cookies issued.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /auth/send-otp:
+    post:
+      security: []
+      tags: [Authentication]
+      operationId: sendOtp
+      summary: Send a 6-digit email verification, login, or reset OTP via Resend
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties:
+                email:
+                  type: string
+                  format: email
+                purpose:
+                  type: string
+                  enum: [register, login, reset-password]
+                  default: register
+      responses:
+        '200':
+          description: OTP generated (anti-enumeration response on login/reset-password).
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /auth/verify-otp:
+    post:
+      security: []
+      tags: [Authentication]
+      operationId: verifyOtp
+      summary: Verify a 6-digit OTP code stored in Redis or AuthEmailOtp
+      responses:
+        '200':
+          description: OTP verified.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+
+  /auth/verify-email:
+    post:
+      security: []
+      tags: [Authentication]
+      operationId: verifyBetterAuthEmail
+      summary: Verify email OTP via Better Auth emailOTP plugin
+      responses:
+        '200':
+          description: Email verified.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+
+  /auth/reset-password:
+    post:
+      security: []
+      tags: [Authentication]
+      operationId: resetPassword
+      summary: Reset password with verified email OTP and revoke active refresh families
+      responses:
+        '200':
+          description: Password updated.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /auth/verify-totp:
+    post:
+      security: []
+      tags: [Authentication]
+      operationId: verifyBetterAuthTotp
+      summary: Verify Better Auth twoFactor TOTP challenge and issue session cookies
+      responses:
+        '200':
+          description: Signed in and cookies issued.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /auth/session:
+    post:
+      security:
+        - csrfToken: []
+      tags: [Authentication]
+      operationId: exchangeBetterAuthSession
+      summary: Exchange an active Better Auth session for Alma JWT + refresh cookies
+      responses:
+        '204':
+          description: Access & refresh cookies set.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
   /auth/refresh:
     post:
       security:
         - refreshToken: []
-          csrfToken: []
       tags: [Identity]
       operationId: refreshAccessToken
       summary: Rotate the authenticated session tokens
-      description: Validates the refresh_token HTTP-only cookie, rotates and revokes the refresh token, and issues a new short-lived access_token and refresh_token cookie pair. The request requires the CSRF protections described at the API level.
+      description: Validates the `refresh_token` HttpOnly cookie, rotates and revokes the previous refresh token (or revokes the whole family on replay), and issues a new 7-day `access_token` and 30-day `refresh_token` cookie pair.
       responses:
-        '204':
-          description: Tokens rotated and set in secure HTTP-only cookies.
+        '200':
+          description: "Tokens rotated (`{ success: true }`) and set in cookies."
         '401':
           $ref: '#/components/responses/Unauthorized'
         '429':
           $ref: '#/components/responses/TooManyRequests'
         '500':
           $ref: '#/components/responses/InternalServerError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
 
   /auth/logout:
     post:
       security:
         - accessToken: []
-          csrfToken: []
       tags: [Identity]
       operationId: logout
-      summary: Revoke the current session
-      description: Revokes the current refresh-token family and clears the access_token and refresh_token HTTP-only cookies. The request requires the CSRF protections described at the API level.
+      summary: Revoke the current session and clear all auth cookies
+      description: "Best-effort revokes refresh token family and Better Auth session (`1200ms` timeout) and clears all auth/Better Auth/CSRF/2FA cookies. Returns `303` redirect to `/login` for browser form POSTs or `200` JSON (`{ success: true }`) for XHR callers."
       responses:
-        '204':
-          description: Session revoked and cookies cleared.
-        '401':
-          $ref: '#/components/responses/Unauthorized'
+        '200':
+          description: "Session revoked and cookies cleared (`{ success: true }`)."
+        '303':
+          description: Redirect to `/login` with cleared cookies for form submissions.
         '500':
           $ref: '#/components/responses/InternalServerError'
+    get:
+      security: []
+      tags: [Identity]
+      operationId: logoutMethodNotAllowed
+      summary: Reject GET requests on /auth/logout (405 Method Not Allowed)
+      responses:
+        '405':
+          description: "Method Not Allowed (`Allow: POST`); use `/auth/clear-session` for GET cleanup redirects."
+
+  /auth/clear-session:
+    get:
+      security: []
+      tags: [Authentication]
+      operationId: clearSessionAndRedirect
+      summary: Cleanly revoke session cookies and redirect (303) to /login
+      parameters:
+        - name: next
+          in: query
+          schema:
+            type: string
+        - name: callbackUrl
+          in: query
+          schema:
+            type: string
+      responses:
+        '303':
+          description: Cookies cleared and redirected to `/login`.
+
+  /chat/download:
+    get:
+      tags: [Messaging]
+      operationId: downloadChatAttachment
+      summary: Proxy authenticated chat file downloads & inline previews from Cloudinary
+      parameters:
+        - name: url
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: filename
+          in: query
+          schema:
+            type: string
+        - name: inline
+          in: query
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Proxied attachment binary stream.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /mentors/discovery:
+    get:
+      tags: [Matching]
+      operationId: discoverMentorsV1
+      summary: Search and match available verified mentors for authenticated student
+      parameters:
+        - name: q
+          in: query
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Ranked, capacity-filtered, contact-masked mentors.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /mentorships/recommendations:
+    post:
+      tags: [Matching]
+      operationId: createGoalAndRecommendMentors
+      summary: Save student MentorshipGoalRequest and rank top mentors via 9-factor Hybrid + BGE ML engine
+      responses:
+        '200':
+          description: Goal request persisted and recommendations returned with metrics & scoreBreakdown.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    get:
+      tags: [Matching]
+      operationId: getGoalRecommendations
+      summary: Re-run mentor recommendations for an existing MentorshipGoalRequest
+      parameters:
+        - name: requestId
+          in: query
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Recommendations and scoring metrics.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /mentorships/request:
+    post:
+      tags: [Mentorship Requests]
+      operationId: submitMentorshipRequestV1
+      summary: Submit a throttled, Redis-locked mentorship request (`MAX_PENDING_REQUESTS_PER_STUDENT`)
+      responses:
+        '201':
+          description: Mentorship request created.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /mentorships/accept:
+    post:
+      tags: [Mentorship Requests]
+      operationId: acceptMentorshipRequestV1
+      summary: Atomically accept a mentorship request under Redis mutex + Mongo transaction (`activeMentees < maxMentees`)
+      responses:
+        '200':
+          description: Mentorship accepted and activated.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /admin/health:
+    get:
+      servers:
+        - url: /api
+      tags: [Admin Ops & Health]
+      operationId: getAdminHealthSnapshot
+      summary: Run live health checks across MongoDB, Redis, FastAPI ML, Resend, Cloudinary, Pusher, and Loki
+      description: Strictly restricted to `administrator`/`admin`. Wrapped with `withRouteLatency`.
+      responses:
+        '200':
+          description: System healthy or degraded snapshot (`AdminHealthSnapshot`).
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '503':
+          description: Critical outage (e.g., MongoDB unreachable).
+
+  /mentor/mentees:
+    get:
+      servers:
+        - url: /api
+      tags: [Mentor Profile]
+      operationId: listActiveMentorMentees
+      summary: List active mentees for the authenticated verified mentor
+      parameters:
+        - name: q
+          in: query
+          schema:
+            type: string
+      responses:
+        '200':
+          description: "Active mentees (`{ mentees: [...] }`)."
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /pusher/auth:
+    post:
+      servers:
+        - url: /api
+      tags: [Realtime]
+      operationId: authorizePusherPrivateChannel
+      summary: Authorize Pusher private channel subscriptions (`private-chat-*`, `private-support-*`, `private-admin-ops`)
+      responses:
+        '200':
+          description: Signed Pusher channel auth payload.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /sessions:
+    get:
+      servers:
+        - url: /api
+      tags: [Sessions]
+      operationId: listMentorSessions
+      summary: List MentorSession bookings with 15-minute mentee meetingLink redaction
+      parameters:
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [scheduled, cancelled, completed]
+        - name: from
+          in: query
+          schema:
+            type: string
+            format: date-time
+        - name: to
+          in: query
+          schema:
+            type: string
+            format: date-time
+      responses:
+        '200':
+          description: Serialized sessions list.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
+      servers:
+        - url: /api
+      tags: [Sessions]
+      operationId: createMentorSession
+      summary: Book a slot-locked MentorSession (`ALLOWED_MEETING_HOSTS` + 5-min unique `MentorSessionSlot`)
+      responses:
+        '201':
+          description: "Session booked (`{ success: true, session }`)."
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /sessions/{id}/cancel:
+    patch:
+      servers:
+        - url: /api
+      tags: [Sessions]
+      operationId: cancelMentorSession
+      summary: Cancel a scheduled MentorSession and free its 5-minute MentorSessionSlot buckets
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Session cancelled and slots released.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /auth/{betterAuthPath}:
+    get:
+      servers:
+        - url: /api
+      security: []
+      tags: [Authentication]
+      operationId: betterAuthCatchAllGet
+      summary: Better Auth catch-all GET handler (`/api/auth/[...all]`)
+      parameters:
+        - name: betterAuthPath
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Delegated Better Auth response.
+    post:
+      servers:
+        - url: /api
+      security: []
+      tags: [Authentication]
+      operationId: betterAuthCatchAllPost
+      summary: Better Auth catch-all POST handler (direct `/api/auth/sign-up*` disabled -> 404)
+      parameters:
+        - name: betterAuthPath
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Delegated Better Auth response.
+        '404':
+          description: Direct sign-up disabled; callers must use `/api/v1/auth/register`.
 
   /alumni/verify:
     get:
@@ -1228,9 +1751,11 @@ paths:
 
   /integrations/calendar/{provider}/authorize:
     get:
+      x-implementation-status: deferred
       tags: [Sessions]
       operationId: authorizeCalendarProvider
-      summary: Start calendar-provider OAuth authorization
+      summary: "[Deferred Baseline] Start calendar-provider OAuth authorization"
+      description: Baseline OpenAPI contract; external Google/Outlook OAuth calendar synchronization is deferred in the active deployment.
       parameters:
         - $ref: '#/components/parameters/CalendarProvider'
       responses:
@@ -1251,10 +1776,11 @@ paths:
 
   /integrations/calendar/{provider}/callback:
     get:
+      x-implementation-status: deferred
       security: []
       tags: [Sessions]
       operationId: completeCalendarAuthorization
-      summary: Complete calendar-provider OAuth authorization
+      summary: "[Deferred Baseline] Complete calendar-provider OAuth authorization"
       description: The callback validates the OAuth state bound to the initiating user/session before storing the provider connection; it does not establish application authentication.
       parameters:
         - $ref: '#/components/parameters/CalendarProvider'
@@ -1286,10 +1812,11 @@ paths:
 
   /admin/matching-configuration:
     get:
+      x-implementation-status: baseline-spec
       tags: [Administration]
       operationId: getMatchingConfiguration
       summary: Get matching configuration
-      description: Requires the Administrator role.
+      description: Baseline OpenAPI specification; live matching weights are currently configured in `src/lib/recommendation/types.ts` and admin operations run via `src/actions/admin*.ts`.
       responses:
         '200':
           description: Current matching configuration.
@@ -1429,17 +1956,17 @@ components:
       type: apiKey
       in: cookie
       name: access_token
-      description: Short-lived JWT access token stored in an HTTP-only, Secure cookie. Authentication uses email and password after email OTP verification. Cookie-authenticated state-changing operations also require X-CSRF-Token and SameSite plus Origin/Referer validation.
+      description: Persistent 7-day JWT access token stored in an HttpOnly cookie (plus admin_2fa_challenge cookie during Administrator 2FA). Bearer token authentication is also accepted on select API routes.
     refreshToken:
       type: apiKey
       in: cookie
       name: refresh_token
-      description: Rotated refresh token stored in an HTTP-only, Secure cookie. It is accepted only by POST /auth/refresh and is revoked on rotation or logout.
+      description: Rotating 30-day opaque refresh token stored in an HttpOnly cookie (`AuthRefreshToken` SHA-256 family store).
     csrfToken:
       type: apiKey
       in: header
       name: X-CSRF-Token
-      description: Required on cookie-authenticated state-changing requests. The server validates the token together with the request origin and SameSite policy.
+      description: Double-submit CSRF header compared against `csrf_token` cookie (from `GET /api/v1/me`) on CSRF-checked mutations.
 
   parameters:
     RequestId:
@@ -1538,13 +2065,20 @@ components:
         application/json:
           schema:
             $ref: '#/components/schemas/Error'
+    ServiceUnavailable:
+      description: Database or critical upstream dependency temporarily unavailable.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
 
   schemas:
 
     Error:
       type: object
-      required: [code, message]
       properties:
+        error:
+          type: string
         code:
           type: string
         message:
@@ -1554,7 +2088,7 @@ components:
           additionalProperties: true
         requestId:
           type: string
-      additionalProperties: false
+      additionalProperties: true
 
     PageMeta:
       type: object
@@ -1582,10 +2116,13 @@ components:
           type: string
           enum:
             - student
+            - alumni
             - alumni_mentor
             - alumni_relations_officer
             - placement_officer
             - administrator
+        institutionId:
+          type: string
       additionalProperties: false
 
     VerificationSubmission:
@@ -2298,7 +2835,7 @@ components:
           type: string
         status:
           type: string
-          enum: [healthy, at_risk, inactive]
+          enum: [thriving, healthy, at_risk, stalled]
         lastMeaningfulActivityAt:
           type: string
           format: date-time

@@ -12,7 +12,9 @@ export const EMBEDDING_DIMENSION = 384;
 export const BGE_MODEL_NAME = "BAAI/bge-small-en-v1.5";
 export const BGE_QUERY_INSTRUCTION = "Represent this sentence for searching relevant passages: ";
 
-const DEFAULT_ML_SERVICE_URL = "http://127.0.0.1:8000";
+export const RENDER_ML_SERVICE_NAME = "alma-ml-recommendations";
+const RENDER_ML_SERVICE_URL = `https://${RENDER_ML_SERVICE_NAME}.onrender.com`;
+const LOCAL_ML_SERVICE_URL = "http://127.0.0.1:8000";
 const ML_SEARCH_TIMEOUT_MS = Number(process.env.ALMA_ML_SEARCH_TIMEOUT_MS) || 2500;
 const ML_SYNC_TIMEOUT_MS = Number(process.env.ALMA_ML_SYNC_TIMEOUT_MS) || 5000;
 const ML_CIRCUIT_BREAKER_RESET_MS = Number(process.env.ALMA_ML_CIRCUIT_RESET_MS) || 20_000;
@@ -85,7 +87,22 @@ export function formatMlError(err: unknown): string {
 }
 
 export function getMlServiceUrl(): string {
-  return (process.env.ALMA_ML_SERVICE_URL || DEFAULT_ML_SERVICE_URL).replace(/\/+$/, "");
+  return (getConfiguredMlServiceUrl() || LOCAL_ML_SERVICE_URL).replace(/\/+$/, "");
+}
+
+/**
+ * Resolves the service URL for every server-side ML call. Explicit overrides take
+ * precedence; production automatically targets the Render service defined by its name.
+ */
+export function getConfiguredMlServiceUrl(): string | null {
+  const configuredUrl = process.env.ALMA_ML_SERVICE_URL?.trim() || process.env.ML_SERVICE_URL?.trim();
+  if (configuredUrl) return configuredUrl.replace(/\/+$/, "");
+
+  if (process.env.VERCEL === "1" || process.env.NODE_ENV === "production") {
+    return RENDER_ML_SERVICE_URL;
+  }
+
+  return null;
 }
 
 /**
@@ -395,7 +412,12 @@ export async function searchMentorsViaMlService(params: {
   });
 }
 
-export async function checkMlServiceHealth(): Promise<boolean> {
+export interface MlServiceHealthResult {
+  healthy: boolean;
+  detail: string;
+}
+
+export async function probeMlServiceHealth(): Promise<MlServiceHealthResult> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 1000);
   try {
@@ -404,16 +426,61 @@ export async function checkMlServiceHealth(): Promise<boolean> {
       signal: controller.signal,
       cache: "no-store",
     });
-    if (!res.ok) return false;
-    const data = (await res.json()) as { status?: string; model_loaded?: boolean };
-    const healthy = data.status === "ok" && data.model_loaded === true;
-    if (healthy) {
-      resetMlCircuitBreaker();
+    type MlHealthPayload = { status?: string; model_loaded?: boolean; database_ok?: boolean };
+    let data: MlHealthPayload;
+    try {
+      data = (await res.json()) as MlHealthPayload;
+    } catch {
+      if (!res.ok) {
+        return { healthy: false, detail: `Health endpoint returned HTTP ${res.status} without JSON.` };
+      }
+      return { healthy: false, detail: "Health endpoint returned invalid JSON." };
     }
-    return healthy;
-  } catch {
-    return false;
+
+    if (!res.ok) {
+      if (data.database_ok === false) {
+        return {
+          healthy: false,
+          detail: `Health endpoint returned HTTP ${res.status} and database_ok=false.`,
+        };
+      }
+      if (data.model_loaded === false) {
+        return {
+          healthy: false,
+          detail: `Health endpoint returned HTTP ${res.status} and model_loaded=false.`,
+        };
+      }
+      return {
+        healthy: false,
+        detail: `Health endpoint returned HTTP ${res.status} (status="${data.status || "missing"}").`,
+      };
+    }
+
+    if (data.database_ok === false) {
+      return { healthy: false, detail: "Health endpoint reports database_ok=false." };
+    }
+    if (data.status !== "ok") {
+      return {
+        healthy: false,
+        detail: `Health endpoint reports status "${data.status || "missing"}".`,
+      };
+    }
+    if (data.model_loaded !== true) {
+      return { healthy: false, detail: "Health endpoint reports model_loaded=false." };
+    }
+
+    resetMlCircuitBreaker();
+    return { healthy: true, detail: "Health endpoint reports status=ok and model_loaded=true." };
+  } catch (error) {
+    if (error instanceof Error && error.name === "AbortError") {
+      return { healthy: false, detail: "Health request timed out after 1000 ms." };
+    }
+    return { healthy: false, detail: `Health request failed: ${formatMlError(error)}` };
   } finally {
     clearTimeout(timer);
   }
+}
+
+export async function checkMlServiceHealth(): Promise<boolean> {
+  return (await probeMlServiceHealth()).healthy;
 }

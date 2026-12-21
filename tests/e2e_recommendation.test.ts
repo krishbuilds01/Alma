@@ -201,6 +201,9 @@ async function runE2EVerification() {
     candidates.map((c) => ({
       mentorId: c.mentorId,
       name: c.name,
+      institutionId: c.institutionId,
+      isVerified: c.isVerified,
+      verificationStatus: c.verificationStatus,
       company: c.company,
       jobTitle: c.jobTitle,
       industry: c.industry,
@@ -210,6 +213,9 @@ async function runE2EVerification() {
       availability: c.availability,
     }))
   );
+  if (legacyList.some((m) => m.mentorId === "mentor_unverified" || m.mentorId === "mentor_full_capacity")) {
+    throw new Error("INVARIANT VIOLATION: matchMentors() re-included an ineligible mentor!");
+  }
   console.log(`✔ matchMentors() returned ${legacyList.length} candidates (Top: ${legacyList[0].name})`);
   console.log("ALL END-TO-END VERIFICATION CHECKS COMPLETED SUCCESSFULLY!");
 }

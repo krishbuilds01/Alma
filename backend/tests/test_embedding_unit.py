@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sys
+import types
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -87,6 +88,31 @@ def test_normalize_and_validation_rejects_invalid_vectors() -> None:
     inf_vec[10] = np.inf
     with pytest.raises(ValueError):
         normalize_embedding(inf_vec)
+
+
+def test_model_initialization_can_download_once_when_cache_is_missing(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    constructor_calls: list[dict[str, Any]] = []
+
+    class FakeTextEmbedding:
+        def __init__(self, **kwargs: Any) -> None:
+            constructor_calls.append(kwargs)
+
+    fake_fastembed = types.ModuleType("fastembed")
+    fake_fastembed.TextEmbedding = FakeTextEmbedding  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "fastembed", fake_fastembed)
+
+    cache_dir = tmp_path / "missing-model-cache"
+    settings = Settings(model_cache_dir=cache_dir, allow_model_download_on_startup=True)
+    service = EmbeddingService(settings)
+    service.initialize()
+    service.initialize()
+
+    assert cache_dir.is_dir()
+    assert len(constructor_calls) == 1
+    assert constructor_calls[0]["local_files_only"] is False
+    assert constructor_calls[0]["cache_dir"] == str(cache_dir)
 
 
 def test_raw_cosine_similarity_preserves_negative_values() -> None:

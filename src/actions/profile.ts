@@ -51,7 +51,14 @@ async function getAuthenticatedStudentId(): Promise<string | null> {
 
 async function getAuthenticatedMentorId(): Promise<string | null> {
   const caller = await getAuthenticatedCaller();
-  if (!caller || !isMentorRole(caller.role)) return null;
+  if (
+    !caller ||
+    !isMentorRole(caller.role) ||
+    caller.isVerified !== true ||
+    caller.verificationStatus !== "verified"
+  ) {
+    return null;
+  }
   return caller.userId;
 }
 
@@ -66,7 +73,9 @@ export async function updateAvatarUrl(url: string, newPublicId?: string) {
     if (!caller) return { success: false, error: "Authentication required" };
     const userId = caller.userId;
 
-    const existingUser = await User.findById(userId).select("role studentProfile mentorProfile").lean();
+    const existingUser = await User.findById(userId)
+      .select("role institutionId studentProfile mentorProfile")
+      .lean();
     if (!existingUser) return { success: false, error: "User record not found" };
     const oldPublicId =
       existingUser?.studentProfile?.avatarPublicId ||
@@ -100,6 +109,11 @@ export async function updateAvatarUrl(url: string, newPublicId?: string) {
         ? MentorProfile.findOneAndUpdate({ userId }, { $set: standalonePayload }, { upsert: true })
         : StudentProfile.findOneAndUpdate({ userId }, { $set: standalonePayload }, { upsert: true }),
     ]);
+
+    if (mentorRole) {
+      await invalidateMentorDirectoryCache(existingUser.institutionId || caller.institutionId);
+      revalidatePath("/student/mentors");
+    }
 
     revalidatePath("/student/profile");
     revalidatePath("/mentor/profile");
@@ -425,11 +439,17 @@ export async function updateMentorProfile(data: {
     const userId = caller.userId;
 
     const [userRecord, existingCapacity] = await Promise.all([
-      User.findById(userId).select("role institutionId").lean(),
+      User.findById(userId).select("role institutionId isVerified verificationStatus").lean(),
       MentorCapacity.findOne({ mentorId: userId }),
     ]);
     if (!userRecord || !isMentorRole(userRecord.role)) {
       return { success: false, error: "Forbidden: Only mentor accounts can update mentor profiles." };
+    }
+    if (userRecord.isVerified !== true || userRecord.verificationStatus !== "verified") {
+      return {
+        success: false,
+        error: "Forbidden: Only verified alumni mentors can update mentor profiles or availability.",
+      };
     }
 
     const isOfficerLocked = Boolean(

@@ -10,7 +10,7 @@ import {
   FileText,
   CheckCircle2,
   Circle,
-  Sparkles,
+  Compass,
   ShieldCheck,
   ArrowRight,
   Calendar,
@@ -31,6 +31,7 @@ import {
 } from "lucide-react";
 import { StudentBroadcastFeed } from "./student-broadcast-feed";
 import { FormalGrievanceModal } from "@/components/shared/formal-grievance-panel";
+import { ModalPortal } from "@/components/shared/modal-portal";
 import {
   countUnreadAnnouncements,
   OfficerAnnouncementsPanel,
@@ -43,6 +44,7 @@ import {
   formatAttachmentBytes,
 } from "@/lib/chat-attachments";
 import { TerminateMentorshipModal } from "@/components/shared/terminate-mentorship-modal";
+import { useChatDrawer } from "@/components/shared/chat-drawer";
 import { isTaskExpired } from "@/lib/utils/tasks";
 import { toggleActionCompletion } from "@/actions/tasks";
 import { submitSessionRatingAction } from "@/actions/feedback";
@@ -137,13 +139,16 @@ function resolveSessionRatingEval(sess: MentorshipSessionItem) {
 interface StudentMentorshipHubViewProps {
   mentorships: ActiveMentorshipData[];
   initialOfficerBroadcasts?: OfficerBroadcastItem[];
+  embedded?: boolean;
 }
 
 export function StudentMentorshipHubView({
   mentorships: initialMentorships,
   initialOfficerBroadcasts,
+  embedded = false,
 }: StudentMentorshipHubViewProps) {
   const router = useRouter();
+  const chatDrawer = useChatDrawer();
   const [mentorshipList, setMentorshipList] = useState(initialMentorships);
   const [selectedIdx, setSelectedIdx] = useState(0);
   const [activeTab, setActiveTab] = useState<
@@ -356,15 +361,15 @@ export function StudentMentorshipHubView({
 
   if (!current) {
     return (
-      <div className="max-w-4xl mx-auto px-4 py-16 text-center space-y-5">
-        <div className="w-14 h-14 mx-auto rounded-2xl bg-primary-50 text-primary-600 flex items-center justify-center shadow-2xs border border-primary-200">
-          <Sparkles className="w-7 h-7" />
+      <div className="alma-enter max-w-4xl mx-auto px-4 py-16 text-center space-y-5">
+        <div className="w-14 h-14 mx-auto rounded-2xl bg-[#FAF4EC] text-primary-600 flex items-center justify-center border border-[#E6DDD0]">
+          <Compass className="w-7 h-7" />
         </div>
         <div className="space-y-2">
-          <h2 className="text-xl sm:text-2xl font-bold text-stone-900 font-heading">
+          <h2 className="text-2xl sm:text-3xl font-semibold font-serif text-deep">
             No Active Mentorship Pairing
           </h2>
-          <p className="text-sm text-stone-500 max-w-md mx-auto leading-relaxed">
+          <p className="text-sm text-body max-w-md mx-auto leading-relaxed">
             You do not currently have an active alumni mentorship workspace. Explore our verified alumni directory to discover a mentor aligned with your career goals.
           </p>
         </div>
@@ -372,7 +377,7 @@ export function StudentMentorshipHubView({
           <Link
             href="/student/mentors"
             prefetch={true}
-            className="inline-flex items-center gap-2 px-6 py-2.5 bg-primary-600 hover:bg-primary-700 text-white rounded-xl text-sm font-semibold shadow-xs transition-all hover:shadow-md"
+            className="inline-flex items-center gap-2 px-6 py-2.5 bg-primary-600 hover:bg-primary-700 text-white rounded-xl text-sm font-semibold transition-colors"
           >
             <span>Discover Alumni Mentors</span>
             <ArrowRight className="w-4 h-4" />
@@ -380,7 +385,7 @@ export function StudentMentorshipHubView({
           <button
             type="button"
             onClick={() => setIsGrievanceModalOpen(true)}
-            className="inline-flex items-center gap-2 px-4 py-2.5 bg-white hover:bg-rose-50 text-rose-800 border border-rose-200 rounded-xl text-sm font-semibold shadow-2xs transition-colors cursor-pointer"
+            className="inline-flex items-center gap-2 px-4 py-2.5 bg-white hover:bg-rose-50 text-rose-800 border border-rose-200 rounded-xl text-sm font-semibold transition-colors cursor-pointer"
           >
             <MessageSquareWarning className="w-4 h-4 text-rose-600" />
             <span>Formal Grievance / Support</span>
@@ -422,15 +427,21 @@ export function StudentMentorshipHubView({
       : 0;
 
   return (
-    <div className="max-w-5xl mx-auto px-4 sm:px-6 py-8 space-y-8">
+    <div
+      className={
+        embedded
+          ? "space-y-6"
+          : "max-w-[1440px] mx-auto space-y-6"
+      }
+    >
       {/* =====================================================================
           HEADER HERO WITH MENTOR SWITCHER & REAL-TIME CHAT CTA
       ====================================================================== */}
-      <section className="bg-white rounded-3xl border border-stone-200/90 p-6 sm:p-8 shadow-xs">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-6 pb-6 border-b border-stone-100">
+      <section className="alma-enter bg-white rounded-2xl border border-[#E6DDD0] p-6 sm:p-8 shadow-[0_1px_2px_rgba(34,20,43,0.04)]">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-6 pb-6 border-b border-[#EFE7DA]">
           <div className="flex items-center gap-4">
             {current.mentorAvatarUrl ? (
-              <div className="relative w-14 h-14 rounded-2xl overflow-hidden border border-stone-200 shadow-2xs">
+              <div className="relative w-14 h-14 rounded-xl overflow-hidden border border-[#E6DDD0]">
                 <Image
                   src={current.mentorAvatarUrl}
                   alt={current.mentorName}
@@ -440,18 +451,15 @@ export function StudentMentorshipHubView({
                 />
               </div>
             ) : (
-              <div className="w-14 h-14 rounded-2xl bg-primary-600/10 border border-primary-600/20 text-primary-600 font-bold text-lg flex items-center justify-center shadow-2xs">
+              <div className="w-14 h-14 rounded-xl bg-[#EFE7DA] border border-[#E6DDD0] text-deep font-serif font-semibold text-lg flex items-center justify-center">
                 {initials}
               </div>
             )}
 
             <div>
-              <div className="flex items-center gap-2 flex-wrap">
-                <span className="uppercase tracking-widest text-[10px] font-semibold text-primary-600 font-mono">
-                  ACTIVE MENTORSHIP
-                </span>
-                <span className="inline-flex items-center gap-1 text-[11px] text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full font-medium">
-                  <ShieldCheck className="w-3 h-3 text-emerald-600" />
+              <div className="flex items-center gap-2 flex-wrap mb-1">
+                <span className="inline-flex items-center gap-1 text-[11px] text-deep bg-[#FAF4EC] border border-[#E6DDD0] px-2 py-0.5 rounded-md font-medium">
+                  <ShieldCheck className="w-3 h-3 text-primary-600" />
                   Verified Alumnus
                 </span>
               </div>
@@ -464,10 +472,10 @@ export function StudentMentorshipHubView({
                     aria-haspopup="listbox"
                     aria-expanded={isMentorMenuOpen}
                     onClick={() => setIsMentorMenuOpen((prev) => !prev)}
-                    className={`group inline-flex items-center gap-2.5 rounded-xl border px-3.5 py-1.5 text-base font-bold font-serif text-stone-900 transition-all cursor-pointer focus:outline-none ${
+                    className={`group inline-flex items-center gap-2.5 rounded-xl border px-3.5 py-1.5 text-base font-semibold font-serif text-deep transition-all cursor-pointer focus:outline-none ${
                       isMentorMenuOpen
                         ? "border-primary-500 bg-white ring-2 ring-primary-500/20 shadow-2xs"
-                        : "border-stone-200/90 bg-stone-50/90 hover:border-stone-300 hover:bg-white shadow-2xs"
+                        : "border-[#E6DDD0] bg-[#FAF6F0] hover:border-[#D4C7B8] hover:bg-white shadow-2xs"
                     }`}
                   >
                     <span>{current.mentorName}</span>
@@ -556,13 +564,13 @@ export function StudentMentorshipHubView({
                   )}
                 </div>
               ) : (
-                <h1 className="text-xl sm:text-2xl font-bold font-serif text-stone-900 mt-0.5">
+                <h1 className="text-xl sm:text-2xl font-semibold font-serif text-deep mt-0.5">
                   {current.mentorName}
                 </h1>
               )}
 
-              <p className="text-xs sm:text-sm text-stone-500 mt-0.5">
-                {current.mentorRole} &bull; <strong className="text-stone-700 font-semibold">{current.mentorCompany}</strong>
+              <p className="text-xs sm:text-sm text-muted mt-0.5">
+                {current.mentorRole} &bull; <strong className="text-deep font-semibold">{current.mentorCompany}</strong>
               </p>
             </div>
           </div>
@@ -573,13 +581,12 @@ export function StudentMentorshipHubView({
               <button
                 type="button"
                 onClick={() => setActiveTab("office_announcements")}
-                className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-indigo-200 bg-indigo-50/80 hover:bg-indigo-100/80 text-indigo-800 text-xs sm:text-sm font-semibold shadow-2xs transition-all cursor-pointer"
+                className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-[#E6DDD0] bg-[#FAF4EC] hover:bg-[#F3E9DA] text-deep text-xs sm:text-sm font-medium transition-all cursor-pointer"
                 title="View official Alumni Office announcements"
               >
-                <span className="w-1.5 h-1.5 rounded-full bg-indigo-600 animate-pulse" />
-                <Megaphone className="w-4 h-4 text-indigo-600" />
+                <Megaphone className="w-4 h-4 text-primary-700" />
                 <span>
-                  You have {unreadAnnouncementCount} announcement
+                  {unreadAnnouncementCount} official announcement
                   {unreadAnnouncementCount === 1 ? "" : "s"}
                 </span>
               </button>
@@ -607,41 +614,54 @@ export function StudentMentorshipHubView({
 
             <Link
               href={`/student/mentorship/${current.mentorId}/chat`}
-              className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-primary-600 hover:bg-primary-700 text-white text-xs sm:text-sm font-semibold shadow-xs transition-all hover:shadow-md"
+              onClick={(e) => {
+                if (
+                  chatDrawer &&
+                  !e.metaKey &&
+                  !e.ctrlKey &&
+                  !e.shiftKey &&
+                  !e.altKey
+                ) {
+                  e.preventDefault();
+                  chatDrawer.openChat({
+                    mentorId: current.mentorId,
+                    mentorshipId: current.mentorshipId,
+                  });
+                }
+              }}
+              className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-full bg-primary-600 hover:bg-primary-700 text-white text-xs sm:text-sm font-medium transition-colors"
             >
-              <MessageSquare className="w-4 h-4" />
-              <span>Launch Live Chat</span>
-              <span className="w-2 h-2 rounded-full bg-emerald-400 ring-2 ring-white animate-pulse" />
+              <span>Open messages</span>
             </Link>
           </div>
         </div>
 
         {/* Quick Relationship Highlights */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 pt-6">
-          <div className="p-4 rounded-2xl bg-stone-50 border border-stone-100 shadow-2xs">
-            <p className="text-[10px] font-mono uppercase text-stone-400 tracking-wider">Paired Date</p>
-            <p className="text-sm font-bold text-stone-900 mt-1">{current.startDate}</p>
+          <div className="p-4 rounded-xl bg-[#FAF6F0] border border-[#E6DDD0]">
+            <p className="text-xs text-muted">Paired Date</p>
+            <p className="text-sm font-semibold text-deep mt-1 tabular-nums">{current.startDate}</p>
           </div>
-          <div className="p-4 rounded-2xl bg-stone-50 border border-stone-100 shadow-2xs">
-            <p className="text-[10px] font-mono uppercase text-stone-400 tracking-wider">Sessions Held</p>
-            <p className="text-sm font-bold text-stone-900 mt-1 tabular-nums">
+          <div className="p-4 rounded-xl bg-[#FAF6F0] border border-[#E6DDD0]">
+            <p className="text-xs text-muted">Sessions Held</p>
+            <p className="text-sm font-semibold text-deep mt-1 tabular-nums">
               {completedSessions.length} completed
               {scheduledSessions.length > 0 && (
-                <span className="text-xs font-normal text-stone-500">
+                <span className="text-xs font-normal text-muted">
                   {" "}&bull; {scheduledSessions.length} upcoming
                 </span>
               )}
             </p>
           </div>
-          <div className="p-4 rounded-2xl bg-stone-50 border border-stone-100 shadow-2xs">
-            <p className="text-[10px] font-mono uppercase text-stone-400 tracking-wider">Shared Notes</p>
-            <p className="text-sm font-bold text-stone-900 mt-1 tabular-nums">
+          <div className="p-4 rounded-xl bg-[#FAF6F0] border border-[#E6DDD0]">
+            <p className="text-xs text-muted">Shared Notes</p>
+            <p className="text-sm font-semibold text-deep mt-1 tabular-nums">
               {current.sharedNotes.length} {current.sharedNotes.length === 1 ? "note" : "notes"}
             </p>
           </div>
-          <div className="p-4 rounded-2xl bg-stone-50 border border-stone-100 shadow-2xs">
-            <p className="text-[10px] font-mono uppercase text-stone-400 tracking-wider">Milestones</p>
-            <p className="text-sm font-bold text-emerald-700 mt-1 tabular-nums">
+          <div className="p-4 rounded-xl bg-[#FAF4EC] border border-[#E6DDD0]">
+            <p className="text-xs text-muted">Milestones</p>
+            <p className="text-sm font-semibold text-primary-700 mt-1 tabular-nums">
               {current.completedTasks.length} of {totalTasksCount} done
             </p>
           </div>
@@ -651,43 +671,43 @@ export function StudentMentorshipHubView({
       {/* =====================================================================
           NAVIGATION TABS (OVERVIEW / SHARED NOTES / TASK TIMELINE / PREVIOUS SESSIONS)
       ====================================================================== */}
-      <div className="flex items-center gap-2 border-b border-stone-200 pb-px overflow-x-auto scrollbar-none">
+      <div className="flex items-center gap-2 border-b border-[#E6DDD0] pb-px overflow-x-auto scrollbar-none">
         <button
           type="button"
           onClick={() => setActiveTab("overview")}
-          className={`px-4 py-2.5 rounded-t-xl text-xs sm:text-sm font-semibold transition-all border-b-2 flex items-center gap-2 shrink-0 ${
+          className={`px-4 py-2.5 rounded-t-xl text-xs sm:text-sm font-semibold transition-colors border-b-2 flex items-center gap-2 shrink-0 cursor-pointer ${
             activeTab === "overview"
-              ? "border-primary-600 text-primary-600 bg-white shadow-2xs"
-              : "border-transparent text-stone-500 hover:text-stone-900"
+              ? "border-primary-600 text-deep bg-white"
+              : "border-transparent text-muted hover:text-deep"
           }`}
         >
-          <Sparkles className="w-4 h-4" />
+          <Compass className="w-4 h-4 text-primary-600" />
           <span>Workspace Overview</span>
         </button>
 
         <button
           type="button"
           onClick={() => setActiveTab("broadcasts")}
-          className={`px-4 py-2.5 rounded-t-xl text-xs sm:text-sm font-semibold transition-all border-b-2 flex items-center gap-2 shrink-0 ${
+          className={`px-4 py-2.5 rounded-t-xl text-xs sm:text-sm font-semibold transition-colors border-b-2 flex items-center gap-2 shrink-0 cursor-pointer ${
             activeTab === "broadcasts"
-              ? "border-amber-600 text-amber-800 bg-white shadow-2xs"
-              : "border-transparent text-stone-500 hover:text-stone-900"
+              ? "border-primary-600 text-deep bg-white"
+              : "border-transparent text-muted hover:text-deep"
           }`}
         >
-          <Volume2 className="w-4 h-4 text-amber-600" />
+          <Volume2 className="w-4 h-4 text-primary-600" />
           <span>Announcements &amp; Polls</span>
         </button>
 
         <button
           type="button"
           onClick={() => setActiveTab("office_announcements")}
-          className={`px-4 py-2.5 rounded-t-xl text-xs sm:text-sm font-semibold transition-all border-b-2 flex items-center gap-2 shrink-0 cursor-pointer ${
+          className={`px-4 py-2.5 rounded-t-xl text-xs sm:text-sm font-semibold transition-colors border-b-2 flex items-center gap-2 shrink-0 cursor-pointer ${
             activeTab === "office_announcements"
-              ? "border-indigo-600 text-indigo-800 bg-white shadow-2xs"
-              : "border-transparent text-stone-500 hover:text-stone-900"
+              ? "border-deep text-deep bg-white"
+              : "border-transparent text-muted hover:text-deep"
           }`}
         >
-          <Megaphone className="w-4 h-4 text-indigo-600" />
+          <Megaphone className="w-4 h-4 text-deep" />
           <span>Office Announcements</span>
           {unreadAnnouncementCount > 0 && (
             <span className="px-1.5 py-0.2 rounded-full text-[10px] font-bold bg-indigo-100 text-indigo-800 border border-indigo-200/80">
@@ -1117,8 +1137,8 @@ export function StudentMentorshipHubView({
 
               {/* Pending Tasks Shown First */}
               {activeTasks.length > 0 || current.completedTasks.length > 0 ? (
-                <div className="space-y-2.5">
-                  {activeTasks.slice(0, 4).map((task) => {
+                <div className="h-[288px] overflow-y-auto overflow-x-hidden overscroll-contain alma-thin-scroll pr-1 space-y-2.5">
+                  {activeTasks.map((task) => {
                     const isMissed = task.dueDate ? isTaskExpired(task.dueDate) : false;
                     const isSaving = togglingTaskId === task.id;
                     return (
@@ -1164,7 +1184,7 @@ export function StudentMentorshipHubView({
                     );
                   })}
 
-                  {current.completedTasks.slice(0, 2).map((task) => (
+                  {current.completedTasks.map((task) => (
                     <div
                       key={task.id}
                       className="p-3 rounded-2xl bg-emerald-50/45 border border-emerald-200/60 flex items-start gap-2.5"
@@ -1182,9 +1202,11 @@ export function StudentMentorshipHubView({
                   ))}
                 </div>
               ) : (
-                <p className="text-xs text-stone-500 py-6 text-center bg-stone-50 rounded-2xl border border-stone-100">
-                  No milestones assigned yet by {current.mentorName}.
-                </p>
+                <div className="h-[288px] flex items-center justify-center text-center bg-stone-50 rounded-2xl border border-stone-100 px-4">
+                  <p className="text-xs text-stone-500">
+                    No milestones assigned yet by {current.mentorName}.
+                  </p>
+                </div>
               )}
             </div>
 
@@ -1801,18 +1823,16 @@ export function StudentMentorshipHubView({
 
       {/* Note View / Reading Modal */}
       {viewingNote && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-xs animate-in fade-in">
-          <div className="bg-white rounded-3xl border border-stone-200 max-w-xl w-full p-6 sm:p-7 shadow-xl space-y-5 animate-in zoom-in-95">
-            <div className="flex items-start justify-between gap-4 pb-4 border-b border-stone-100">
+        <ModalPortal>
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-deep/35 backdrop-blur-sm">
+          <div className="alma-pop-in bg-white rounded-2xl border border-[#E6DDD0] max-w-xl w-full p-6 sm:p-7 shadow-[0_24px_60px_-15px_rgba(34,20,43,0.22)] space-y-5">
+            <div className="flex items-start justify-between gap-4 pb-4 border-b border-[#EFE7DA]">
               <div className="space-y-1">
-                <span className="text-[10px] font-mono uppercase tracking-wider font-semibold text-primary-600">
-                  {viewingNote.sessionId ? "Session Materials & Notes" : "Shared Workspace Note"}
-                </span>
-                <h3 className="text-lg font-bold font-serif text-stone-900 leading-tight">
+                <h3 className="text-xl font-semibold font-serif text-deep leading-tight">
                   {viewingNote.title}
                 </h3>
-                <p className="text-xs text-stone-400 font-mono">
-                  Authored by {current.mentorName} &bull;{" "}
+                <p className="text-xs text-muted">
+                  Authored by {current.mentorName} &middot;{" "}
                   {new Date(viewingNote.createdAt).toLocaleDateString("en-US", {
                     month: "short",
                     day: "numeric",
@@ -1824,21 +1844,21 @@ export function StudentMentorshipHubView({
               <button
                 type="button"
                 onClick={() => setViewingNote(null)}
-                className="p-1.5 rounded-lg text-stone-400 hover:text-stone-700 hover:bg-stone-100 transition-colors cursor-pointer"
-                title="Close"
+                className="p-1.5 rounded-full text-muted hover:text-deep hover:bg-[#FAF4EC] transition-colors cursor-pointer"
+                aria-label="Close"
               >
-                <X className="w-5 h-5" />
+                <X className="w-4 h-4" />
               </button>
             </div>
 
             {/* Note text content */}
-            <div className="max-h-80 overflow-y-auto pr-2 space-y-3">
+            <div className="max-h-80 overflow-y-auto pr-1 space-y-3">
               {viewingNote.content ? (
-                <p className="text-xs sm:text-sm text-stone-700 whitespace-pre-wrap leading-relaxed font-sans">
+                <p className="text-sm text-body whitespace-pre-wrap leading-relaxed">
                   {viewingNote.content}
                 </p>
               ) : (
-                <p className="text-xs text-stone-400 italic">
+                <p className="text-xs text-muted italic">
                   No additional text notes were attached.
                 </p>
               )}
@@ -1851,19 +1871,19 @@ export function StudentMentorshipHubView({
               const viewUrl = getAttachmentViewUrl(viewingNote.fileUrl, viewingNote.fileName);
 
               return (
-                <div className="p-3.5 rounded-2xl bg-stone-50 border border-stone-200 flex items-center justify-between gap-3">
+                <div className="p-3.5 rounded-xl bg-[#FAF6F0] border border-[#E6DDD0] flex items-center justify-between gap-3">
                   <div className="flex items-center gap-3 overflow-hidden min-w-0">
                     <div
-                      className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 border text-[10px] font-black tracking-wider ${fileInfo.badgeBg} ${fileInfo.badgeText}`}
+                      className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 border text-[10px] font-bold tracking-wider ${fileInfo.badgeBg} ${fileInfo.badgeText}`}
                     >
                       {fileInfo.badge}
                     </div>
                     <div className="overflow-hidden min-w-0">
-                      <p className="text-xs font-bold text-stone-900 truncate">
+                      <p className="text-xs font-semibold text-deep truncate">
                         {viewingNote.fileName || "Attached Document"}
                       </p>
-                      <p className="text-[10px] font-mono text-stone-400 mt-0.5">
-                        {fileInfo.label} &bull; {formatAttachmentBytes(viewingNote.fileSize) || "File Ready"}
+                      <p className="text-[11px] font-mono text-muted mt-0.5">
+                        {fileInfo.label} &middot; {formatAttachmentBytes(viewingNote.fileSize) || "Ready"}
                       </p>
                     </div>
                   </div>
@@ -1873,18 +1893,18 @@ export function StudentMentorshipHubView({
                       href={viewUrl}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="px-3 py-1.5 rounded-lg bg-white hover:bg-stone-100 text-stone-700 text-xs font-semibold transition-colors border border-stone-200 cursor-pointer flex items-center gap-1.5"
-                      title="Open / View document in new tab"
+                      className="px-3 py-1.5 rounded-full bg-white hover:bg-[#FAF4EC] text-deep text-xs font-medium transition-colors border border-[#E6DDD0] cursor-pointer flex items-center gap-1.5"
+                      title="Open document in new tab"
                     >
                       <ExternalLink className="w-3.5 h-3.5" />
-                      <span>See</span>
+                      <span>Open</span>
                     </a>
                     <a
                       href={downloadUrl}
                       target="_blank"
                       rel="noopener noreferrer"
                       download={viewingNote.fileName || "document"}
-                      className="px-3 py-1.5 rounded-lg bg-primary-600 hover:bg-primary-700 text-white text-xs font-semibold transition-colors shadow-2xs cursor-pointer flex items-center gap-1.5"
+                      className="px-3.5 py-1.5 rounded-full bg-primary-600 hover:bg-primary-700 text-white text-xs font-medium transition-colors cursor-pointer flex items-center gap-1.5"
                       title="Download to computer"
                     >
                       <Download className="w-3.5 h-3.5" />
@@ -1896,106 +1916,118 @@ export function StudentMentorshipHubView({
             })()}
 
             {/* Modal actions */}
-            <div className="pt-3 border-t border-stone-100 flex items-center justify-between gap-3">
+            <div className="pt-4 border-t border-[#EFE7DA] flex items-center justify-between gap-3">
               <div className="flex items-center gap-2">
                 <button
                   type="button"
                   onClick={() => handleCopyNoteContent(viewingNote)}
-                  className="px-3 py-1.5 rounded-xl border border-stone-200 text-xs font-medium text-stone-600 hover:bg-stone-50 transition-colors flex items-center gap-1.5 cursor-pointer"
+                  className="px-3 py-1.5 rounded-full border border-[#E6DDD0] text-xs font-medium text-body hover:bg-[#FAF4EC] hover:text-deep transition-colors flex items-center gap-1.5 cursor-pointer"
                 >
                   {copiedNoteId === viewingNote.id ? (
                     <>
                       <Check className="w-3.5 h-3.5 text-emerald-600" />
-                      <span className="text-emerald-700 font-semibold">Copied!</span>
+                      <span className="text-emerald-700 font-semibold">Copied</span>
                     </>
                   ) : (
                     <>
-                      <Copy className="w-3.5 h-3.5 text-stone-400" />
-                      <span>Copy Text</span>
+                      <Copy className="w-3.5 h-3.5 text-muted" />
+                      <span>Copy text</span>
                     </>
                   )}
                 </button>
                 <button
                   type="button"
                   onClick={() => handleDownloadTextNote(viewingNote)}
-                  className="px-3 py-1.5 rounded-xl border border-stone-200 text-xs font-medium text-stone-600 hover:bg-stone-50 transition-colors flex items-center gap-1.5 cursor-pointer"
+                  className="px-3 py-1.5 rounded-full border border-[#E6DDD0] text-xs font-medium text-body hover:bg-[#FAF4EC] hover:text-deep transition-colors flex items-center gap-1.5 cursor-pointer"
                 >
-                  <Download className="w-3.5 h-3.5 text-stone-400" />
-                  <span>Download .txt</span>
+                  <Download className="w-3.5 h-3.5 text-muted" />
+                  <span>Save .txt</span>
                 </button>
               </div>
 
               <button
                 type="button"
                 onClick={() => setViewingNote(null)}
-                className="px-4 py-1.5 rounded-xl bg-stone-900 hover:bg-stone-800 text-white text-xs font-semibold transition-colors cursor-pointer"
+                className="px-5 py-2 rounded-full bg-deep hover:bg-deep/90 text-white text-xs font-medium transition-colors cursor-pointer"
               >
                 Close
               </button>
             </div>
           </div>
         </div>
+        </ModalPortal>
       )}
 
       {/* Post-Session Rating Modal (24-Hour Window) */}
       {ratingTargetSession && current && (
-        <div
-          role="dialog"
+        <ModalPortal>
+          <div
+            role="dialog"
           aria-modal="true"
           aria-labelledby="rate-session-modal-title"
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-stone-900/50 backdrop-blur-xs animate-fadeIn"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-deep/35 backdrop-blur-sm"
         >
-          <div className="bg-white rounded-3xl border border-stone-200 max-w-md w-full p-6 shadow-xl space-y-5">
-            <div className="flex items-start justify-between border-b border-stone-100 pb-3">
+          <div className="alma-pop-in bg-white rounded-2xl border border-[#E6DDD0] max-w-md w-full p-6 sm:p-7 shadow-[0_24px_60px_-15px_rgba(34,20,43,0.22)] space-y-5">
+            <div className="flex items-start justify-between border-b border-[#EFE7DA] pb-4">
               <div>
-                <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-amber-600">
-                  Post-Session Feedback
-                </span>
-                <h3 id="rate-session-modal-title" className="text-base font-bold text-stone-900 mt-0.5">
-                  Rate session with {current.mentorName}
+                <h3
+                  id="rate-session-modal-title"
+                  className="text-xl font-semibold font-serif text-deep leading-tight"
+                >
+                  Rate your session
                 </h3>
-                <p className="text-xs text-stone-500 mt-0.5 truncate max-w-xs">
-                  {ratingTargetSession.title}
+                <p className="text-xs text-muted mt-1 truncate max-w-xs">
+                  {ratingTargetSession.title} &middot; {current.mentorName}
                 </p>
               </div>
               <button
                 type="button"
                 disabled={isSubmittingRating}
                 onClick={() => setRatingTargetSession(null)}
-                className="p-1.5 text-stone-400 hover:text-stone-600 rounded-lg hover:bg-stone-100 cursor-pointer"
+                className="p-1.5 text-muted hover:text-deep rounded-full hover:bg-[#FAF4EC] cursor-pointer"
+                aria-label="Close"
               >
-                <X className="w-5 h-5" />
+                <X className="w-4 h-4" />
               </button>
             </div>
 
-            <form onSubmit={handleSubmitSessionRating} className="space-y-4">
-              <div className="space-y-2">
-                <label className="block text-xs font-semibold text-stone-700">
-                  Overall Session Rating
-                </label>
-                <div className="flex items-center gap-2">
-                  {[1, 2, 3, 4, 5].map((star) => {
-                    const active = (hoveredStar || selectedStars) >= star;
-                    return (
-                      <button
-                        key={star}
-                        type="button"
-                        onClick={() => setSelectedStars(star)}
-                        onMouseEnter={() => setHoveredStar(star)}
-                        onMouseLeave={() => setHoveredStar(0)}
-                        aria-label={`Rate ${star} star${star > 1 ? "s" : ""}`}
-                        className="p-1.5 rounded-xl hover:bg-amber-50 transition-transform hover:scale-110 cursor-pointer"
-                      >
-                        <Star
-                          className={`w-7 h-7 transition-colors ${
-                            active ? "fill-amber-400 text-amber-400" : "text-stone-300"
-                          }`}
-                        />
-                      </button>
-                    );
-                  })}
-                  <span className="ml-2 text-xs font-mono font-semibold text-stone-700">
-                    {selectedStars} / 5
+            <form onSubmit={handleSubmitSessionRating} className="space-y-5">
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-semibold text-deep">
+                    How valuable was this session?
+                  </label>
+                  <span className="text-xs font-medium text-primary-700">
+                    {["Needs work", "Fair", "Helpful", "Great", "Exceptional"][
+                      Math.max(0, Math.min(4, (hoveredStar || selectedStars) - 1))
+                    ]}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl bg-[#FAF6F0] border border-[#E6DDD0]">
+                  <div className="flex items-center gap-1.5">
+                    {[1, 2, 3, 4, 5].map((star) => {
+                      const active = (hoveredStar || selectedStars) >= star;
+                      return (
+                        <button
+                          key={star}
+                          type="button"
+                          onClick={() => setSelectedStars(star)}
+                          onMouseEnter={() => setHoveredStar(star)}
+                          onMouseLeave={() => setHoveredStar(0)}
+                          aria-label={`Rate ${star} star${star > 1 ? "s" : ""}`}
+                          className="p-1.5 rounded-full hover:bg-white transition-transform hover:scale-110 active:scale-95 cursor-pointer"
+                        >
+                          <Star
+                            className={`w-6 h-6 transition-colors ${
+                              active ? "fill-primary-600 text-primary-600" : "text-[#D8CEC0]"
+                            }`}
+                          />
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <span className="text-xs font-mono font-semibold text-deep tabular-nums pr-1">
+                    {hoveredStar || selectedStars} / 5
                   </span>
                 </div>
               </div>
@@ -2003,9 +2035,9 @@ export function StudentMentorshipHubView({
               <div className="space-y-1.5">
                 <label
                   htmlFor="session-rating-comments"
-                  className="block text-xs font-semibold text-stone-700"
+                  className="block text-xs font-semibold text-deep"
                 >
-                  Written Feedback <span className="text-stone-400 font-normal">(Optional)</span>
+                  Feedback <span className="text-muted font-normal">(Optional)</span>
                 </label>
                 <textarea
                   id="session-rating-comments"
@@ -2013,8 +2045,8 @@ export function StudentMentorshipHubView({
                   maxLength={1000}
                   value={ratingComments}
                   onChange={(e) => setRatingComments(e.target.value)}
-                  placeholder="Share what was helpful or key takeaways from this session..."
-                  className="w-full rounded-xl border border-stone-200 px-3 py-2 text-xs text-stone-800 placeholder:text-stone-400 focus:outline-hidden focus:border-primary-600 resize-none"
+                  placeholder="Share what helped or what you discussed..."
+                  className="w-full rounded-xl border border-[#E6DDD0] bg-[#FAF6F0] px-3.5 py-2.5 text-sm text-deep placeholder:text-muted/70 focus:bg-white focus:outline-none focus:border-primary-600 resize-none"
                 />
               </div>
 
@@ -2025,19 +2057,19 @@ export function StudentMentorshipHubView({
                 </div>
               )}
 
-              <div className="pt-2 flex items-center justify-end gap-2.5">
+              <div className="pt-3 border-t border-[#EFE7DA] flex items-center justify-between gap-3">
                 <button
                   type="button"
                   disabled={isSubmittingRating}
                   onClick={() => setRatingTargetSession(null)}
-                  className="px-4 py-2 rounded-xl border border-stone-200 text-xs font-semibold text-stone-600 hover:bg-stone-50 cursor-pointer"
+                  className="px-3 py-2 text-xs font-medium text-muted hover:text-deep cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={isSubmittingRating}
-                  className="inline-flex items-center gap-1.5 px-5 py-2 rounded-xl bg-primary-600 hover:bg-primary-700 disabled:opacity-60 text-white text-xs font-semibold shadow-xs cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-full bg-primary-600 hover:bg-primary-700 disabled:opacity-60 text-white text-xs font-medium cursor-pointer transition-colors"
                 >
                   {isSubmittingRating ? (
                     <>
@@ -2045,16 +2077,14 @@ export function StudentMentorshipHubView({
                       <span>Submitting...</span>
                     </>
                   ) : (
-                    <>
-                      <Star className="w-3.5 h-3.5 fill-white" />
-                      <span>Submit Rating</span>
-                    </>
+                    <span>Submit rating</span>
                   )}
                 </button>
               </div>
             </form>
           </div>
         </div>
+        </ModalPortal>
       )}
 
       {/* Terminate Mentorship Confirmation Modal */}

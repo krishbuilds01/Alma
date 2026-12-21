@@ -26,10 +26,11 @@ A complete technical walkthrough of how **Pusher WebSockets**, **1-on-1 Mentorsh
 | :--- | :--- | :--- |
 | **Chat Models** | [`src/lib/models/Communication.ts`](../src/lib/models/Communication.ts) | `Message` and `SharedNote` Mongoose schemas & indexes |
 | **Broadcast Models** | [`src/lib/models/Broadcast.ts`](../src/lib/models/Broadcast.ts) | `Broadcast`, `Poll`, `PollOption`, and `PollVote` schemas |
-| **Pusher Server** | [`src/lib/pusher-server.ts`](../src/lib/pusher-server.ts) | Singleton server SDK, `broadcastMessage()`, `broadcastToMentorChannel()` |
+| **Pusher Server** | [`src/lib/pusher-server.ts`](../src/lib/pusher-server.ts) | Singleton server SDK, `broadcastMessage()`, `broadcastToMentorChannel()`, `broadcastSupportEvent()`, `broadcastAdminOpsEvent()` |
 | **Pusher Client** | [`src/lib/pusher-client.ts`](../src/lib/pusher-client.ts) | Browser singleton `PusherClient` configured with `authEndpoint: "/api/pusher/auth"` |
-| **Channel Auth API** | [`src/app/api/pusher/auth/route.ts`](../src/app/api/pusher/auth/route.ts) | Verifies JWT + active `Mentorship` before authorizing `private-chat-<id>` |
-| **Chat Actions** | [`src/actions/chat.ts`](../src/actions/chat.ts) | Upload, send, fetch, edit, delete messages & shared notes |
+| **Channel Auth API** | [`src/app/api/pusher/auth/route.ts`](../src/app/api/pusher/auth/route.ts) | Verifies JWT + live DB user (`isDeleted`/`isSuspended`/`terminationStatus`), then authorizes `private-chat-<id>`, `private-support-<ticketId>`, and `private-admin-ops` |
+| **Chat Actions & Drawer** | [`src/actions/chat.ts`](../src/actions/chat.ts) & [`chat-drawer.tsx`](../src/components/shared/chat-drawer.tsx) | Upload, send, fetch, edit, delete messages, shared notes, and `loadChatDrawerDataAction()` / `ChatDrawerProvider` |
+| **Shared Chat UI** | [`chat-thread-viewport.tsx`](../src/components/shared/chat-thread-viewport.tsx), [`chat-composer-bar.tsx`](../src/components/shared/chat-composer-bar.tsx), [`chat-image-crop-modal.tsx`](../src/components/shared/chat-image-crop-modal.tsx) | Reusable message viewport, composer/attachment bar, and image cropper |
 | **Broadcast Actions** | [`src/actions/broadcast.ts`](../src/actions/broadcast.ts) | Publish broadcasts/polls, serialize feed, atomic poll voting, close/delete |
 | **Polling & Sync Helpers** | [`src/lib/utils/realtime-sync.ts`](../src/lib/utils/realtime-sync.ts) | `areBroadcastListsEqual()` and `mergePolledMessages()` fallback reconciliation |
 | **Edit Governance** | [`src/lib/chat-governance.ts`](../src/lib/chat-governance.ts) | Enforces `NEXT_PUBLIC_CHAT_MESSAGE_EDIT_WINDOW_MINUTES` (default `15` min) |
@@ -50,9 +51,9 @@ erDiagram
     User ||--o{ Mentorship : "participates as student or mentor"
     Mentorship ||--o{ Message : "scopes 1-on-1 chat"
     User ||--o{ Broadcast : "publishes cohort feed"
-    Broadcast ||--o| Poll : "embeds optional poll"
-    Poll ||--|{ PollOption : "contains 2 to 8 choices"
-    Poll ||--o{ PollVote : "records per-student ballot"
+    Broadcast ||--o| Poll : "embeds optional poll + poll.votes[]"
+    User ||--o{ OfficerBroadcast : "publishes institution pop-ups"
+    User ||--o{ SupportTicket : "officer-admin support threads"
 ```
 
 ### A. `Message` Schema ([`src/lib/models/Communication.ts`](../src/lib/models/Communication.ts))
@@ -120,23 +121,23 @@ sequenceDiagram
 ### Step-by-Step Breakdown
 
 #### Step 1: Server-Side Initialization & Security Gate
+- **Universal Session Guard (`verifySessionUser()`):** Both full-page chat views and the slide-over `ChatDrawerProvider` / `loadChatDrawerDataAction()` authenticate callers via `verifySessionUser()` (`src/lib/dal.ts`), ensuring active DB user status (`!isDeleted`, `!isSuspended`, `!pending_termination`) and stripping mentor contact info.
 - **Student entry** ([`src/app/(app)/student/mentorship/[mentorId]/chat/page.tsx`](../src/app/(app)/student/mentorship/[mentorId]/chat/page.tsx)):
-  1. Reads `access_token` HttpOnly cookie via `verifyAccess(token)`.
-  2. Queries `Mentorship.findOne({ studentId, mentorId, status: "active", isDeleted: { $ne: true } })`. If missing, redirects to `/student/mentorship`.
+  1. Authenticates student via `verifySessionUser()`.
+  2. Queries `Mentorship.findOne({ studentId, mentorId, status: "active", isDeleted: { $ne: true } })`. If missing, redirects cleanly.
   3. Fetches the latest 50 messages via `Message.find({ mentorshipId }).sort({ createdAt: -1 }).limit(50)` and reverses them into chronological order.
 - **Mentor entry** ([`src/app/(app)/mentor/chat/page.tsx`](../src/app/(app)/mentor/chat/page.tsx)):
   1. Queries all active `Mentorship` documents for `mentorId`, batch-loads `StudentProfile` records, and grabs the latest `Message` preview per mentee for the sidebar.
   2. When the mentor clicks a mentee in `MentorChatWorkspace`, `fetchMessagesAction(selectedMentee.mentorshipId)` loads that thread's 50 most recent messages.
-- **Draft Persistence**: Both `StudentChatView` and `MentorChatWorkspace` automatically save and restore unsent text in `localStorage` under `alma_chat_draft_${mentorshipId}`.
+- **Global Half-Screen Drawer (`ChatDrawerProvider`):** Embedded in Student and Mentor shells so users can message active pairings or view institutional announcements without leaving their current workspace tab.
+- **Draft Persistence**: `StudentChatView` and `MentorChatWorkspace` auto-save unsent text in `localStorage` under `alma_chat_draft_${mentorshipId}`.
 
-#### Step 2: Private Pusher Channel Authentication
-- Both UIs call `getPusherClient()` and subscribe to `private-chat-${mentorshipId}`.
-- `pusher-js` sends `socket_id` and `channel_name` to [`POST /api/pusher/auth`](../src/app/api/pusher/auth/route.ts):
-  1. Verifies the user's `access_token` cookie.
-  2. Validates the channel pattern `^private-chat-([0-9a-fA-F]{24})$`.
-  3. Fetches `Mentorship` from MongoDB, checks `status === "active" && !isDeleted`, and checks `studentId === userId || mentorId === userId`.
-  4. Returns `pusher.authorizeChannel(socketId, channelName)` (or `403 Forbidden` if unauthorized).
-- Subscriptions bind to three live events (`new-message`, `message-edited`, `message-deleted`) and call `channel.unbind_all()` + `pusher.unsubscribe(channelName)` on unmount/mentee switch to prevent memory leaks.
+#### Step 2: Private Pusher Channel Authentication (`POST /api/pusher/auth`)
+- [`POST /api/pusher/auth`](../src/app/api/pusher/auth/route.ts) authenticates `access_token` + live MongoDB user state (`!isDeleted && !isSuspended && terminationStatus !== "pending_termination"`) and authorizes three private channel patterns:
+  1. **`private-chat-<mentorshipId>`:** Verifies `Mentorship.status === "active"` and confirms caller is strictly `studentId` (with `isStudentRole`) or `mentorId` (with `isMentorRole`).
+  2. **`private-support-<ticketId>`:** Authorizes `isAdminRole` or the owning `isOfficerRole` creator of the `SupportTicket`.
+  3. **`private-admin-ops`:** Authorizes strictly `isAdminRole` for platform operations alerts and ticket updates.
+- Subscriptions bind live handlers (`new-message`, `message-edited`, `message-deleted`) and call `channel.unbind_all()` + `pusher.unsubscribe(channelName)` on unmount/mentee switch to prevent memory leaks.
 
 #### Step 3: Sending Text & File Attachments (Optimistic UI)
 1. **Local Staging**: When a user picks a file (`<= 10 MB`), an image preview is shown locally first. Images can optionally be cropped via `ChatImageCropModal` and are automatically compressed in the browser by `compressChatImageFile()` before upload.
@@ -211,3 +212,11 @@ sequenceDiagram
 4. **Closing & Deleting (`closePollAction`, `deleteBroadcastAction`)**:
    - Owning mentor can lock voting (`poll.isClosed = true` → triggers **`poll-closed`**) or permanently remove a broadcast (`Broadcast.findByIdAndDelete` → triggers **`broadcast-deleted`**).
    - Both `MentorBroadcastFeed` and `StudentBroadcastFeed` also run a `10s` polling fallback interval guarded by `areBroadcastListsEqual()` so unchanged polls avoid unnecessary re-renders while staying eventually consistent if a client's WebSocket drops.
+
+---
+
+## 6. Institutional Announcements & Admin–Officer Support Channels
+
+In addition to mentor–mentee messaging (`Broadcast` + `private-chat-*`), Alma operates two institutional communication flows:
+- **`OfficerBroadcast` (`src/models/OfficerBroadcast.ts` & `src/actions/governance.ts`):** University officers broadcast institution-scoped pop-up announcements targeting `"alumni"`, `"mentees"`, or `"both"`, delivered via `OfficerAnnouncementPopup` (`loadChatDrawerDataAction()` / `getOfficerBroadcastsForRecipient()`) and tracked via `acknowledgedBy[]`.
+- **`SupportTicket` / `SupportMessage` (`src/actions/admin-support.ts` & `/officer/support` ↔ `/admin/support`):** Operational support threads between Officers and System Administrators streamed in real time over authenticated Pusher channels **`private-support-${ticketId}`** and **`private-admin-ops`**.

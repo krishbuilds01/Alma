@@ -512,6 +512,9 @@ async function runTestSuite() {
     diverseMentorCorpus.map((m) => ({
       mentorId: m.mentorId,
       name: m.name,
+      institutionId: m.institutionId,
+      isVerified: m.isVerified,
+      verificationStatus: m.verificationStatus,
       company: m.company,
       jobTitle: m.jobTitle,
       industry: m.industry,

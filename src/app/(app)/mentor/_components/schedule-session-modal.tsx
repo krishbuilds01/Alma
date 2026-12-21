@@ -1,21 +1,12 @@
 "use client";
 
-import React, { useState, useMemo, useRef } from "react";
-import {
-  Calendar,
-  Video,
-  X,
-  Loader2,
-  AlertCircle,
-  FileText,
-  Paperclip,
-  Trash2,
-  Upload,
-  CheckCircle2,
-} from "lucide-react";
+import React, { useState, useMemo, useRef, useEffect } from "react";
+import { Paperclip, Trash2, Upload } from "lucide-react";
 import { scheduleMentorshipSession } from "@/actions/mentorship";
 import { uploadSessionAttachmentAction } from "@/actions/chat";
 import { formatAttachmentBytes } from "@/lib/chat-attachments";
+import { MultiStepModal } from "@/components/shared/multi-step-modal";
+import { CircularClockPicker } from "@/components/shared/circular-clock-picker";
 
 export interface ActiveMenteeOption {
   id: string;
@@ -29,7 +20,42 @@ interface ScheduleSessionModalProps {
   onClose: () => void;
   mentorId: string;
   activeMentees?: ActiveMenteeOption[];
-  onSuccess?: () => void;
+  initialMenteeId?: string;
+  onSuccess?: (session?: {
+    id: string;
+    title: string;
+    date: string;
+    time: string;
+    durationMinutes: number;
+    location: string;
+    menteeId: string;
+    isCohort: boolean;
+  }) => void;
+}
+
+const SESSION_STEPS = [
+  { id: "audience-topic", label: "Participant & Topic" },
+  { id: "schedule-clock", label: "Date & Clock" },
+  { id: "room-notes", label: "Room & Notes" },
+];
+
+function getRelativeDateIso(daysOffset: number): string {
+  const d = new Date();
+  d.setDate(d.getDate() + daysOffset);
+  return d.toISOString().split("T")[0];
+}
+
+function generateRoomLink(): string {
+  return `https://meet.alma.edu/session/${Math.random().toString(36).substring(2, 9)}`;
+}
+
+function formatTime12Label(hhmm: string): string {
+  const [hRaw, mRaw] = (hhmm || "15:00").split(":").map((v) => parseInt(v, 10));
+  const h24 = Number.isFinite(hRaw) ? hRaw : 15;
+  const mins = Number.isFinite(mRaw) ? mRaw : 0;
+  const period = h24 >= 12 ? "PM" : "AM";
+  const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+  return `${h12}:${String(mins).padStart(2, "0")} ${period}`;
 }
 
 export function ScheduleSessionModal({
@@ -37,14 +63,20 @@ export function ScheduleSessionModal({
   onClose,
   mentorId,
   activeMentees = [],
+  initialMenteeId,
   onSuccess,
 }: ScheduleSessionModalProps) {
-  const tomorrow = useMemo(() => {
-    const d = new Date();
-    d.setDate(d.getDate() + 1);
-    return d.toISOString().split("T")[0];
-  }, []);
+  const tomorrow = useMemo(() => getRelativeDateIso(1), []);
+  const datePresets = useMemo(
+    () => [
+      { label: "Tomorrow", value: getRelativeDateIso(1) },
+      { label: "In 3 days", value: getRelativeDateIso(3) },
+      { label: "Next week", value: getRelativeDateIso(7) },
+    ],
+    []
+  );
 
+  const [step, setStep] = useState(0);
   const [selectedMenteeId, setSelectedMenteeId] = useState<string>(
     activeMentees[0]?.id || "all"
   );
@@ -52,11 +84,8 @@ export function ScheduleSessionModal({
   const [date, setDate] = useState(tomorrow);
   const [time, setTime] = useState("15:00");
   const [durationMinutes, setDurationMinutes] = useState<number>(45);
-  const [location, setLocation] = useState(
-    `https://meet.alma.edu/session/${Math.random().toString(36).substring(2, 9)}`
-  );
+  const [location, setLocation] = useState(generateRoomLink);
 
-  // Optional Preparation Material State
   const [showNotesSection, setShowNotesSection] = useState(false);
   const [noteTitle, setNoteTitle] = useState("");
   const [noteContent, setNoteContent] = useState("");
@@ -66,29 +95,49 @@ export function ScheduleSessionModal({
   const [formError, setFormError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  if (!isOpen) return null;
+  useEffect(() => {
+    if (isOpen) {
+      setStep(0);
+      setFormError(null);
+      const matched =
+        initialMenteeId && activeMentees.some((m) => m.id === initialMenteeId)
+          ? initialMenteeId
+          : activeMentees[0]?.id || "all";
+      setSelectedMenteeId(matched);
+    }
+  }, [isOpen, activeMentees, initialMenteeId]);
 
-  const handleScheduleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleStepChange = (nextStep: number) => {
+    setFormError(null);
+    if (nextStep > step) {
+      if (step === 0) {
+        if (activeMentees.length === 0) {
+          setFormError(
+            "You currently have no active mentees to schedule a session with."
+          );
+          return;
+        }
+        if (!title.trim()) {
+          setFormError("Enter a session topic to continue.");
+          return;
+        }
+      }
+      if (step === 1 && !date) {
+        setFormError("Choose a session date to continue.");
+        return;
+      }
+    }
+    setStep(nextStep);
+  };
+
+  const handleScheduleSubmit = async () => {
     if (isSubmitting) return;
     if (activeMentees.length === 0) {
-      setFormError("You currently have no active mentees to schedule a session with.");
+      setFormError("You currently have no active mentees to schedule with.");
       return;
     }
-    if (!title.trim()) {
-      setFormError("Please enter a session title or topic.");
-      return;
-    }
-    if (!date) {
-      setFormError("Please select a date for the session.");
-      return;
-    }
-    if (!time.trim()) {
-      setFormError("Please select a session time.");
-      return;
-    }
-    if (!durationMinutes || durationMinutes < 5 || durationMinutes > 480) {
-      setFormError("Please enter a valid session duration between 5 and 480 minutes.");
+    if (!title.trim() || !date || !time.trim() || !location.trim()) {
+      setFormError("Please complete the topic, date, time, and room URL.");
       return;
     }
 
@@ -113,7 +162,10 @@ export function ScheduleSessionModal({
         const uploadRes = await uploadSessionAttachmentAction(formData);
 
         if (!uploadRes.success || !uploadRes.fileUrl) {
-          setFormError(uploadRes.error || "Failed to upload attached file. Please try again.");
+          setFormError(
+            uploadRes.error ||
+              "Failed to upload attached file. Please try again."
+          );
           setIsSubmitting(false);
           return;
         }
@@ -150,350 +202,334 @@ export function ScheduleSessionModal({
       if (res.success) {
         onClose();
         if (onSuccess) {
-          onSuccess();
+          onSuccess(
+            res.session
+              ? {
+                  id: res.session.id,
+                  title: res.session.title,
+                  date: res.session.date,
+                  time: res.session.time,
+                  durationMinutes: res.session.durationMinutes,
+                  location: res.session.location,
+                  menteeId: isAll ? "all" : selectedMenteeId,
+                  isCohort: isAll,
+                }
+              : undefined
+          );
         } else {
           window.location.reload();
         }
       } else {
-        setFormError(res.error || "Failed to schedule session. Check for schedule overlaps.");
+        setFormError(
+          res.error ||
+            "Failed to schedule session. Check for schedule overlaps."
+        );
       }
     } catch (err: unknown) {
-      const errMsg = err instanceof Error ? err.message : "Failed to schedule session.";
+      const errMsg =
+        err instanceof Error ? err.message : "Failed to schedule session.";
       setFormError(errMsg);
     } finally {
       setIsSubmitting(false);
     }
   };
 
+  const selectedMenteeLabel =
+    selectedMenteeId === "all"
+      ? `All Active Mentees (${activeMentees.length})`
+      : activeMentees.find((m) => m.id === selectedMenteeId)?.name || "Mentee";
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 overflow-y-auto">
-      {/* Dimmed Backdrop */}
-      <div
-        className="fixed inset-0 bg-slate-950/60 backdrop-blur-xs transition-opacity"
-        onClick={() => !isSubmitting && onClose()}
-        aria-hidden="true"
-      />
-
-      {/* Modal Container (Identical to Sessions Section) */}
-      <div className="relative w-full max-w-lg bg-white rounded-3xl border border-slate-200 shadow-2xl overflow-hidden my-auto z-10 animate-in fade-in zoom-in-95">
-        {/* Modal Header */}
-        <div className="px-6 py-4 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <div className="w-8 h-8 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center">
-              <Calendar className="w-4 h-4" />
-            </div>
-            <div>
-              <h3 className="text-sm font-bold text-slate-900">Schedule Mentoring Session</h3>
-              <p className="text-[11px] text-slate-500">
-                {selectedMenteeId === "all"
-                  ? "Cohort session with all verified active mentees"
-                  : "1-on-1 check-in with verified active mentee"}
-              </p>
-            </div>
-          </div>
-
-          <button
-            type="button"
-            disabled={isSubmitting}
-            onClick={onClose}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 transition-colors cursor-pointer"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-
-        {/* Modal Form */}
-        <form onSubmit={handleScheduleSubmit} className="p-6 space-y-4">
-          {formError && (
-            <div className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs flex items-start gap-2">
-              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-red-500" />
-              <span className="leading-relaxed">{formError}</span>
-            </div>
-          )}
-
-          {/* Mentee Dropdown */}
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">
-              Select Active Mentee
+    <MultiStepModal
+      isOpen={isOpen}
+      onClose={onClose}
+      title="Schedule a session"
+      subtitle={
+        selectedMenteeId === "all"
+          ? "Cohort call with all active mentees"
+          : `1:1 consultation with ${selectedMenteeLabel}`
+      }
+      steps={SESSION_STEPS}
+      currentStep={step}
+      onStepChange={handleStepChange}
+      canProceed={activeMentees.length > 0}
+      isSubmitting={isSubmitting}
+      submitLabel="Send invitation"
+      onSubmit={handleScheduleSubmit}
+      error={formError}
+      maxWidthClass="max-w-xl"
+    >
+      {/* STEP 1: PARTICIPANT & TOPIC */}
+      {step === 0 && (
+        <div className="space-y-5">
+          <div className="space-y-2">
+            <label className="block text-xs font-medium text-deep">
+              Who is this session with?
             </label>
             {activeMentees.length > 0 ? (
-              <select
-                value={selectedMenteeId}
-                onChange={(e) => setSelectedMenteeId(e.target.value)}
-                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-900 focus:outline-hidden focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
-              >
-                <option value="all">👥 All Active Mentees (Cohort / Group Session)</option>
-                {activeMentees.map((mentee) => (
-                  <option key={mentee.id} value={mentee.id}>
-                    {mentee.name} — {mentee.major}
-                  </option>
-                ))}
-              </select>
+              <div className="divide-y divide-[#EFE7DA] rounded-xl border border-[#E6DDD0] overflow-hidden max-h-48 overflow-y-auto">
+                {activeMentees.map((mentee) => {
+                  const active = selectedMenteeId === mentee.id;
+                  return (
+                    <button
+                      key={mentee.id}
+                      type="button"
+                      onClick={() => setSelectedMenteeId(mentee.id)}
+                      className={`w-full px-4 py-3 text-left transition-colors flex items-center justify-between gap-3 cursor-pointer ${
+                        active
+                          ? "bg-[#FAF4EC]"
+                          : "bg-white hover:bg-[#FAF6F0]/60"
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <p className="text-sm font-medium text-deep truncate">
+                          {mentee.name}
+                        </p>
+                        <p className="text-xs text-muted truncate">
+                          {mentee.major}
+                        </p>
+                      </div>
+                      <span
+                        className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 ${
+                          active
+                            ? "border-primary-600 bg-primary-600"
+                            : "border-[#D8CEC0]"
+                        }`}
+                      >
+                        {active && (
+                          <span className="w-1.5 h-1.5 rounded-full bg-white" />
+                        )}
+                      </span>
+                    </button>
+                  );
+                })}
+
+                {activeMentees.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedMenteeId("all")}
+                    className={`w-full px-4 py-3 text-left transition-colors flex items-center justify-between gap-3 cursor-pointer ${
+                      selectedMenteeId === "all"
+                        ? "bg-[#FAF4EC]"
+                        : "bg-white hover:bg-[#FAF6F0]/60"
+                    }`}
+                  >
+                    <div>
+                      <p className="text-sm font-medium text-deep">
+                        All active mentees (Cohort)
+                      </p>
+                      <p className="text-xs text-muted">
+                        Invite all {activeMentees.length} mentees together
+                      </p>
+                    </div>
+                    <span
+                      className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 ${
+                        selectedMenteeId === "all"
+                          ? "border-primary-600 bg-primary-600"
+                          : "border-[#D8CEC0]"
+                      }`}
+                    >
+                      {selectedMenteeId === "all" && (
+                        <span className="w-1.5 h-1.5 rounded-full bg-white" />
+                      )}
+                    </span>
+                  </button>
+                )}
+              </div>
             ) : (
-              <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 p-2.5 rounded-xl">
-                You currently have no active mentees. Accept student intro requests from your Requests inbox to schedule sessions.
+              <p className="p-3.5 rounded-xl bg-[#FAF4EC] border border-[#E6DDD0] text-xs text-body">
+                No active mentees yet. Accept an introduction request to schedule a call.
               </p>
             )}
           </div>
 
-          {/* Title / Topic */}
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">
-              Session Topic / Agenda
+          <div className="space-y-1.5">
+            <label className="block text-xs font-medium text-deep">
+              Session topic *
             </label>
             <input
               type="text"
+              placeholder="e.g., System Architecture Review & Portfolio Check-in"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              placeholder="e.g. System Architecture Review & Career Roadmap"
-              className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-900 focus:outline-hidden focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
+              className="w-full px-3.5 py-2.5 rounded-xl bg-[#FAF6F0] border border-[#E6DDD0] text-sm text-deep placeholder:text-muted focus:outline-none focus:bg-white focus:border-deep"
+            />
+          </div>
+        </div>
+      )}
+
+      {/* STEP 2: DATE & INTERACTIVE CIRCULAR CLOCK */}
+      {step === 1 && (
+        <div className="space-y-5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-[#EFE7DA]">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {datePresets.map((preset) => (
+                <button
+                  key={preset.value}
+                  type="button"
+                  onClick={() => setDate(preset.value)}
+                  className={`px-3 py-1.5 rounded-full text-xs border transition-colors cursor-pointer ${
+                    date === preset.value
+                      ? "bg-deep text-parchment border-deep font-medium"
+                      : "bg-[#FAF6F0] border-[#E6DDD0] text-body hover:text-deep"
+                  }`}
+                >
+                  {preset.label}
+                </button>
+              ))}
+            </div>
+            <input
+              type="date"
               required
+              min={new Date().toISOString().split("T")[0]}
+              value={date}
+              onChange={(e) => setDate(e.target.value)}
+              className="px-3 py-1.5 rounded-xl bg-[#FAF6F0] border border-[#E6DDD0] text-xs font-mono text-deep focus:outline-none focus:bg-white focus:border-deep"
             />
           </div>
 
-          {/* Date & Time Row */}
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Date
-              </label>
-              <input
-                type="date"
-                min={new Date().toISOString().split("T")[0]}
-                value={date}
-                onChange={(e) => setDate(e.target.value)}
-                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-900 focus:outline-hidden focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
-                required
-              />
-            </div>
+          <CircularClockPicker
+            value={time}
+            onChange={setTime}
+            durationMinutes={durationMinutes}
+            onDurationChange={setDurationMinutes}
+          />
+        </div>
+      )}
 
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Time (e.g. 15:00)
-              </label>
-              <input
-                type="time"
-                value={time}
-                onChange={(e) => setTime(e.target.value)}
-                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-900 focus:outline-hidden focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
-                required
-              />
-            </div>
-          </div>
-
-          {/* Dynamic Duration Input */}
-          <div>
-            <div className="flex items-center justify-between mb-1">
-              <label className="text-xs font-semibold text-slate-700">
-                Duration (Minutes)
-              </label>
-              <span className="text-[11px] font-mono text-slate-500">
-                {durationMinutes > 0
-                  ? `${durationMinutes} mins (${(durationMinutes / 60).toFixed(durationMinutes % 60 === 0 ? 0 : 1)}h)`
-                  : "Enter minutes"}
-              </span>
-            </div>
-
-            <div className="relative">
-              <input
-                type="number"
-                min={5}
-                max={480}
-                step={5}
-                value={durationMinutes || ""}
-                onChange={(e) => {
-                  const val = parseInt(e.target.value, 10);
-                  setDurationMinutes(isNaN(val) ? 0 : Math.max(0, val));
-                }}
-                placeholder="Enter duration in minutes (e.g. 45)"
-                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 pr-12 text-xs text-slate-900 font-medium focus:outline-hidden focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
-                required
-              />
-              <span className="absolute right-3 top-2.5 text-xs text-slate-400 font-mono pointer-events-none">
-                mins
-              </span>
-            </div>
-          </div>
-
-          {/* Video Room / Location */}
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">
-              Alma Video Call Room URL
-            </label>
-            <div className="relative">
-              <input
-                type="text"
-                value={location}
-                onChange={(e) => setLocation(e.target.value)}
-                placeholder="https://meet.alma.edu/session/..."
-                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-900 font-mono focus:outline-hidden focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
-              />
-              <Video className="w-4 h-4 text-slate-400 absolute right-3 top-2.5" />
-            </div>
-            <p className="text-[10px] text-slate-400 mt-1">
-              A unique Alma video room is generated automatically. You can also paste a Google Meet or Zoom link.
-            </p>
-          </div>
-
-          {/* Share Notes & Preparation Material (Optional) */}
-          <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-3">
+      {/* STEP 3: VIDEO LINK & PREP NOTES */}
+      {step === 2 && (
+        <div className="space-y-5">
+          <div className="space-y-1.5">
             <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <div className="w-7 h-7 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center">
-                  <FileText className="w-3.5 h-3.5" />
-                </div>
-                <div>
-                  <h4 className="text-xs font-bold text-slate-900">
-                    Share Notes &amp; Preparation Materials
-                  </h4>
-                  <p className="text-[10px] text-slate-500">
-                    {selectedMenteeId === "all"
-                      ? "Delivered to all active mentees in their Shared Notes"
-                      : `Delivered to ${activeMentees.find((m) => m.id === selectedMenteeId)?.name || "selected mentee"}'s Shared Notes`}
-                  </p>
-                </div>
-              </div>
+              <label className="text-xs font-medium text-deep">
+                Video consultation room URL *
+              </label>
+              <button
+                type="button"
+                onClick={() => setLocation(generateRoomLink())}
+                className="text-xs font-medium text-primary-700 hover:text-deep cursor-pointer"
+              >
+                New link
+              </button>
+            </div>
+            <input
+              type="url"
+              required
+              value={location}
+              onChange={(e) => setLocation(e.target.value)}
+              className="w-full px-3.5 py-2.5 rounded-xl bg-[#FAF6F0] border border-[#E6DDD0] text-xs font-mono text-deep focus:outline-none focus:bg-white focus:border-deep"
+            />
+          </div>
+
+          <div className="space-y-3 pt-1">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-medium text-deep">
+                Preparation notes or slides
+              </span>
               <button
                 type="button"
                 onClick={() => setShowNotesSection((prev) => !prev)}
-                className="text-[11px] font-semibold text-blue-600 hover:underline cursor-pointer"
+                className="text-xs font-medium text-primary-700 hover:text-deep cursor-pointer"
               >
-                {showNotesSection ? "Hide" : "+ Add Notes / PDF"}
+                {showNotesSection ? "Remove notes" : "+ Add notes or file"}
               </button>
             </div>
 
             {showNotesSection && (
-              <div className="pt-2 space-y-3 border-t border-slate-200 animate-in fade-in">
-                {/* Note Title */}
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                    Note Title
-                  </label>
-                  <input
-                    type="text"
-                    value={noteTitle}
-                    onChange={(e) => setNoteTitle(e.target.value)}
-                    placeholder={title ? `[Session Notes] ${title}` : "e.g. Session Agenda & Preparation Guide"}
-                    className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-900 focus:outline-hidden focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
-                  />
-                </div>
-
-                {/* Note Content */}
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                    Notes / Instructions (Optional)
-                  </label>
-                  <textarea
-                    rows={2}
-                    value={noteContent}
-                    onChange={(e) => setNoteContent(e.target.value)}
-                    placeholder="Add preparation guidelines, talking points, or reading links for this session..."
-                    className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-900 focus:outline-hidden focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600 resize-none"
-                  />
-                </div>
-
-                {/* File Attachment Dropzone / Input */}
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                    Attach Document or PDF (Max 10MB)
-                  </label>
-                  <input
-                    ref={fileInputRef}
-                    type="file"
-                    onChange={(e) => {
-                      const file = e.target.files?.[0];
-                      if (file) {
-                        if (file.size > 10 * 1024 * 1024) {
-                          setFormError("Attached file exceeds 10MB limit.");
-                          return;
-                        }
-                        setNoteFile(file);
-                        setFormError(null);
+              <div className="space-y-3 p-4 rounded-xl bg-[#FAF6F0]/75 border border-[#E6DDD0]">
+                <input
+                  type="text"
+                  value={noteTitle}
+                  onChange={(e) => setNoteTitle(e.target.value)}
+                  placeholder={
+                    title ? `[Session Notes] ${title}` : "Note title (optional)"
+                  }
+                  className="w-full bg-white border border-[#E6DDD0] rounded-xl px-3 py-2 text-xs text-deep focus:outline-none focus:border-deep"
+                />
+                <textarea
+                  rows={2}
+                  value={noteContent}
+                  onChange={(e) => setNoteContent(e.target.value)}
+                  placeholder="Talking points or questions to prepare..."
+                  className="w-full bg-white border border-[#E6DDD0] rounded-xl px-3 py-2 text-xs text-deep focus:outline-none focus:border-deep resize-none"
+                />
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (file) {
+                      if (file.size > 10 * 1024 * 1024) {
+                        setFormError("Attached file exceeds 10MB limit.");
+                        return;
                       }
-                    }}
-                    className="hidden"
-                    accept=".pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.txt,.zip,.png,.jpg,.jpeg"
-                  />
+                      setNoteFile(file);
+                      setFormError(null);
+                    }
+                  }}
+                  className="hidden"
+                  accept=".pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.txt,.zip,.png,.jpg,.jpeg"
+                />
 
-                  {noteFile ? (
-                    <div className="flex items-center justify-between p-2.5 rounded-xl bg-white border border-slate-200 shadow-2xs">
-                      <div className="flex items-center gap-2 overflow-hidden">
-                        <div className="w-7 h-7 rounded-lg bg-red-50 text-red-600 flex items-center justify-center shrink-0">
-                          <Paperclip className="w-3.5 h-3.5" />
-                        </div>
-                        <div className="overflow-hidden">
-                          <p className="text-xs font-bold text-slate-900 truncate">
-                            {noteFile.name}
-                          </p>
-                          <p className="text-[10px] text-slate-400 font-mono">
-                            {formatAttachmentBytes(noteFile.size)}
-                          </p>
-                        </div>
+                {noteFile ? (
+                  <div className="flex items-center justify-between p-2.5 rounded-xl bg-white border border-[#E6DDD0]">
+                    <div className="flex items-center gap-2 overflow-hidden">
+                      <Paperclip className="w-3.5 h-3.5 text-primary-600 shrink-0" />
+                      <div className="overflow-hidden">
+                        <p className="text-xs font-medium text-deep truncate">
+                          {noteFile.name}
+                        </p>
+                        <p className="text-[10px] text-muted font-mono">
+                          {formatAttachmentBytes(noteFile.size)}
+                        </p>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setNoteFile(null);
-                          if (fileInputRef.current) fileInputRef.current.value = "";
-                        }}
-                        className="p-1 text-slate-400 hover:text-red-500 rounded-lg hover:bg-red-50 transition-colors cursor-pointer"
-                        title="Remove attached file"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
                     </div>
-                  ) : (
                     <button
                       type="button"
-                      onClick={() => fileInputRef.current?.click()}
-                      className="w-full py-3 px-4 border-2 border-dashed border-slate-200 hover:border-blue-500/60 bg-white rounded-xl text-center flex flex-col items-center justify-center gap-1 transition-colors cursor-pointer group"
+                      onClick={() => {
+                        setNoteFile(null);
+                        if (fileInputRef.current)
+                          fileInputRef.current.value = "";
+                      }}
+                      className="p-1 text-muted hover:text-rose-600 cursor-pointer"
                     >
-                      <Upload className="w-4 h-4 text-slate-400 group-hover:text-blue-600 transition-colors" />
-                      <span className="text-xs font-semibold text-slate-700 group-hover:text-slate-900">
-                        Click to attach PDF, slides, or document
-                      </span>
-                      <span className="text-[10px] text-slate-400 font-mono">
-                        PDF, DOCX, PPTX, ZIP up to 10MB
-                      </span>
+                      <Trash2 className="w-3.5 h-3.5" />
                     </button>
-                  )}
-                </div>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    className="w-full py-2.5 px-4 border border-dashed border-[#D8CEC0] hover:border-deep bg-white rounded-xl text-center flex items-center justify-center gap-2 text-xs text-body hover:text-deep transition-colors cursor-pointer"
+                  >
+                    <Upload className="w-3.5 h-3.5 text-primary-600" />
+                    <span>Attach PDF or slides (max 10MB)</span>
+                  </button>
+                )}
               </div>
             )}
           </div>
 
-          {/* Form Buttons */}
-          <div className="pt-3 border-t border-slate-100 flex items-center justify-end gap-2.5">
-            <button
-              type="button"
-              disabled={isSubmitting}
-              onClick={onClose}
-              className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-50 transition-colors cursor-pointer"
-            >
-              Cancel
-            </button>
-
-            <button
-              type="submit"
-              disabled={isSubmitting || activeMentees.length === 0 || !selectedMenteeId}
-              className="px-5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-xs font-semibold transition-colors flex items-center gap-1.5 shadow-xs cursor-pointer"
-            >
-              {isSubmitting ? (
-                <>
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  <span>Checking Availability...</span>
-                </>
-              ) : (
-                <>
-                  <CheckCircle2 className="w-3.5 h-3.5" />
-                  <span>Schedule Session</span>
-                </>
-              )}
-            </button>
-          </div>
-        </form>
-      </div>
-    </div>
+          <p className="text-xs text-body pt-3 border-t border-[#EFE7DA] tabular-nums">
+            Sending invitation for{" "}
+            <strong className="font-medium text-deep">{title}</strong> with{" "}
+            <strong className="font-medium text-deep">
+              {selectedMenteeLabel}
+            </strong>{" "}
+            on{" "}
+            {date
+              ? new Date(`${date}T12:00:00`).toLocaleDateString("en-US", {
+                  weekday: "short",
+                  month: "short",
+                  day: "numeric",
+                })
+              : ""}{" "}
+            at {formatTime12Label(time)} ({durationMinutes}m).
+          </p>
+        </div>
+      )}
+    </MultiStepModal>
   );
 }
 

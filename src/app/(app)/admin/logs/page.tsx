@@ -1,5 +1,6 @@
 import { redirect } from "next/navigation";
 import { getAdminLogsData } from "@/actions/admin-telemetry";
+import { isGrafanaLokiConfigured } from "@/lib/loki-logger";
 import { AdminLogsView } from "../_components/admin-logs-view";
 
 export const dynamic = "force-dynamic";
@@ -27,6 +28,7 @@ export default async function AdminLogsPage() {
       initialStats24h={result.logStats24h}
       initialAuditLogs={result.databaseAuditLogs}
       initialCollections={result.collections}
+      lokiConfigured={isGrafanaLokiConfigured()}
     />
   );
 }

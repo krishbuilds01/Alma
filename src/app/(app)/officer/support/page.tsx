@@ -9,7 +9,7 @@ export default async function OfficerSupportPage() {
 
   if (!result.success) {
     if (result.error.toLowerCase().includes("unauthorized")) {
-      redirect("/login");
+      redirect("/api/v1/auth/clear-session?next=%2Fofficer%2Fsupport");
     }
 
     return (

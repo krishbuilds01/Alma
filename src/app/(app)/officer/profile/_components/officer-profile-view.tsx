@@ -14,7 +14,7 @@ import {
   KeyRound,
   Edit3,
   Award,
-  Zap,
+  Activity,
   X,
   Compass,
   Briefcase,
@@ -33,19 +33,11 @@ import {
 import { presentOfficerAuditLog, type AuditTone } from "@/lib/utils/audit-presenter";
 
 const AUDIT_TONE_BADGE_CLASSES: Record<AuditTone, string> = {
-  emerald: "bg-emerald-50 text-emerald-800 border-emerald-200/90",
+  emerald: "bg-[#FAF4EC] text-deep border-[#E6DDD0]",
   rose: "bg-rose-50 text-rose-800 border-rose-200/90",
   amber: "bg-amber-50 text-amber-800 border-amber-200/90",
-  blue: "bg-blue-50 text-blue-800 border-blue-200/90",
+  blue: "bg-stone-100 text-deep border-stone-200/90",
   stone: "bg-stone-100 text-stone-800 border-stone-200/90",
-};
-
-const AUDIT_TONE_DOT_CLASSES: Record<AuditTone, string> = {
-  emerald: "bg-emerald-500",
-  rose: "bg-rose-500",
-  amber: "bg-amber-500",
-  blue: "bg-blue-500",
-  stone: "bg-stone-400",
 };
 
 export interface OfficerProfileData {
@@ -439,7 +431,7 @@ export function OfficerProfileView({
   };
 
   return (
-    <div className="max-w-5xl mx-auto px-4 sm:px-6 py-8 space-y-8">
+    <div className="max-w-[1440px] mx-auto space-y-6">
       {/* Hidden Native File Inputs for Laptop Upload */}
       <input
         ref={fileInputRef}
@@ -498,9 +490,9 @@ export function OfficerProfileView({
           (Light white banner by default + change banner icon button; 
            Name layout properly visible with no cuts/overlaps; right upload button removed)
       ====================================================================== */}
-      <section className="bg-white rounded-3xl border border-stone-200/90 overflow-hidden shadow-xs">
-        {/* Banner Top Strip: Light White by Default */}
-        <div className="h-36 sm:h-48 bg-stone-100/90 border-b border-stone-200/80 relative overflow-hidden">
+      <section className="alma-enter bg-white rounded-2xl border border-[#E6DDD0] overflow-hidden shadow-[0_1px_2px_rgba(34,20,43,0.04)]">
+        {/* Banner Top Strip */}
+        <div className="h-36 sm:h-48 bg-[#FAF4EC] border-b border-[#E6DDD0] relative overflow-hidden">
           {officer.bannerUrl ? (
             <Image
               src={officer.bannerUrl}
@@ -511,16 +503,12 @@ export function OfficerProfileView({
               className="object-cover"
             />
           ) : (
-            <div className="absolute inset-0 bg-gradient-to-r from-stone-50 via-white to-stone-100 flex items-center justify-between px-8">
-              <div className="absolute inset-0 opacity-40 bg-[radial-gradient(#d6d3d1_1px,transparent_1px)] [background-size:16px_16px]" />
-              <div className="absolute -top-12 -left-12 w-48 h-48 bg-amber-500/5 rounded-full blur-2xl pointer-events-none" />
-              <div className="absolute -bottom-12 -right-12 w-48 h-48 bg-primary-600/5 rounded-full blur-2xl pointer-events-none" />
-            </div>
+            <div className="absolute inset-0 bg-gradient-to-r from-[#FAF6F0] via-white to-[#FAF4EC] flex items-center justify-between px-8" />
           )}
 
           {/* Top Right: Role Pill & Small Change Banner Icon Button */}
           <div className="absolute top-4 right-4 sm:right-6 flex items-center gap-2.5 z-10">
-            <span className="hidden sm:inline-flex px-3 py-1 rounded-full text-[10px] font-mono font-semibold bg-white/90 text-stone-700 border border-stone-200 uppercase shadow-2xs backdrop-blur-xs">
+            <span className="hidden sm:inline-flex px-3 py-1 rounded-lg text-xs font-semibold bg-white/95 text-deep border border-[#E6DDD0]">
               Alumni Relations Officer
             </span>
 
@@ -608,9 +596,8 @@ export function OfficerProfileView({
                   <span>Edit Name</span>
                 </button>
 
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-xs font-medium">
-                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
-                  <span>Verified Authority</span>
+                <span className="text-xs font-medium text-primary-700">
+                  Verified Authority
                 </span>
               </div>
 
@@ -665,37 +652,37 @@ export function OfficerProfileView({
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-          <div className="p-5 rounded-2xl bg-stone-50/70 border border-stone-100 space-y-1">
-            <div className="flex items-center justify-between text-xs font-semibold text-stone-600">
+          <div className="p-5 rounded-xl bg-[#FAF6F0] border border-[#E6DDD0] space-y-1">
+            <div className="flex items-center justify-between text-xs font-semibold text-body">
               <span>Degrees Verified</span>
-              <ShieldCheck className="w-4 h-4 text-emerald-600" />
+              <ShieldCheck className="w-4 h-4 text-primary-600" />
             </div>
-            <p className="text-2xl font-bold text-stone-900">
+            <p className="text-2xl font-semibold font-serif text-deep tabular-nums">
               {officer.stats?.degreesVerified ?? 0}
             </p>
-            <p className="text-[11px] text-stone-500">Alumni credential reviews approved</p>
+            <p className="text-[11px] text-muted">Alumni credential reviews approved</p>
           </div>
 
-          <div className="p-5 rounded-2xl bg-stone-50/70 border border-stone-100 space-y-1">
-            <div className="flex items-center justify-between text-xs font-semibold text-stone-600">
+          <div className="p-5 rounded-xl bg-[#FAF6F0] border border-[#E6DDD0] space-y-1">
+            <div className="flex items-center justify-between text-xs font-semibold text-body">
               <span>Engagement Nudges</span>
-              <Zap className="w-4 h-4 text-primary-600" />
+              <Activity className="w-4 h-4 text-primary-600" />
             </div>
-            <p className="text-2xl font-bold text-stone-900">
+            <p className="text-2xl font-semibold font-serif text-deep tabular-nums">
               {officer.stats?.nudgesIssued ?? 0}
             </p>
-            <p className="text-[11px] text-stone-500">Stalled relationships reignited</p>
+            <p className="text-[11px] text-muted">Stalled relationships reignited</p>
           </div>
 
-          <div className="p-5 rounded-2xl bg-stone-50/70 border border-stone-100 space-y-1">
-            <div className="flex items-center justify-between text-xs font-semibold text-stone-600">
+          <div className="p-5 rounded-xl bg-[#FAF6F0] border border-[#E6DDD0] space-y-1">
+            <div className="flex items-center justify-between text-xs font-semibold text-body">
               <span>Pairings Overseen</span>
-              <Users className="w-4 h-4 text-amber-600" />
+              <Users className="w-4 h-4 text-primary-600" />
             </div>
-            <p className="text-2xl font-bold text-stone-900">
+            <p className="text-2xl font-semibold font-serif text-deep tabular-nums">
               {officer.stats?.pairingsOverseen ?? 0}
             </p>
-            <p className="text-[11px] text-stone-500">Active student-mentor mentorships</p>
+            <p className="text-[11px] text-muted">Active student-mentor mentorships</p>
           </div>
         </div>
       </section>
@@ -703,7 +690,7 @@ export function OfficerProfileView({
       {/* =====================================================================
           CARD 3: INSTITUTIONAL AFFILIATION & CAMPUS OFFICE (EDITABLE)
       ====================================================================== */}
-      <section className="bg-white rounded-3xl border border-stone-200/90 p-6 sm:p-8 shadow-xs space-y-6">
+      <section className="bg-white rounded-2xl border border-[#E6DDD0] p-6 sm:p-8 shadow-[0_1px_2px_rgba(34,20,43,0.04)] space-y-6">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-3">
             <span className="w-9 h-9 rounded-xl bg-stone-100 text-stone-700 flex items-center justify-center shrink-0">
@@ -800,39 +787,39 @@ export function OfficerProfileView({
               title: "Degree & Credential Verification Authority",
               desc: "Review transcripts, degree certificates, and admit verified alumni to the mentor directory.",
               icon: ShieldCheck,
-              color: "text-emerald-700 bg-emerald-50 border-emerald-200",
+              color: "text-primary-600 bg-[#FAF4EC] border-[#E6DDD0]",
             },
             {
               title: "Relationship Momentum & Nudge Intervention",
               desc: "Monitor pairing frequency and dispatch automated email/in-app check-in notifications.",
-              icon: Zap,
-              color: "text-amber-700 bg-amber-50 border-amber-200",
+              icon: Activity,
+              color: "text-primary-600 bg-[#FAF4EC] border-[#E6DDD0]",
             },
             {
               title: "Mentor Capacity & Intake Override",
               desc: "Enforce declared mentee limits and toggle request intake to prevent mentor burnout.",
               icon: Briefcase,
-              color: "text-blue-700 bg-blue-50 border-blue-200",
+              color: "text-deep bg-[#FAF4EC] border-[#E6DDD0]",
             },
             {
               title: "Accredited Audit & Compliance Export",
               desc: "Generate privacy-preserving compliance CSV reports with personal contact details shielded.",
               icon: Compass,
-              color: "text-purple-700 bg-purple-50 border-purple-200",
+              color: "text-deep bg-[#FAF4EC] border-[#E6DDD0]",
             },
           ].map((p) => {
             const Icon = p.icon;
             return (
               <div
                 key={p.title}
-                className="p-4 rounded-2xl border border-stone-100 bg-stone-50/50 flex items-start gap-3.5"
+                className="p-4 rounded-xl border border-[#E6DDD0] bg-[#FAF6F0]/70 flex items-start gap-3.5"
               >
                 <span className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 border ${p.color}`}>
                   <Icon className="w-4 h-4" />
                 </span>
                 <div className="min-w-0">
-                  <p className="text-xs font-semibold text-stone-900">{p.title}</p>
-                  <p className="text-[11px] text-stone-500 mt-1 leading-relaxed">{p.desc}</p>
+                  <p className="text-xs font-semibold text-deep">{p.title}</p>
+                  <p className="text-[11px] text-body mt-1 leading-relaxed">{p.desc}</p>
                 </div>
               </div>
             );
@@ -939,16 +926,11 @@ export function OfficerProfileView({
                   <div className="space-y-1.5 min-w-0 flex-1">
                     <div className="flex items-center gap-2 flex-wrap">
                       <span
-                        className={`inline-flex items-center gap-1.5 text-[11px] font-semibold px-2.5 py-0.5 rounded-lg border shadow-2xs ${
+                        className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-md border ${
                           AUDIT_TONE_BADGE_CLASSES[presented.tone]
                         }`}
                       >
-                        <span
-                          className={`w-1.5 h-1.5 rounded-full ${
-                            AUDIT_TONE_DOT_CLASSES[presented.tone]
-                          }`}
-                        />
-                        <span>{presented.badgeLabel}</span>
+                        {presented.badgeLabel}
                       </span>
                       <span className="text-stone-400 text-[11px] font-medium">
                         {presented.resourceLabel}

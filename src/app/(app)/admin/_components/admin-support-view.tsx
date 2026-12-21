@@ -7,6 +7,7 @@ import {
   Clock,
   MessageSquare,
   RefreshCw,
+  Search,
   Send,
   ShieldAlert,
 } from "lucide-react";
@@ -64,6 +65,7 @@ export function AdminSupportView({
   const [activeTicketId, setActiveTicketId] = useState<string | null>(initialActiveTicketId);
   const [messages, setMessages] = useState<SerializedSupportMessage[]>(initialMessages);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
+  const [ticketSearch, setTicketSearch] = useState("");
   const [replyText, setReplyText] = useState("");
   const [sending, setSending] = useState(false);
   const [loadingThread, setLoadingThread] = useState(false);
@@ -72,9 +74,17 @@ export function AdminSupportView({
   const endOfMessagesRef = useRef<HTMLDivElement | null>(null);
 
   const filteredTickets = useMemo(() => {
-    if (statusFilter === "all") return tickets;
-    return tickets.filter((t) => t.status === statusFilter);
-  }, [tickets, statusFilter]);
+    const q = ticketSearch.trim().toLowerCase();
+    return tickets.filter((t) => {
+      if (statusFilter !== "all" && t.status !== statusFilter) return false;
+      if (!q) return true;
+      return (
+        t.subject.toLowerCase().includes(q) ||
+        t.officerName.toLowerCase().includes(q) ||
+        t.officerEmail.toLowerCase().includes(q)
+      );
+    });
+  }, [tickets, statusFilter, ticketSearch]);
 
   const activeTicket = useMemo(
     () => tickets.find((t) => t.id === activeTicketId) || null,
@@ -291,28 +301,40 @@ export function AdminSupportView({
       <div className="grid min-h-[540px] grid-cols-1 overflow-hidden rounded-2xl border border-[#eee7e0] bg-white lg:grid-cols-12">
         {/* Left Queue */}
         <aside className="border-b border-[#eee7e0] lg:col-span-4 lg:border-b-0 lg:border-r">
-          <div className="flex flex-wrap gap-1 border-b border-[#eee7e0] bg-[#fffcf8] p-3 text-xs">
-            {(
-              [
-                { id: "all", label: "All" },
-                { id: "open", label: "Open" },
-                { id: "in_progress", label: "In progress" },
-                { id: "resolved", label: "Resolved" },
-              ] as const
-            ).map((tab) => (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setStatusFilter(tab.id)}
-                className={`rounded-lg px-2.5 py-1 font-medium transition-colors ${
-                  statusFilter === tab.id
-                    ? "bg-[#2d2038] text-white"
-                    : "text-[#57505f] hover:text-[#2d2038]"
-                }`}
-              >
-                {tab.label}
-              </button>
-            ))}
+          <div className="space-y-2.5 border-b border-[#eee7e0] bg-[#fffcf8] p-3">
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#57505f]" />
+              <input
+                type="search"
+                value={ticketSearch}
+                onChange={(e) => setTicketSearch(e.target.value)}
+                placeholder="Search subject or officer..."
+                className="w-full rounded-lg border border-[#eee7e0] bg-white py-1.5 pl-8 pr-2.5 text-xs text-[#2d2038] focus:border-[#f97316] focus:outline-none"
+              />
+            </div>
+            <div className="flex flex-wrap gap-1 text-xs">
+              {(
+                [
+                  { id: "all", label: "All" },
+                  { id: "open", label: "Open" },
+                  { id: "in_progress", label: "In progress" },
+                  { id: "resolved", label: "Resolved" },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setStatusFilter(tab.id)}
+                  className={`rounded-lg px-2.5 py-1 font-medium transition-colors ${
+                    statusFilter === tab.id
+                      ? "bg-[#2d2038] text-white"
+                      : "text-[#57505f] hover:text-[#2d2038]"
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
           </div>
 
           <div className="max-h-[480px] divide-y divide-[#eee7e0] overflow-y-auto">

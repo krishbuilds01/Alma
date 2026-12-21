@@ -80,49 +80,49 @@ export function MentorVerificationPending({
 
   return (
     <div className="min-h-[80vh] flex flex-col items-center justify-center py-10 px-4 sm:px-6">
-      <div className="max-w-2xl w-full bg-white rounded-3xl border border-stone-200/90 shadow-[0_12px_40px_rgb(0,0,0,0.06)] overflow-hidden transition-all">
+      <div className="alma-enter max-w-2xl w-full bg-white rounded-2xl border border-[#E6DDD0] shadow-[0_12px_36px_rgba(34,20,43,0.06)] overflow-hidden">
         {/* Top Status Header */}
         <div
           className={`p-6 sm:p-8 border-b ${
             isRejected
-              ? "bg-rose-50/70 border-rose-100"
-              : "bg-amber-50/70 border-amber-100/80"
+              ? "bg-rose-50/70 border-rose-200"
+              : "bg-[#FAF4EC] border-[#E6DDD0]"
           }`}
         >
-          <div className="flex items-center justify-between gap-4 mb-4">
+          <div className="flex flex-wrap items-center justify-between gap-4 mb-4">
             <span
-              className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold tracking-wide ${
+              className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-semibold border ${
                 isRejected
-                  ? "bg-rose-100 text-rose-800 border border-rose-200"
-                  : "bg-amber-100 text-amber-900 border border-amber-200/90"
+                  ? "bg-rose-100 text-rose-800 border-rose-200"
+                  : "bg-white text-deep border-[#E6DDD0]"
               }`}
             >
               {isRejected ? (
                 <>
                   <AlertCircle className="w-3.5 h-3.5 text-rose-600" />
-                  <span>ACTION REQUIRED • VERIFICATION REJECTED</span>
+                  <span>Verification Rejected</span>
                 </>
               ) : (
                 <>
-                  <Clock className="w-3.5 h-3.5 text-amber-700 animate-pulse" />
-                  <span>UNDER REVIEW • VERIFICATION PENDING</span>
+                  <Clock className="w-3.5 h-3.5 text-primary-600" />
+                  <span>Verification Pending Review</span>
                 </>
               )}
             </span>
 
-            <div className="flex items-center gap-1.5 text-stone-400 text-xs">
-              <Building2 className="w-3.5 h-3.5 text-stone-500" />
-              <span className="font-medium text-stone-600">Lovely Professional University</span>
+            <div className="flex items-center gap-1.5 text-muted text-xs">
+              <Building2 className="w-3.5 h-3.5 text-primary-600" />
+              <span className="font-medium text-deep">Lovely Professional University</span>
             </div>
           </div>
 
-          <h1 className="text-2xl sm:text-3xl font-bold font-serif text-stone-900 tracking-tight">
+          <h1 className="text-2xl sm:text-3xl font-semibold font-serif text-deep tracking-tight">
             {isRejected
               ? "Verification Request Disapproved"
               : "Your Mentorship Request is Pending Review"}
           </h1>
 
-          <p className="text-sm text-stone-600 mt-2 leading-relaxed">
+          <p className="text-sm text-body mt-2 leading-relaxed">
             {isRejected ? (
               <span>
                 The Alumni Relations Office was unable to verify your credentials. Reason:{" "}
@@ -133,7 +133,7 @@ export function MentorVerificationPending({
             ) : (
               <span>
                 Your alumni credentials and uploaded institutional ID documents have been submitted to the{" "}
-                <strong>Lovely Professional University Alumni Relations Office</strong>. Our officer is
+                <strong className="text-deep">Lovely Professional University Alumni Relations Office</strong>. Our officer is
                 currently verifying your document.
               </span>
             )}
@@ -142,12 +142,12 @@ export function MentorVerificationPending({
 
         {/* Notice Strip */}
         {!isRejected && (
-          <div className="px-6 sm:px-8 py-3.5 bg-blue-50/60 border-b border-blue-100/70 flex items-start gap-3 text-xs text-blue-900">
+          <div className="px-6 sm:px-8 py-3.5 bg-[#FAF6F0] border-b border-[#E6DDD0] flex items-start gap-3 text-xs text-body">
             <Mail className="w-4 h-4 text-primary-600 shrink-0 mt-0.5" />
             <div className="leading-relaxed">
               <span>
                 You will receive an email confirmation at{" "}
-                <strong className="font-semibold text-primary-700">{user.email}</strong> once your
+                <strong className="font-semibold text-deep">{user.email}</strong> once your
                 verification has been processed. Until the officer verifies your document, mentor
                 workspace features remain locked.
               </span>
@@ -158,41 +158,41 @@ export function MentorVerificationPending({
         {/* Verification Summary Details */}
         <div className="p-6 sm:p-8 space-y-6">
           <div>
-            <h2 className="text-xs font-bold uppercase tracking-wider text-stone-400 mb-3">
+            <h2 className="text-sm font-semibold font-serif text-deep mb-3">
               Submitted Verification Credentials
             </h2>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div className="p-3.5 rounded-2xl bg-stone-50 border border-stone-200/70">
-                <span className="text-[10px] uppercase font-semibold text-stone-400 block mb-0.5">
+              <div className="p-3.5 rounded-xl bg-[#FAF6F0] border border-[#E6DDD0]">
+                <span className="text-[11px] font-medium text-muted block mb-0.5">
                   Alumnus Name
                 </span>
-                <span className="text-sm font-bold text-stone-800">{user.name}</span>
+                <span className="text-sm font-semibold text-deep">{user.name}</span>
               </div>
 
-              <div className="p-3.5 rounded-2xl bg-stone-50 border border-stone-200/70">
-                <span className="text-[10px] uppercase font-semibold text-stone-400 block mb-0.5">
+              <div className="p-3.5 rounded-xl bg-[#FAF6F0] border border-[#E6DDD0]">
+                <span className="text-[11px] font-medium text-muted block mb-0.5">
                   Institutional / Student ID
                 </span>
-                <span className="text-sm font-mono font-bold text-stone-800">
+                <span className="text-sm font-mono font-semibold text-deep">
                   {verification?.institutionalIdentifier || "LPU-PENDING"}
                 </span>
               </div>
 
-              <div className="p-3.5 rounded-2xl bg-stone-50 border border-stone-200/70">
-                <span className="text-[10px] uppercase font-semibold text-stone-400 block mb-0.5">
+              <div className="p-3.5 rounded-xl bg-[#FAF6F0] border border-[#E6DDD0]">
+                <span className="text-[11px] font-medium text-muted block mb-0.5">
                   Graduation Year
                 </span>
-                <span className="text-sm font-bold text-stone-800">
+                <span className="text-sm font-semibold text-deep tabular-nums">
                   {verification?.graduationYear || new Date().getFullYear()}
                 </span>
               </div>
 
-              <div className="p-3.5 rounded-2xl bg-stone-50 border border-stone-200/70">
-                <span className="text-[10px] uppercase font-semibold text-stone-400 block mb-0.5">
+              <div className="p-3.5 rounded-xl bg-[#FAF6F0] border border-[#E6DDD0]">
+                <span className="text-[11px] font-medium text-muted block mb-0.5">
                   Submission Date
                 </span>
-                <span className="text-sm font-bold text-stone-800">
+                <span className="text-sm font-semibold text-deep tabular-nums">
                   {verification?.submittedAt
                     ? new Date(verification.submittedAt).toLocaleDateString("en-US", {
                         month: "short",
@@ -212,15 +212,15 @@ export function MentorVerificationPending({
           {/* Uploaded Documents List */}
           <div>
             <div className="flex items-center justify-between mb-3">
-              <h2 className="text-xs font-bold uppercase tracking-wider text-stone-400">
+              <h2 className="text-sm font-semibold font-serif text-deep">
                 Attached Documents ({documents.length})
               </h2>
-              <span className="text-[11px] text-stone-400">Under review by officer</span>
+              <span className="text-xs text-muted">Under review by officer</span>
             </div>
 
             {documents.length === 0 ? (
-              <div className="p-4 rounded-2xl border border-dashed border-stone-200 bg-stone-50/50 text-center">
-                <p className="text-xs text-stone-500">
+              <div className="p-4 rounded-xl border border-dashed border-[#D8CEC0] bg-[#FAF6F0]/60 text-center">
+                <p className="text-xs text-body">
                   Institutional ID proof document attached with your application.
                 </p>
               </div>
@@ -229,21 +229,21 @@ export function MentorVerificationPending({
                 {documents.map((doc, idx) => (
                   <div
                     key={doc.id || idx}
-                    className="p-3.5 rounded-xl border border-stone-200 bg-white flex items-center justify-between gap-3 shadow-2xs hover:border-stone-300 transition-colors"
+                    className="p-3.5 rounded-xl border border-[#E6DDD0] bg-white flex items-center justify-between gap-3 hover:border-[#D4C7B8] transition-colors"
                   >
                     <div className="flex items-center gap-3 min-w-0">
-                      <div className="w-8 h-8 rounded-lg bg-blue-50 text-primary-600 flex items-center justify-center shrink-0">
+                      <div className="w-8 h-8 rounded-lg bg-[#FAF4EC] border border-[#E6DDD0] text-primary-600 flex items-center justify-center shrink-0">
                         <FileText className="w-4 h-4" />
                       </div>
                       <div className="min-w-0">
-                        <p className="text-xs font-semibold text-stone-900 truncate">
+                        <p className="text-xs font-semibold text-deep truncate">
                           {doc.fileName || `Document_${idx + 1}`}
                         </p>
-                        <p className="text-[10px] text-stone-500">
+                        <p className="text-[11px] text-muted">
                           {doc.documentType === "institutional_id_proof"
                             ? "Institutional ID Proof"
                             : "Additional Supporting Document"}{" "}
-                          • {formatFileSize(doc.sizeBytes)}
+                          &bull; {formatFileSize(doc.sizeBytes)}
                         </p>
                       </div>
                     </div>
@@ -253,10 +253,10 @@ export function MentorVerificationPending({
                         href={doc.fileUrl}
                         target="_blank"
                         rel="noreferrer noopener"
-                        className="px-3 py-1.5 rounded-lg bg-stone-100 hover:bg-stone-200 text-stone-700 text-xs font-medium transition-colors flex items-center gap-1 shrink-0 cursor-pointer"
+                        className="px-3 py-1.5 rounded-lg bg-[#FAF6F0] hover:bg-[#FAF4EC] border border-[#E6DDD0] text-deep text-xs font-semibold transition-colors flex items-center gap-1 shrink-0 cursor-pointer"
                       >
                         <span>View</span>
-                        <ExternalLink className="w-3 h-3 text-stone-400" />
+                        <ExternalLink className="w-3 h-3 text-muted" />
                       </a>
                     )}
                   </div>
@@ -267,55 +267,48 @@ export function MentorVerificationPending({
 
           {/* Verification Roadmap Tracker */}
           <div className="pt-2">
-            <h2 className="text-xs font-bold uppercase tracking-wider text-stone-400 mb-3">
+            <h2 className="text-sm font-semibold font-serif text-deep mb-3">
               Verification Progress
             </h2>
-            <div className="relative border-l-2 border-stone-200 pl-4 space-y-4 ml-2">
+            <div className="relative border-l-2 border-[#E6DDD0] pl-5 space-y-4 ml-2">
               <div className="relative">
-                <span className="absolute -left-[23px] top-0.5 w-4 h-4 rounded-full bg-emerald-500 text-white flex items-center justify-center text-[10px]">
-                  ✓
+                <span className="absolute -left-[27px] top-0.5 w-4 h-4 rounded-full bg-deep text-parchment flex items-center justify-center text-[10px] font-bold">
+                  1
                 </span>
-                <p className="text-xs font-bold text-stone-800">
+                <p className="text-xs font-semibold text-deep">
                   Profile Registered &amp; ID Proof Uploaded
                 </p>
-                <p className="text-[11px] text-stone-500">
+                <p className="text-[11px] text-muted">
                   Your credentials and documentation were dispatched to the verification queue.
                 </p>
               </div>
 
               <div className="relative">
                 <span
-                  className={`absolute -left-[23px] top-0.5 w-4 h-4 rounded-full flex items-center justify-center text-[10px] ${
-                    isRejected
-                      ? "bg-rose-500 text-white"
-                      : "bg-amber-400 text-amber-950 animate-ping"
-                  }`}
-                />
-                <span
-                  className={`absolute -left-[23px] top-0.5 w-4 h-4 rounded-full flex items-center justify-center text-[10px] ${
-                    isRejected ? "bg-rose-500 text-white" : "bg-amber-500 text-white"
+                  className={`absolute -left-[27px] top-0.5 w-4 h-4 rounded-full flex items-center justify-center text-[10px] font-bold ${
+                    isRejected ? "bg-rose-600 text-white" : "bg-primary-600 text-white"
                   }`}
                 >
-                  {isRejected ? "✕" : "⏳"}
+                  2
                 </span>
-                <p className="text-xs font-bold text-stone-800">
+                <p className="text-xs font-semibold text-deep">
                   Alumni Relations Officer Document Review
                 </p>
-                <p className="text-[11px] text-stone-500">
+                <p className="text-[11px] text-muted">
                   {isRejected
                     ? "Review concluded with disapproval."
                     : "The officer is reviewing your institutional ID proof and university records."}
                 </p>
               </div>
 
-              <div className="relative opacity-60">
-                <span className="absolute -left-[23px] top-0.5 w-4 h-4 rounded-full bg-stone-300 text-stone-600 flex items-center justify-center text-[10px]">
+              <div className="relative opacity-65">
+                <span className="absolute -left-[27px] top-0.5 w-4 h-4 rounded-full bg-[#EFE7DA] border border-[#D8CEC0] text-deep flex items-center justify-center text-[10px] font-bold">
                   3
                 </span>
-                <p className="text-xs font-bold text-stone-800">
+                <p className="text-xs font-semibold text-deep">
                   Email Dispatch &amp; Mentor Workspace Unlocked
                 </p>
-                <p className="text-[11px] text-stone-500">
+                <p className="text-[11px] text-muted">
                   Once verified, an email notification will be dispatched and you can enter the
                   mentor workspace.
                 </p>
@@ -324,12 +317,12 @@ export function MentorVerificationPending({
           </div>
 
           {/* Action Buttons */}
-          <div className="pt-4 border-t border-stone-100 flex flex-col sm:flex-row items-center justify-between gap-3">
+          <div className="pt-4 border-t border-[#E6DDD0] flex flex-col sm:flex-row items-center justify-between gap-3">
             <button
               type="button"
               onClick={handleRefresh}
               disabled={isRefreshing}
-              className="w-full sm:w-auto px-5 py-2.5 rounded-xl bg-primary-600 hover:bg-primary-700 text-white text-xs font-semibold shadow-xs flex items-center justify-center gap-2 transition-all cursor-pointer disabled:opacity-60"
+              className="w-full sm:w-auto px-5 py-2.5 rounded-xl bg-primary-600 hover:bg-primary-700 text-white text-xs font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-60"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? "animate-spin" : ""}`} />
               <span>{isRefreshing ? "Checking Status..." : "Check Verification Status"}</span>
@@ -339,9 +332,9 @@ export function MentorVerificationPending({
               <button
                 type="submit"
                 disabled={isLoggingOut}
-                className="w-full sm:w-auto px-4 py-2.5 rounded-xl border border-stone-200 hover:bg-stone-100 text-stone-600 text-xs font-medium flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60"
+                className="w-full sm:w-auto px-4 py-2.5 rounded-xl border border-[#E6DDD0] bg-[#FAF6F0] hover:bg-[#FAF4EC] text-deep text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60"
               >
-                <LogOut className="w-3.5 h-3.5 text-stone-400" />
+                <LogOut className="w-3.5 h-3.5 text-muted" />
                 <span>{isLoggingOut ? "Signing out..." : "Sign Out"}</span>
               </button>
             </form>

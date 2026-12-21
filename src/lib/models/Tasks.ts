@@ -49,6 +49,7 @@ export interface IAction extends Document {
   mentorId?: mongoose.Types.ObjectId;
   goalId?: mongoose.Types.ObjectId;
   mentorshipId?: mongoose.Types.ObjectId;
+  linkedMenteeId?: mongoose.Types.ObjectId;
   addedBy: "student" | "mentor";
   status: "active" | "archived";
   pointsAwarded?: boolean;
@@ -97,6 +98,11 @@ export const ActionSchema = new Schema<IAction>(
     mentorshipId: {
       type: Schema.Types.ObjectId,
       ref: "Mentorship",
+      index: true,
+    },
+    linkedMenteeId: {
+      type: Schema.Types.ObjectId,
+      ref: "User",
       index: true,
     },
     addedBy: {
@@ -228,6 +234,13 @@ export const Goal: Model<IGoal> =
 export const CareerGoal: Model<ICareerGoal> =
   mongoose.models.CareerGoal ||
   mongoose.model<ICareerGoal>("CareerGoal", CareerGoalSchema);
+
+if (
+  mongoose.models.Action &&
+  !mongoose.models.Action.schema.path("linkedMenteeId")
+) {
+  mongoose.deleteModel("Action");
+}
 
 export const Action: Model<IAction> =
   mongoose.models.Action || mongoose.model<IAction>("Action", ActionSchema);

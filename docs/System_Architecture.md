@@ -7,11 +7,11 @@
 | Product | Verified Alumni Mentorship Matching and Engagement Platform |
 | Project ID | P11 |
 | Document | System Architecture / High-Level Design (HLD) |
-| Version | 1.0 |
-| Status | Foundation Draft |
-| Architecture Track | Track J — Path J1 (Next.js Full-Stack) |
-| Primary Product Baseline | P11 PRD v1.0 |
-| Primary System Baseline | P11 SRS v1.0 |
+| Version | 1.1 |
+| Status | Implemented Production Architecture (`ayush` branch, `0ce264f`) |
+| Architecture Track | Track J — Path J1 (Next.js 16.3.4 Full-Stack + FastAPI BGE ML Service) |
+| Primary Product Baseline | P11 PRD (`docs/PRD.md`) |
+| Primary System Baseline | P11 SRS (`docs/SRS.md`) |
 | P11 Source Baseline | `docs/P11_Project_Source.md` |
 | Engineering Standard | EduRev Common Engineering Standard (CES) |
 
@@ -200,29 +200,28 @@ By using HTTP-based REST communication, Upstash avoids persistent socket exhaust
 
 ------------------------------------------------------------------------
 
-## 3.5 Realtime Messaging & Attachments
+## 3.5 Realtime Messaging, Support & Attachments
 
-**Decision:** Pusher WebSockets (`pusher-js` client + `pusher` server SDK) with HTTP polling fallback and Cloudinary CDN storage for rich attachments.
+**Decision:** Pusher Channels (`pusher-js` client + `pusher` server SDK) with HTTP fallback and Cloudinary CDN storage for rich attachments.
 
-In-platform bilateral messaging is scoped strictly to authenticated users with active `Mentorship` relationships. Real-time delivery uses Pusher private channels (`private-mentorship-${mentorshipId}`) ensuring instant message arrival without maintaining dedicated persistent Node.js socket server state. Binary file attachments (resumes, architecture diagrams, code files) are signed and uploaded directly to Cloudinary with rigorous MIME-type and size limits (10MB).
-
-------------------------------------------------------------------------
-
-## 3.6 UI Framework
-
-**Decision:** Next.js 16.3+ App Router with server-side application logic.
-
-The application uses the Next.js App Router as the web/application boundary. Server Components are used by default where appropriate, while Client Components are used for browser-side interactivity. Route Handlers and Server Actions own server-side application behaviour under Path J1.
+In-platform bilateral messaging is scoped strictly to authenticated users with active `Mentorship` relationships via Server Actions (`sendMessageAction`, `uploadChatAttachmentAction` in `src/actions/chat.ts`). Real-time delivery uses Pusher private channels (`private-chat-${mentorshipId}`) ensuring instant message arrival without maintaining dedicated persistent Node.js socket server state. Admin-Officer operational support threads use `private-support-${ticketId}` and admin ops telemetry uses `private-admin-ops` (all authorized via `POST /api/pusher/auth`). Binary file attachments (resumes, architecture diagrams, code files) are signed server-side and uploaded to Cloudinary (10MB limit) with authenticated proxy downloads via `GET /api/v1/chat/download`.
 
 ------------------------------------------------------------------------
 
-## 3.7 Authentication
+## 3.6 UI Framework & 4-Portal Isolation
 
-**Decision:** Email and password with server-side password hashing and email verification through a short-lived OTP sent by Resend. The application issues short-lived JWT access tokens and rotating, revocable refresh tokens in HTTP-only cookies. University OIDC is deferred because no university issuer configuration is available for this deployment.
+**Decision:** Next.js 16.3.4 App Router with `src/proxy.ts` edge isolation and consolidated role-specific workspaces.
 
-Administrative roles shall use TOTP MFA.
+The application uses the Next.js App Router with Server Components by default (consolidated loaders such as `student-workspace-data.ts`, `mentor-workspace-data.ts`) and Client Components using the Alma × LPU theme (`Plus Jakarta Sans`, `Newsreader`, `JetBrains Mono`). `src/proxy.ts` enforces strict **4-portal isolation**: `/student/*` (student), `/mentor/*` (alumni/mentor), `/officer/*` (alumni relations / placement officer), and `/admin/*` (system administrator), with zero cross-portal redirects (mismatches clear all auth cookies and redirect to `/login`) and `/account-notice` for 7-day termination appeals.
 
-These mechanisms are the Track J CES baseline.
+------------------------------------------------------------------------
+
+## 3.7 Authentication & Mandatory Admin 2FA
+
+**Decision:** Email/password (`bcryptjs`) and Resend email OTP authentication issuing 7-day JWT `access_token` cookies (`jose`) and 30-day rotating, revocable `refresh_token` families (`AuthRefreshToken`), alongside Better Auth (`twoFactor` & `emailOTP` plugins). University OIDC SSO is deferred.
+
+- **System Administrators (`administrator`):** Mandatory 2FA challenge via `issueAdmin2faChallengeResponse()` (`admin_2fa_challenge` cookie, 5-minute TTL) verified at `POST /api/v1/auth/admin-verify-2fa` using `otplib` TOTP (`verifySync`) or a 6-digit Resend Email OTP fallback.
+- **Institutional Officers (`alumni_relations_officer` / `placement_officer`):** Provisioned by Administrators with `mustChangePassword: true` and gated by `OfficerForcePasswordGate` until first-login password rotation.
 
 ------------------------------------------------------------------------
 
@@ -230,7 +229,7 @@ These mechanisms are the Track J CES baseline.
 
 **Decision:** Dynamic 3-Ledger Task Management with Idempotent Gamification.
 
-Tasks are partitioned dynamically into three distinct ledgers:
+Tasks (`Action` model, including `linkedMenteeId` for mentor-owned tracking) are partitioned dynamically into three distinct ledgers:
 -   **Ongoing:** Active items where `dueDate` is on or after the current local date (until `23:59:59.999`).
 -   **Completed:** Fully finished items displaying completion dates.
 -   **Missed:** Incomplete items whose deadline elapsed prior to the current local date.
@@ -239,19 +238,20 @@ Historical task records are never auto-purged from MongoDB. Missed tasks can be 
 
 ------------------------------------------------------------------------
 
-## 3.9 Officer Governance & Mandatory Audit Trail (M10)
+## 3.9 Officer Governance, 7-Day Termination & Admin Portal (M10 / Platform Ops)
 
-**Decision:** Dedicated Officer Portal (`/officer`) with Required Justifications.
+**Decision:** Dedicated Institutional Officer Portal (`/officer`) with Governance Hub (`/officer/governance`), plus isolated Platform System Administration Portal (`/admin/*`).
 
-Privileged alumni verification approvals, rejections, and mentorship terminations enforce a mandatory non-empty justification reason. Every action is permanently persisted to the append-only `AuditLog` collection for university accreditation compliance.
+- Officers approve/reject alumni verification (`institutional_id_proof`, `additional_document`, `live_face_capture`), pause mentors (`MentorCapacity.pauseSource: "officer"`), resolve formal `Grievance` tickets, publish `OfficerBroadcast` pop-ups, and schedule **7-day account terminations** (`terminationStatus: "pending_termination"`, `/account-notice` appeal page) with mandatory justification reasons written to `AuditLog` (`audit_entries`).
+- System Administrators manage Officer provisioning/suspension (`/admin/officers`), live service health (`/admin/health`), 30-day structured logs + Grafana Cloud Loki (`/admin/logs`), API latency & `loadtest.mjs` benchmarks (`/admin/security`), and Officer-Admin support & budgets (`/admin/support`).
 
 ------------------------------------------------------------------------
 
 ## 3.10 Mentor Broadcast & Community Polling (M9.2)
 
-**Decision:** Multi-Mentee Announcements and Real-Time Single/Multi-Choice Polls.
+**Decision:** Multi-Mentee Announcements and Embedded Real-Time Single/Multi-Choice Polls.
 
-Mentors can broadcast updates to all active mentees simultaneously and initiate interactive polls with optional expiration dates. Poll ballots enforce a compound unique index `{ broadcastId: 1, studentId: 1 }`, ensuring exactly one vote per student while Pusher broadcasts real-time tally updates.
+Mentors can broadcast updates (`Broadcast` collection in `src/lib/models/Broadcast.ts`) to all active mentees simultaneously (`mentor-broadcast-${mentorId}`) and initiate interactive polls (manual close via `poll.isClosed`, optional `showVotersToMentees`). Poll votes are stored inside `Broadcast.poll.votes[]` and updated atomically per `studentId` via MongoDB `$pull`/`$push` operations rather than a separate vote collection.
 
 ------------------------------------------------------------------------
 
@@ -263,125 +263,81 @@ Sent text messages can be modified within an institution-configured time window 
 
 ------------------------------------------------------------------------
 
+## 3.12 Alumni Job Board & Referral Pipeline
+
+**Decision:** Verified Mentor Job Postings & Student Referral Triage (`JobPost` & `JobReferralRequest`).
+
+Verified mentors publish opportunities (`/mentor/jobs`, `src/actions/jobs.ts`) with TTL expiration (`JobPost.expiresAt`) and optional referral slots (`offersReferral`, `referralLimit`). Students in the same `institutionId` browse active roles on `/student/jobs` and submit single-per-posting referral requests (enforced by `{ jobPostId: 1, studentId: 1 }` unique index); mentor identity and direct contact email remain shielded until referral approval/triage rules apply.
+
+------------------------------------------------------------------------
+
 # 4. System Context
 
 ## 4.1 Context Diagram
 
 ``` text
                          ┌───────────────────────────┐
-                         │ Email + OTP (Resend)      │
+                         │ Email / OTP / 2FA (Resend)│
                          └─────────────┬─────────────┘
                                        │
-                                       │
-┌──────────────┐                  ┌────▼─────────────────────┐
-│   Student    │                  │                          │
-└──────┬───────┘                  │      P11 PLATFORM        │
-       │                          │                          │
-       │                          │  Alumni Mentoring        │
-       ├─────────────────────────►│  & Career Network        │
-       │                          │                          │
-┌──────▼───────┐                  └─────┬────────────────────┘
-│ Alumni Mentor│                        │
-└──────┬───────┘                        │
-       │                                │
-┌──────▼────────────┐                   │
-│ Alumni Relations  │───────────────────┤
-│ Officer           │                   │
-└───────────────────┘                   │
-                                        │
-┌────────────────────┐                  │
-│ Placement Officer  │──────────────────┤
-└────────────────────┘                  │
-                                        │
-┌────────────────────┐                  │
-│   Administrator    │──────────────────┘
-└────────────────────┘
-
-                 External Systems
-                       │
-       ┌───────────────┼───────────────────────────┐
-       │               │                           │
-       ▼               ▼                           ▼
-Institutional      Calendars                  Notifications
-Alumni Records     Google/Outlook              Email/SMS
-       │               │
-       │               ▼
-       │          Video Conferencing
-       │
-       └───────────────────────────────────────────
+┌──────────────┐                  ┌────▼─────────────────────┐      ┌──────────────────────────┐
+│   Student    ├─────────────────►│                          │◄────►│ FastAPI BGE ML Service   │
+└──────────────┘                  │      ALMA PLATFORM       │      │ (Render + SQLite Store)  │
+┌──────────────┐                  │   Next.js 16.3.4 Full-   │      └──────────────────────────┘
+│ Alumni Mentor├─────────────────►│   Stack Modular Core     │
+└──────────────┘                  │                          │◄────► MongoDB Atlas (Primary DB)
+┌──────────────┐                  │  4 Isolated Portals:     │◄────► Upstash Redis (Locks/Cache)
+│  Officer     ├─────────────────►│  /student, /mentor,      │◄────► Pusher Channels (WS)
+│ (Relations/  │                  │  /officer, /admin        │◄────► Cloudinary (Docs & Media)
+│  Placement)  │                  └─────────────┬────────────┘◄────► Grafana Cloud Loki (Logs)
+└──────────────┘                                ▲
+┌──────────────┐                                │
+│ System Admin ├────────────────────────────────┘
+└──────────────┘
 ```
 
-Verification documents are stored through an object-storage integration
-and reviewed through the M1 verification workflow. The application does
-not treat uploaded document binaries as ordinary domain records.
+Verification documents (including institutional ID proofs, supplementary PDFs/images, and `live_face_capture` selfies) are uploaded to Cloudinary (with small fallback data-URI tolerance if Cloudinary is offline) and reviewed through the M1 officer verification workflow. The application isolates uploaded binaries from domain queries.
+
+*Note on Deferred Baseline Integrations:* Google/Microsoft Calendar OAuth sync, University OIDC SSO, external ERP/placement feeds, SMS gateways, and LinkedIn profile import remain deferred outside the live production runtime.
 
 ------------------------------------------------------------------------
 
 # 5. Container-Level Architecture
 
-The system is organized into the following major runtime components.
+The system runs across managed Next.js + Python FastAPI containers and external SaaS boundaries:
 
 ``` text
-                         Internet
-                            │
-                            ▼
-                ┌─────────────────────────┐
-                │ Next.js Full-Stack      │
-                │ Application             │
-                │                         │
-                │ App Router              │
-                │ Server Components       │
-                │ Client Components       │
-                │ Route Handlers          │
-                │ Server Actions          │
-                └──────────┬──────────────┘
-                           │
-                           ▼
-                ┌─────────────────────┐
-                │  Application Core   │
-                │  Modular Monolith   │
-                │                     │
-                │ Domain Services     │
-                │ Authorization       │
-                │ Integration Layer   │
-                │ Notification Logic  │
-                └──────┬──────┬───────┘
-                       │      │
-             ┌─────────┘      └──────────┐
-             ▼                           ▼
-      ┌───────────────┐           ┌─────────────────┐
-      │   MongoDB     │           │      Redis      │
-      │  Primary DB   │           │ Cache / Limits  │
-      └───────────────┘           │ Shared State    │
-                                  └────────┬────────┘
-                                           │
-                                           ▼
-                                  ┌─────────────────┐
-                                  │     BullMQ      │
-                                  │  Job Queues     │
-                                  └────────┬────────┘
-                                           │
-                                           ▼
-                                  ┌─────────────────┐
-                                  │ Worker Runtime  │
-                                  │ Scheduled /     │
-                                  │ Background Work │
-                                  └─────────────────┘
+                         Internet / Users
+                                │
+                                ▼
+                ┌────────────────────────────────┐
+                │ Next.js 16.3.4 Full-Stack      │
+                │ Application (Vercel / Node.js) │
+                │                                │
+                │ src/proxy.ts (4-Portal Guard)  │
+                │ App Router & Server Components │
+                │ Route Handlers (/api/v1/*)     │
+                │ Server Actions (src/actions/*) │
+                │ instrumentation.ts + after()   │
+                └──────┬────────┬────────┬───────┘
+                       │        │        │
+         ┌─────────────┘        │        └──────────────┐
+         ▼                      ▼                       ▼
+  ┌──────────────┐       ┌──────────────┐       ┌─────────────────────┐
+  │ MongoDB Atlas│       │ Upstash Redis│       │ FastAPI ML Backend  │
+  │ Primary Store│       │ Cache, OTPs, │       │ (backend/ on Render)│
+  │ & TTL Indexes│       │ Rate Limits, │       │ BAAI/bge-small-en-  │
+  └──────────────┘       │ Mutex Locks  │       │ v1.5 + SQLite Store │
+                         └──────────────┘       └─────────────────────┘
 
-External integration adapters connect the application core to:
-SSO, alumni records, verification object storage, Google Calendar,
-Outlook, video conferencing, email/SMS, institutional placement records,
-and optional LinkedIn.
+         Side-Channel / Realtime & Observability Integrations:
+         • Pusher Channels (private-chat-*, private-support-*, private-admin-ops)
+         • Cloudinary (verification docs & chat attachments)
+         • Resend (OTPs, Admin 2FA codes, notifications, alert emails)
+         • Grafana Cloud Loki (non-blocking log forwarding)
 ```
 
-Under Track J — Path J1, the Next.js full-stack application and its
-application core run on the Node.js runtime. MongoDB with Mongoose is the
-durable persistence boundary.
-
-The architecture is one logical application with separately scalable
-worker capability rather than independent domain microservices. When M9
-messaging is enabled, a separately deployable realtime runtime may be
-added without changing the M9 domain boundary.
+Under Track J — Path J1, the Next.js full-stack application owns web UI rendering, `src/proxy.ts` routing isolation, Route Handlers, and Server Actions. MongoDB Atlas (via Mongoose) is the authoritative persistence boundary, while `backend/` runs a separately deployable FastAPI service on Render (`render.yaml`) serving BGE semantic embeddings. Pusher replaces an app-hosted Socket.IO server, and scheduled jobs/BullMQ workers from the initial draft are not deployed.
 
 ------------------------------------------------------------------------
 
@@ -574,137 +530,43 @@ Result / Notification
 
 ------------------------------------------------------------------------
 
-# 9. Background Processing Architecture
+# 9. Asynchronous & Lifecycle Processing Pattern
 
-P11 has several operations that should not execute as long-running
-interactive requests.
+The live Next.js + FastAPI deployment does **not** run BullMQ queues or standalone worker processes (`section 23` ADR-04 / ADR-08 note the baseline queue model vs current lightweight runtime):
 
-## 9.1 Job Categories
-
-### Scheduled jobs
-
--   request expiry;
--   weekly engagement assessment;
--   scheduled reminders;
--   recurring maintenance.
-
-### Event-triggered background jobs
-
--   notification delivery;
--   external calendar synchronization where asynchronous processing is
-    appropriate;
--   report generation;
--   analytics preparation.
-
-------------------------------------------------------------------------
-
-## 9.2 Queue Isolation
-
-Logical job categories should be separated so that high-volume
-notification work cannot starve engagement or expiry processing.
-
-Example:
-
-``` text
-BullMQ
-├── request-expiry
-├── engagement
-├── notifications
-├── calendar
-└── reporting
-```
-
-The exact queue names remain an implementation detail and may be refined
-without changing the architecture.
-
-------------------------------------------------------------------------
-
-## 9.3 Scheduled Processing
-
-Scheduled work shall use BullMQ repeatable jobs.
-
-It shall not depend on:
-
--   in-process timers;
--   application startup;
--   page requests;
--   cron running inside the web process.
-
-This follows the CES scheduling rule.
+- **MongoDB TTL Auto-Expiry Indexes:** Automatic background cleanup is delegated to MongoDB TTL indexes for `AuthRefreshToken.expiresAt`, `AuthRateLimit.resetAt`, `AuthEmailOtp.expiresAt`, `JobPost.expiresAt` (`expires: 0`), `ApiLatencyMetric.createdAt` (`7d`), `SystemLog.createdAt` (`30d`), and `EmailDispatchLog.createdAt` (`90d`).
+- **Non-Blocking Log Forwarding:** [`writeSystemLog()`](../src/lib/models/SystemLog.ts) forwards logs to Grafana Cloud Loki using Next.js `after()` on serverless deployments or a bounded 2-second memory batch timer on long-lived Node hosts.
+- **Lazy Termination Purge:** [`evaluateUserTerminationOnLogin()`](../src/lib/utils/account-termination.ts), `verifySessionUser()`, and [`getGovernanceDirectoryData()`](../src/actions/governance.ts) lazily purge users whose 7-day `terminationScheduledFor` deadline has elapsed on access or login.
+- **Reserved / Unimplemented Baseline Work:** `OutboxEvent` (`outbox_events`) is defined in `src/lib/models/Analytics.ts`, and automated 14-day `MentorshipRequest` expiry sweeps + unattended cron nudges are deferred without an active worker/cron runner (officers trigger inactivity nudges on demand from `/officer`).
 
 ------------------------------------------------------------------------
 
 # 10. Matching and Recommendation Architecture
 
-## 10.1 Architectural Responsibility
+## 10.1 Hybrid Semantic + Rule-Based Responsibility
 
-Matching belongs inside the application/domain layer rather than in the
-frontend or a separate microservice.
+Mentor matching operates through a 4-stage TypeScript orchestrator (`src/lib/recommendation/`) backed by an external Python FastAPI BGE embedding service (`backend/`):
 
 ``` text
-Student Career Context
+Student Career Profile + Goal Request
         +
-Mentor Professional Context
-        +
-Capacity / Availability
+Verified Mentor Profiles (Privacy-Masked) + Capacity/Availability Filters
         ↓
-   Matching Service
+  Python FastAPI ML Backend (POST /api/mentors/search, BAAI/bge-small-en-v1.5)
+        ↓  (Fallback to local keyword/TF scoring on circuit-open / 2500ms timeout)
+  TypeScript 9-Factor Hybrid Scorer (src/lib/recommendation/scorer.ts)
         ↓
- Ranked Candidate Set
-        +
- Explanation
+  Ranked Candidate Set + Rationale Explanations + RecommendationSnapshot
 ```
 
 ------------------------------------------------------------------------
 
-## 10.2 Matching Flow
+## 10.2 Matching Flow & 9-Factor Weights
 
-``` text
-Student requests recommendations
-        ↓
-Load permitted student career context
-        ↓
-Identify eligible mentor candidates
-        ↓
-Remove unavailable/full mentors
-        ↓
-Evaluate configured matching factors
-        ↓
-Rank candidates
-        ↓
-Generate explanation
-        ↓
-Return privacy-safe result
-```
-
-The P11 brief requires matching to be computed on demand with capacity
-filtering and each match to have an explanation.
-
-------------------------------------------------------------------------
-
-## 10.3 Explainability Boundary
-
-The matching service shall produce both:
-
-1.  ranking outcome;
-2.  explanation factors.
-
-The explanation must be generated from the same matching inputs that
-produced the ranking.
-
-This ensures the explanation cannot drift from the recommendation logic.
-
-------------------------------------------------------------------------
-
-## 10.4 Future AI Extension
-
-The architecture keeps matching behind an internal service boundary.
-
-This allows a future semantic/embedding-based matcher to replace or
-extend the initial deterministic approach without requiring a new public
-architecture.
-
-AI/ML remains optional for the initial release.
+1. **Candidate Filtering:** Filter to same-institution, `isVerified` alumni with active capacity (`activeMentees + pendingReservations < maxMentees`) and `acceptingRequests: true`.
+2. **Stage 1 Retrieval (Top Candidate Pool):** Query FastAPI `/api/mentors/search` (`retrievalCandidatePoolSize: 75`, `2500ms` timeout, `X-Alma-Internal-Secret`) or fall back cleanly on degraded ML state.
+3. **Stage 2 Hybrid Scoring (`DEFAULT_ENGINE_CONFIG`):** Evaluates 9 weighted dimensions — `semantic` (`0.45`), `skillCoverage` (`0.20`), `careerRelevance` (`0.10`), `interestAlignment` (`0.05`), `mentoringCapability` (`0.05`), `seniority` (`0.05`), `availability` (`0.05`), `reliability` (`0.025`), `rating` (`0.025`).
+4. **Persistence & Explainability:** Generates human-readable `reasons[]` from the scored dimensions and saves a `RecommendationSnapshot` (`recommendation_snapshots`) for auditability. See [`RECOMMENDATION_ENGINE.md`](./RECOMMENDATION_ENGINE.md).
 
 ------------------------------------------------------------------------
 
@@ -811,9 +673,9 @@ Scheduling collisions can occur when two requests attempt to book overlapping in
 
 ### 2. 15-Minute Privacy Meeting Link Gating
 To prevent early unsolicited contact or out-of-band communication:
-- Meeting video call URLs (`location` / `meetingLink`) are automatically generated with secure room identifiers (`https://meet.alma.edu/session/...`).
+- Validated session scheduling (`POST /api/sessions`, `src/lib/session-service.ts`) strictly enforces `ALLOWED_MEETING_HOSTS` (`meet.google.com`, `zoom.us`, `meet.jit.si`, `8x8.vc`) via `validateMeetingLink()`. *(Note: Legacy mentor modal `ScheduleSessionModal` and `src/actions/mentorship.ts` still auto-generate a `https://meet.alma.edu/session/...` placeholder when booking via the `Session` action path.)*
 - Mentors can view and edit the meeting link at all times.
-- For students, the backend API redacts the link (`meetingLink: null`) and injects a privacy notice (`linkNotice: "Link available 15 minutes before the session."`) until the current wall-clock time is within 15 minutes of `startTime`.
+- For students, `serializeSession()` redacts `meetingLink: null` and injects a notice (`linkNotice`) until 15 minutes before `startTime`.
 - Direct personal phone numbers and emails are never returned in session payloads.
 
 ------------------------------------------------------------------------
@@ -823,18 +685,19 @@ To prevent early unsolicited contact or out-of-band communication:
 ## 12.1 Authentication Flow
 
 ``` text
-Email/password
+Email/password (+ Email OTP via Resend)
  ↓
-Verified account (email OTP)
+Account status checks (not deleted, not suspended, 7-day termination check)
  ↓
-Application identity established
+Role resolved (student | mentor | officer | administrator)
  ↓
-Role resolved
+[If administrator] → Mandatory Admin 2FA (otplib TOTP or Resend Email OTP, 5-min challenge cookie)
+[If officer w/ mustChangePassword] → Forced password rotation gate
  ↓
-Short-lived JWT + rotating refresh cookie
+7-day JWT access_token + 30-day rotating refresh_token cookie
 ```
 
-Administrative users additionally satisfy the required MFA policy.
+All four portals enforce strict isolation in [`src/proxy.ts`](../src/proxy.ts) (`redirectToLoginWithCleanCookies` on invalid tokens or cross-role navigation) plus live MongoDB verification in App Router layouts (`verifySessionUser()`).
 
 ------------------------------------------------------------------------
 
@@ -942,294 +805,108 @@ are absent.
 
 ## 14.1 Adapter Pattern
 
-External services shall be isolated behind integration interfaces.
+External services are isolated behind TypeScript library adapters in `src/lib/`:
 
 ``` text
-                    Application Core
-                           │
-             ┌─────────────┼──────────────┐
-             ▼             ▼              ▼
-      Alumni Records    Calendar       Notification /
-         Adapter        Adapter       Realtime Boundary
-             │             │              │
-             ▼             ▼              ▼
-       External ERP    Google/Outlook   Email/SMS or Socket.IO
+                         Application Core (src/lib/ & src/actions/)
+                                       │
+       ┌───────────────┬───────────────┼───────────────┬───────────────┐
+       ▼               ▼               ▼               ▼               ▼
+   Cloudinary        Resend         Pusher         FastAPI ML    Grafana Loki
+ (cloudinary.ts)   (email.ts)  (pusher-server.ts) (embedding.ts) (loki-logger.ts)
 ```
 
-The domain layer should not contain provider-specific logic. Placement
-outcomes use a separate institution-approved adapter and do not become
-part of the alumni-records or mentoring-domain adapter.
-
-------------------------------------------------------------------------
-
-## 14.2 Alumni Verification Integration
-
-``` text
-Verification Service
-       ↓
-Alumni Record Adapter
-       ↓
-Institutional Source
-       ↓
-Verification Result
-       ↓
-Verification Domain Logic
-```
-
-A temporary external-system failure must never be interpreted as a
-successful verification.
-
-------------------------------------------------------------------------
-
-## 14.3 Verification Document Storage
-
-P11 verification includes an administrative document-review workflow.
-The architecture shall isolate document binaries in object storage while
-the verification module owns their review state and references.
-
-``` text
-Verification document
-        ↓
-Object-storage adapter
-        ↓
-Object storage
-        ↓
-Pre-signed access
-        ↓
-Verification module
-        ↓
-Administrative review
-```
-
-The exact object-storage provider and policy values are deployment and
-security configuration decisions. The required validation, malware
-scanning, storage boundary, and signed-access controls are governed by the
-SRS and must remain within this architectural boundary.
-
-------------------------------------------------------------------------
-
-## 14.4 Calendar Integration
-
-Calendar integration is isolated so that:
-
--   Google Calendar;
--   Microsoft Outlook
-
-can be supported without embedding provider-specific logic into the
-scheduling domain.
-
-The P11 brief requires both calendar options for Track J.
-
-Google Calendar and Microsoft Outlook authorization shall use OAuth
-through their respective integration adapters. Provider tokens remain
-within the integration boundary and are not exposed to the domain or
-client layers.
-
-------------------------------------------------------------------------
-
-## 14.5 Optional Integrations
-
-LinkedIn remains an optional profile-prefill integration.
-
-Its absence shall not block:
-
--   alumni verification;
--   mentor discovery;
--   matching;
--   mentorship;
--   sessions.
-
-------------------------------------------------------------------------
-
-## 14.6 Placement-Outcome Integration
-
-Placement outcomes are obtained through an institution-approved source or
-adapter. They are kept outside the mentoring domain's source-of-truth
-logic and are only made available to the authorized analytics boundary.
-
-The adapter shall distinguish unavailable source data from an actual
-zero-outcome result. Placement data must remain institution-scoped and
-must not be exposed directly to students or mentors.
+- **Document & Attachment Storage (`src/lib/cloudinary.ts`):** Handles alumni verification proofs (`institutional_id_proof`, `additional_document`, `live_face_capture`) and 1-on-1 chat attachments (`10MB` limit), with `purgeCloudinaryAsset()` and bounded data-URI fallback when Cloudinary is offline.
+- **Email & 2FA Delivery (`src/lib/email.ts`):** Sends Resend HTML emails for registration OTPs, Admin 2FA codes (`admin-2fa`), officer invitations, 7-day termination notices, referral notifications, and `SystemAlert` warnings, logging delivery status to `EmailDispatchLog` (`90d` TTL).
+- **ML Embedding Adapter (`src/lib/recommendation/embedding.ts`, `sync.ts`):** Communicates with the Render-hosted Python FastAPI BGE service (`X-Alma-Internal-Secret`, `2500ms` search / `5000ms` sync timeout, `20s` circuit breaker).
+- **Deferred Baseline Integrations:** Google/Microsoft Calendar OAuth sync, University OIDC SSO, external ERP/placement feeds, SMS notifications, and LinkedIn profile prefill remain deferred outside the active runtime.
 
 ------------------------------------------------------------------------
 
 # 15. Notification and Messaging Architecture
 
-## 15.1 Notification Architecture
+## 15.1 Notification Pattern
 
-Business event:
-
-``` text
-Domain Event
-     ↓
-Notification Orchestrator
-     ↓
-Notification Job
-     ↓
-BullMQ
-     ↓
-Worker
-     ├── Email
-     ├── SMS
-     └── In-App
-```
-
-The notification mechanism shall not own the underlying business state.
-
-Business events that require asynchronous processing shall first be
-recorded in a durable outbox as part of the same transaction as the
-business change. An outbox dispatcher shall publish pending events to
-BullMQ and mark them as dispatched only after successful enqueueing.
-Retries shall be idempotent so a notification cannot create a duplicate
-business outcome.
+Transactional emails and real-time notifications are triggered directly inside Server Actions and Route Handlers (`src/actions/`, `src/lib/email.ts`, `src/lib/admin-alerts.ts`, `src/lib/pusher-server.ts`). `OutboxEvent` (`outbox_events`) is preserved in MongoDB as a schema contract, while the active deployment does not run an outbox relay worker or BullMQ notification queue.
 
 ------------------------------------------------------------------------
 
-## 15.2 Messaging Architecture
+## 15.2 Messaging, Broadcasts & Support Architecture
 
-For M9 in-platform messaging:
+For M9 in-platform messaging and Admin-Officer support:
 
 ``` text
-Student / Mentor (Browser)
+Student / Mentor / Officer / Admin (Browser)
        │
-       ├── HTTP POST /api/v1/chat/send (JSON or Multipart Form)
+       ├── Server Actions (src/actions/chat.ts | src/actions/admin-support.ts)
        │         │
-       │         ├── Authorize: User is student/mentor in active Mentorship
-       │         ├── Upload: File attachment to Cloudinary (signed, max 10MB)
-       │         ├── Persist: Message written to MongoDB with reverse-chronological index
-       │         │
-       │         ▼
-       │   Pusher Server SDK (Event: new-message)
+       │         ├── Authorize: Active bilateral Mentorship OR SupportTicket participant
+       │         ├── Upload: Chat attachment to Cloudinary (server-signed, max 10MB)
+       │         ├── Persist: Write Message / SupportMessage to MongoDB
        │         │
        │         ▼
-       └── Pusher WebSocket Gateway
+       │   Pusher Server SDK (new-message / support events)
+       │         │
+       │         ▼
+       └── Pusher Channels Gateway (authenticated via POST /api/pusher/auth)
                  │
                  ▼
-       Authenticated Peer Browser (private-mentorship-{mentorshipId})
+       Subscribed Peers:
+         • private-chat-{mentorshipId}
+         • private-support-{ticketId}
+         • private-admin-ops
+         • mentor-broadcast-{mentorId} (cohort broadcasts & polls)
 ```
 
-The messaging layer enforces strict relationship authorization:
-1. Messages can only be read or dispatched between users who are mutual participants in an `active` mentorship.
-2. Direct personal email, phone numbers, and physical coordinates are never included in message payloads.
-3. If WebSocket connection is degraded, the client seamlessly falls back to periodic HTTP polling.
+Binary file downloads proxy through `GET /api/v1/chat/download` with authenticated access checks. Direct personal emails and phone numbers are never exposed inside student-facing chat payloads.
 
 ------------------------------------------------------------------------
 
 ## 15.3 Cloudinary Rich Attachment Pipeline
 
-When file attachments (PDFs, resumes, source code, screenshots) are shared:
-1. Client submits standard `multipart/form-data` payload containing file stream and `mentorshipId`.
-2. Server validates MIME-types against whitelist (`application/pdf`, `image/*`, `text/plain`, `application/zip`) and enforces a 10MB threshold.
-3. Server streams buffer to Cloudinary through authenticated API SDK and captures permanent secure HTTPS URL (`fileUrl`), file name, MIME type, and byte length.
-4. Payload is stored in `Message` document and broadcast via Pusher event `new-message`.
+When file attachments (PDFs, resumes, images, spreadsheets, text, archives) are shared in mentorship chat:
+1. Client invokes `uploadChatAttachmentAction(mentorshipId, formData)` (`src/actions/chat.ts`).
+2. Server verifies active `Mentorship` participation, validates extension/MIME and the 10MB limit, and streams the buffer to Cloudinary (`cloudinary.ts`).
+3. Metadata (`fileUrl`, `fileName`, `fileType`, `fileSize`) is saved on `Message` and broadcast via Pusher event `new-message`. Downloads use authenticated `/api/v1/chat/download`.
 
 ------------------------------------------------------------------------
 
 # 16. Caching, Rate Limiting, and State
 
-## 16.1 Redis Responsibilities
+## 16.1 Upstash Redis Responsibilities
 
-Redis shall be used for:
+Upstash Redis (`src/lib/redis.ts`, `1200ms` default `REDIS_NETWORK_TIMEOUT_MS`, `2`-failure / `300s` circuit breaker) manages:
 
--   request throttling state;
--   application caching where useful;
--   session/shared transient state where required;
--   BullMQ job coordination.
-
-The CES explicitly assigns Redis these responsibilities in Track J.
+-   ephemeral OTP storage (`otp:{purpose}:{email}`, default `600s` TTL);
+-   request rate limiting (`ratelimit:{key}`) backed by `AuthRateLimit` & in-memory fallback;
+-   read-through directory/analytics/dashboard caching (`mentors:base_directory:v2:${scope}`, `student:analytics:...`, `officer:dashboard:...`);
+-   per-mentor distributed mutex locks (`acquireMentorLock` / `releaseMentorLock`).
 
 ------------------------------------------------------------------------
 
 ## 16.2 What Redis Does Not Own
 
-Redis shall not become the authoritative store for core mentoring
-records.
-
-Core business records remain authoritative in MongoDB.
-
-------------------------------------------------------------------------
-
-## 16.3 Cache Strategy
-
-Cache only data that can tolerate temporary staleness.
-
-Examples of suitable candidates:
-
--   non-sensitive mentor discovery metadata;
--   relatively stable taxonomy data;
--   aggregate dashboard values with explicit freshness expectations.
-
-Capacity and request eligibility shall not depend on stale cache state.
-
-## 16.4 Redis Failure Semantics
-
-If Redis is unavailable, operations that require request throttling,
-distributed coordination, session state, or queue submission shall fail
-closed or report temporary unavailability. The system shall not silently
-allow an unthrottled request or report a queued job as accepted.
-
-Non-critical cached reads may bypass Redis and read from the authoritative
-source when safe. Core business records remain durable in MongoDB.
+Redis is never the authoritative store for core mentoring records; MongoDB remains durable source of truth. If Upstash Redis is unavailable or trips its circuit breaker, `src/lib/redis.ts` falls back gracefully to in-memory maps (`memoryStore`, `memoryRateLimits`, `memoryLocks`) and MongoDB `AuthRateLimit`/`AuthEmailOtp` rather than hanging serverless requests.
 
 ------------------------------------------------------------------------
 
 # 17. Observability and Operational Architecture
 
-The capabilities in this section are operational requirements. Specific
-logging, error-monitoring, and probe tools may be replaced without
-changing the domain architecture.
+## 17.1 Structured Logging & Grafana Cloud Loki
 
-## 17.1 Logging
+-   **Primary Durable Store:** [`writeSystemLog()`](../src/lib/models/SystemLog.ts) writes structured events to MongoDB `system_logs` (`30d` TTL), visible in `/admin/logs` with JSON/CSV export.
+-   **Stdout & Loki Forwarding:** [`src/lib/loki-logger.ts`](../src/lib/loki-logger.ts) redacts credentials (`sanitizeStructuredLogPayload`), emits synchronous JSON to stdout/stderr, and forwards batches asynchronously to Grafana Cloud Loki (via Next.js `after()` on Vercel or a 2-second memory batch timer on Node).
 
-The system shall use structured JSON logging. Pino is a CES-aligned
-implementation option.
+## 17.2 Exception Capture & Auth Event Auditing
 
-Logs shall contain useful operational context while excluding prohibited
-personal information.
+-   **Route Exceptions:** [`src/instrumentation.ts`](../src/instrumentation.ts) (`onRequestError`) and [`src/lib/api-error-logging.ts`](../src/lib/api-error-logging.ts) record unhandled Route Handler `500` errors (`API_UNEXPECTED_EXCEPTION`) to `system_logs`.
+-   **Auth Telemetry:** [`src/lib/auth-event-logger.ts`](../src/lib/auth-event-logger.ts) logs login, logout, OTP, 2FA, and token-rejection events (`category: "auth"`).
 
-------------------------------------------------------------------------
+## 17.3 Health Probes & Latency Benchmarks
 
-## 17.2 Error Monitoring
-
-The deployment shall provide application error monitoring for exceptions
-and relevant operational failures. Sentry is the current implementation
-option.
-
-Sensitive personal data shall not be attached to error events.
-
-------------------------------------------------------------------------
-
-## 17.3 Health Endpoints
-
-The runtime shall expose health and readiness probes. The current route
-names are:
-
-``` text
-/health
-/ready
-```
-
-with separate meanings:
-
-**health:** process is alive.
-
-**ready:** required dependencies are available sufficiently for the
-instance to serve traffic.
-
-------------------------------------------------------------------------
-
-## 17.4 Monitoring
-
-Operational monitoring shall cover:
-
--   application availability;
--   request latency;
--   error rate;
--   worker failures;
--   queue depth;
--   failed external integrations;
--   database health;
--   Redis health.
+-   **Admin Health API (`GET /api/admin/health` & `/admin/health`):** Restricted to `isAdminRole`; runs parallel probes for MongoDB Atlas, Upstash Redis, FastAPI BGE ML service, Resend, Cloudinary, Pusher, and Grafana Loki (`/ready`).
+-   **ML Health API (`GET /api/health` on `backend/`):** Reports FastAPI process and `BAAI/bge-small-en-v1.5` model readiness (`render.yaml`).
+-   **Latency & Load Tests:** [`src/lib/latency.ts`](../src/lib/latency.ts) (`withRouteLatency`) records passive route timings to `api_latency_metrics` (`7d` TTL), paired with `scripts/loadtest.mjs` (`load_test_runs`) surfaced in `/admin/security`.
 
 ------------------------------------------------------------------------
 
@@ -1449,105 +1126,36 @@ discovery workload.
 
 # 21. Deployment Architecture
 
-## 21.1 Environments
-
-The project shall maintain:
+## 21.1 Production Logical Topology
 
 ``` text
-Local
-  ↓
-CI
-  ↓
-Staging
-  ↓
-Production
-```
-
-Staging shall be used for milestone demonstrations and integration
-validation.
-
-------------------------------------------------------------------------
-
-## 21.2 Production Logical Topology
-
-``` text
-                  Users
-                    │
-                    ▼
-               Edge / CDN
-                    │
-                    ▼
-          Next.js Web/API Runtime
-          App Router + Route Handlers
-          Server Actions + UI
-                    │
-          ┌─────────┼─────────┐
-          ▼         ▼         ▼
-      MongoDB     Redis    External
-       Atlas                 Adapters
-                    │
-                    ▼
-              BullMQ Queues
-                    │
-                    ▼
-              Worker Runtime
-
-        Optional when M9 messaging is enabled:
-                    │
-                    ▼
-          Socket.IO Realtime Runtime
-                    │
-                    ▼
-              Redis coordination
+                  Users (Student / Mentor / Officer / Admin)
+                                    │
+                                    ▼
+                     Vercel Edge + Next.js 16.3.4 App
+                   (src/proxy.ts + App Router + API Routes)
+                                    │
+          ┌─────────────────────────┼─────────────────────────┐
+          ▼                         ▼                         ▼
+    MongoDB Atlas             Upstash Redis         Render Python ML Service
+  (Authoritative DB)       (REST Cache/Locks)        (backend/ FastAPI + BGE +
+                                                     SQLite alma_profiles.db)
+          │
+          └── Side-Channel SaaS: Pusher Channels · Cloudinary · Resend · Grafana Cloud Loki
 ```
 
 ------------------------------------------------------------------------
 
-## 21.3 Hosting Direction
+## 21.2 Hosting & Local Runtime
 
-The production deployment is structured as:
+-   **Frontend & Primary Backend:** Next.js 16.3.4 Full-Stack deployed on **Vercel** (`vercel.json` with `scripts/vercel-ignore-build.sh` skipping Next builds on `backend/`-only commits).
+-   **ML Recommendation Service:** Separately deployed Python FastAPI service (`backend/`) on **Render** (`render.yaml`, Python `3.11.11`, pre-downloading `BAAI/bge-small-en-v1.5` at build time, health probe `GET /api/health`).
+-   **Local Development:** `pnpm dev` launches Next.js (`dev:next`) and FastAPI Uvicorn (`dev:ml`) concurrently without requiring Docker Compose. Managed **MongoDB Atlas** / local MongoDB, **Upstash Redis**, **Pusher**, **Cloudinary**, **Resend**, and **Grafana Loki** provide SaaS dependencies.
+-   **CI Note:** Standalone GitHub Actions CI (`ci.yml`) is not currently active in this repository; verification runs locally via `pnpm test` (`tsx --test tests/*.test.ts`), `backend` `pytest`, and `pnpm lint` / `pnpm build`.
 
--   one Next.js full-stack application runtime on Node.js for the App
-    Router, Server Components, Route Handlers, and Server Actions;
--   a separately scalable worker runtime for BullMQ jobs;
--   a separately deployable Socket.IO runtime when M9 messaging is
-    enabled;
--   MongoDB Atlas as the durable data store;
--   managed Redis for queues, throttling, and transient coordination;
--   an edge/CDN layer for static assets and traffic routing;
--   GitHub Actions for CI/CD.
+## 21.3 Availability, Backup, and Recovery
 
-The hosting provider may be selected from the CES-supported deployment
-options, but it must support the Path J1 full-stack boundary. Route
-Handlers and Server Actions remain owned by the Next.js application;
-workers and the optional Socket.IO runtime are separate deployable
-capabilities with explicit ownership.
-
-------------------------------------------------------------------------
-
-## 21.4 Containers
-
-Docker builds shall use multi-stage builds.
-
-Local development shall use Docker Compose so the required application
-stack can be brought up with one command.
-
-This follows the CES container requirement.
-
-## 21.5 Availability, Backup, and Recovery
-
-Production web instances shall run behind the edge/load-balancing layer
-so an unhealthy instance can be removed from service. Worker instances
-shall be independently restartable and scalable.
-
-MongoDB backups shall be enabled for the production deployment and a
-restore procedure shall be tested and documented. Redis is not the
-authoritative store for core business records and may be rebuilt from
-durable state; queued work shall be retried according to the job policy.
-
-Health and readiness checks shall be used to prevent traffic from being
-routed to an instance that cannot reach the dependencies required for its
-assigned responsibilities.
+MongoDB Atlas backups protect authoritative business state; Upstash Redis caches and SQLite BGE embeddings in `backend/data/alma_profiles.db` are disposable/re-syncable via `/api/mentors/reembed`. Wait-bounded external timeouts (`1200ms` Redis, `2500ms` ML search, `1200ms` logout revocation) and circuit breakers prevent external slowdowns from cascading into portal outages.
 
 ------------------------------------------------------------------------
 
@@ -1592,135 +1200,51 @@ Secrets shall:
 
 ------------------------------------------------------------------------
 
-# 23. Architecture Decision Records
+## ADR-04 --- Upstash Redis Over REST + Circuit-Breaker Fallback
 
-The following ADRs form the initial architectural decision set.
-
-## ADR-01 --- Track and Delivery Path
-
-**Decision:** Track J — Path J1 (Next.js Full-Stack).
-
-**Reason:** Provides a Next.js full-stack architecture aligned with the
-team's stated direction and the CES-supported path.
-
-**Consequence:** The App Router, Route Handlers, and Server Actions own
-the web and server-side application boundary on the Node.js runtime.
+**Decision:** Upstash Serverless Redis (`@upstash/redis`) over HTTP/REST for ephemeral OTPs, rate limiting, read caches, and per-mentor mutex locks, with bounded `1200ms` timeouts and in-memory/Mongo fallbacks (`src/lib/redis.ts`). *(BullMQ job queues from the initial baseline are not deployed.)*
 
 ------------------------------------------------------------------------
 
-## ADR-02 --- Modular Monolith
+## ADR-05 --- Pusher Channels for Realtime Messaging & Support
 
-**Decision:** Use a modular monolith.
+**Decision:** Managed Pusher Channels (`pusher` / `pusher-js`) authenticated via `POST /api/pusher/auth`, replacing an app-hosted Socket.IO server (`private-chat-{mentorshipId}`, `private-support-{ticketId}`, `private-admin-ops`, `mentor-broadcast-{mentorId}`).
 
-**Reason:** P11 is a Medium project; CES requires modularity while
-discouraging unnecessary microservices.
-
-**Consequence:** Modules must have strong internal boundaries and
-service interfaces.
-
-------------------------------------------------------------------------
-
-## ADR-03 --- MongoDB + Mongoose
-
-**Decision:** MongoDB 7+ with Mongoose.
-
-**Reason:** Matches Track J and supports the required document-oriented
-application model.
-
-**Consequence:** Concurrency-sensitive operations must be deliberately
-implemented using MongoDB atomic/conditional operations.
-
-------------------------------------------------------------------------
-
-## ADR-04 --- Redis + BullMQ
-
-**Decision:** Redis for cache/rate-limit/shared transient state and
-BullMQ for asynchronous/scheduled jobs.
-
-**Reason:** Required by Track J CES and necessary for request throttling
-and durable background processing.
-
-------------------------------------------------------------------------
-
-## ADR-05 --- Socket.IO Messaging
-
-**Decision:** Socket.IO for enabled in-platform messaging.
-
-**Reason:** Explicitly identified for P11 Track J.
-
-**Consequence:** If realtime traffic requires independent scaling, the
-realtime runtime may be separated without changing the M9 domain
-boundary.
+**Consequence:** Serverless Next.js routes on Vercel remain stateless while supporting real-time 1-on-1 chat, polls, and admin-officer support threads.
 
 ------------------------------------------------------------------------
 
 ## ADR-06 --- Centralized Privacy Filtering
 
-**Decision:** Mentor contact privacy is enforced through a centralized
-server-side output boundary.
+**Decision:** Mentor contact privacy is enforced through centralized server-side projection/serialization boundaries (`src/lib/dal.ts`, `/api/v1/mentors/discovery`, `/profile/[id]`, `serializeSession()`, and ML profile sync formatters).
 
-**Reason:** P11 requires alumni email/phone to never reach students.
-
-**Consequence:** Privacy protection is not duplicated across individual
-pages.
+**Reason:** P11 requires alumni email/phone to never leak to students.
 
 ------------------------------------------------------------------------
 
 ## ADR-07 --- Atomic Capacity Enforcement
 
-**Decision:** Mentor acceptance uses an atomic capacity-safe database
-operation.
+**Decision:** Mentor acceptance acquires an Upstash Redis distributed lock (`acquireMentorLock`) paired with MongoDB transactional/conditional `activeMentees < maxMentees` guards before creating an active `Mentorship`.
 
-**Reason:** P11 explicitly requires capacity protection under concurrent
-acceptance.
-
-**Consequence:** A simple read-then-write count check is prohibited for
-the acceptance path.
+**Consequence:** Concurrent acceptance requests cannot push a mentor above `maxMentees` (Invariant 1).
 
 ------------------------------------------------------------------------
 
-## ADR-08 --- Durable Outbox for Asynchronous Events
+## ADR-08 --- Reserved Outbox Schema & Lightweight Lifecycle Cleanup
 
-**Decision:** Persist asynchronous domain events in a durable outbox
-before dispatching them to BullMQ.
-
-**Reason:** A committed business change must not lose its notification,
-analytics, calendar, or reporting work if queue submission temporarily
-fails.
-
-**Consequence:** Outbox dispatch and downstream job processing must be
-idempotent and observable.
+**Decision:** Retain `OutboxEvent` in MongoDB while relying on MongoDB TTL indexes, Next.js `after()` Loki log forwarding, and lazy login/directory 7-day termination purges instead of running a BullMQ worker process.
 
 ------------------------------------------------------------------------
 
-## ADR-09 --- Path J1 Hosting Runtime
+## ADR-09 --- Split Serverless Next.js + Render Python FastAPI ML Service
 
-**Decision:** Track J — Path J1 (Next.js Full-Stack) is deployed as one
-Next.js application serving the web and server runtime, with separately
-scalable workers and an optional realtime runtime for enabled M9
-messaging.
-
-**Reason:** Path J1 requires the App Router, Route Handlers, and Server
-Actions to own the web and server-side application boundary.
-
-**Consequence:** Web, Route Handlers, and Server Actions remain within the
-selected Next.js full-stack boundary; workers and the optional realtime
-runtime are separate deployable capabilities.
+**Decision:** Deploy the Next.js 16.3.4 full-stack app to Vercel (`vercel.json`) and the BGE semantic recommendation engine (`backend/`) to Render (`render.yaml`) behind `X-Alma-Internal-Secret` with a local fallback scorer.
 
 ------------------------------------------------------------------------
 
-## ADR-10 --- Persistent Institution-Scoped Programme Configuration
+## ADR-10 --- Strict 4-Portal Edge & Layout Isolation + Mandatory Admin 2FA
 
-**Decision:** Persist administrator-managed matching, request, and
-engagement policies as versioned institution-scoped configuration in
-MongoDB, with optional Redis caching.
-
-**Reason:** Runtime administrator updates must survive process restarts,
-apply to the correct institution, and remain auditable.
-
-**Consequence:** Environment variables provide deployment defaults and
-secrets only; policy changes use the configuration service and invalidate
-any cached effective policy.
+**Decision:** Enforce four mutually isolated portals (`/student/*`, `/mentor/*`, `/officer/*`, `/admin/*`) via `src/proxy.ts` (`redirectToLoginWithCleanCookies` on mismatch) + live MongoDB layout checks (`verifySessionUser()`, `getOfficerContext()`, `getAdminContext()`), with mandatory `otplib` TOTP / Resend OTP 2FA for Administrators.
 
 ------------------------------------------------------------------------
 
@@ -1728,108 +1252,44 @@ any cached effective policy.
 
 | Architecture Concern | SRS Requirement Area | Architectural Response |
 | --- | --- | --- |
-| Verified mentor | FR-M1 / INV-01 | Verification module and server-side eligibility |
-| Mentor capacity | FR-M2 / INV-02 | Capacity module, atomic capacity-safe operation, and idempotent acceptance |
-| Request throttling | FR-M5 / INV-03 | Redis-backed throttling and request service |
-| Request expiry | FR-M5 / INV-04 | BullMQ scheduled processing |
-| Relationship validity | FR-M5 / INV-05 | Request/mentorship domain boundary |
-| Privacy | PRV-01--PRV-05 / INV-06 | Centralized privacy-aware output boundary |
-| Authorization | SEC-01--SEC-05 / INV-07 | Server-side RBAC with relationship and attribute checks |
-| Matching | FR-M4 | Dedicated matching module/service |
-| Scheduling | FR-M6 | Scheduling module and calendar adapters |
-| Goals/feedback | FR-M7 | Goals/Feedback module |
-| Engagement | FR-M8 | Engagement module and weekly background job |
-| Messaging | FR-M9 | Optional Messaging module and Socket.IO runtime |
-| Analytics | FR-M10 | Analytics module and background reporting where required |
-| Institution context | CES tenant-context requirement | Institution context preserved across services and data access |
-| Verification documents | FR-M1 / EXT-01 | Object-storage adapter with pre-signed access and M1 review workflow |
-| Programme configuration | FR-M4 / FR-M5 / FR-M8 | Versioned institution-scoped configuration in MongoDB with optional Redis cache |
-| Placement outcomes | FR-M10 / EXT-15--EXT-17 | Institution-approved placement adapter and role-aware analytics boundary |
-| Background work | CFR / NFR | BullMQ workers and durable outbox dispatch |
-| Cache/rate limiting | SEC / FR-M5 | Redis with fail-closed throttling semantics |
-| Scale | NFR-PERF | Horizontally scalable application and independent workers |
-| Accessibility | NFR-ACC | Next.js/React UI architecture and accessibility pipeline |
-| Deployment | CES | Explicit web/API, worker, and optional realtime runtimes |
-| Backup/recovery | NFR-BKP | Managed database backups and tested restore procedure |
+| Verified mentor | FR-M1 / INV-01 | `VerificationRequest` / `VerificationDocument` (`live_face_capture`), Officer review + audit log |
+| Mentor capacity | FR-M2 / INV-02 | `MentorCapacity`, Upstash Redis mutex + conditional MongoDB update |
+| Request throttling | FR-M5 / INV-03 | `MAX_PENDING_REQUESTS_PER_STUDENT` + rate limiting (`AuthRateLimit` / Redis) |
+| Request expiry | FR-M5 / INV-04 | Schema field/policy defined (`requestExpiryDays`); unattended cron sweep deferred |
+| Relationship validity | FR-M5 / INV-05 | `Mentorship` status & `requireAuthenticatedDbUser` checks |
+| Privacy | PRV-01--PRV-05 / INV-06 | Server-side projection stripping (`dal.ts`, `serializeSession` 15-min link gate) |
+| Authorization & Isolation | SEC-01--SEC-05 / INV-07 | 4-portal `src/proxy.ts` isolation + layout/action RBAC + Admin 2FA |
+| Matching | FR-M4 | 4-stage hybrid scorer (`src/lib/recommendation/`) + FastAPI `BAAI/bge-small-en-v1.5` |
+| Scheduling | FR-M6 | Dual `Session` + `MentorSession`/`MentorSessionSlot` 5-min unique guard; OAuth calendar deferred |
+| Goals & feedback | FR-M7 | `Goal` / `CareerGoal`, 3-ledger `Action`, `+20` pts, 24h post-session `Feedback` |
+| Engagement | FR-M8 | Officer inactivity detection (`14+` days) + `EngagementSnapshot` nudge cooldowns |
+| Messaging & broadcasts | FR-M9 | Server Actions + Cloudinary + Pusher `private-chat-*` & `Broadcast` embedded polls |
+| Governance & Appeals | FR-M11 | 7-day `pending_termination`, `/account-notice`, `Grievance`, `OfficerBroadcast` |
+| Job & Referral Board | FR-M12 | Verified mentor `JobPost` (TTL) & `JobReferralRequest` unique index pipeline |
+| Admin Ops & Telemetry | FR-M13 / NFR-OBS | `/admin/*`, `SystemLog` (30d), Grafana Loki, `/api/admin/health`, `api_latency_metrics` |
+| Scale | NFR-PERF | Vercel Next.js App Router + Upstash Redis caching + `scripts/loadtest.mjs` |
 
 ------------------------------------------------------------------------
 
 # Architecture Summary
 
-The resulting architecture is:
+The resulting production architecture pairs **Next.js 16.3.4 (App Router, `src/proxy.ts`, Route Handlers, Server Actions)** on Vercel with a **FastAPI BGE Semantic ML Service (`backend/`)** on Render:
 
 ``` text
-Track J
-   ↓
-Path J1 — Next.js Full-Stack
-   ↓
-Next.js App Router
-├── Server Components
-├── Client Components
-├── Route Handlers
-└── Server Actions
-   ↓
-Node.js runtime
-   ↓
-MongoDB + Mongoose
+          Students · Alumni Mentors · Officers · System Administrators
+                                       │
+                                       ▼
+                     Next.js 16.3.4 Full-Stack App (Vercel)
+            src/proxy.ts (4-Portal Isolation + Clean Cookie Redirects)
+        App Router Pages · Server Actions (src/actions/*) · /api/v1/* Routes
+                                       │
+          ┌────────────────────────────┼────────────────────────────┐
+          ▼                            ▼                            ▼
+    MongoDB Atlas                Upstash Redis           FastAPI ML Service (Render)
+ (18 Schema Files / 45       (Cache, Rate Limits,        (BAAI/bge-small-en-v1.5 +
+  Model Registrations)       OTPs & Mentor Mutex)         SQLite alma_profiles.db)
+
+          Side-Channel Services: Pusher · Cloudinary · Resend · Grafana Cloud Loki
 ```
 
-``` text
-                         ┌───────────────────────┐
-                         │       USERS           │
-                         │ Student / Mentor /    │
-                         │ Institutional Roles   │
-                         └───────────┬───────────┘
-                                     │
-                                     ▼
-                         ┌───────────────────────┐
-                         │ Next.js App Router    │
-                         │ Server Components     │
-                         │ Client Components     │
-                         │ Route Handlers        │
-                         │ Server Actions        │
-                         └───────────┬───────────┘
-                                     │
-                                     ▼
-                    ┌────────────────────────────────┐
-                    │       MODULAR MONOLITH         │
-                    │                                │
-                    │ M1 Verification & Profile      │
-                    │ M2 Capacity & Availability     │
-                    │ M3 Student Career Profile      │
-                    │ M4 Matching                    │
-                    │ M5 Requests                    │
-                    │ M6 Scheduling & Sessions       │
-                    │ M7 Goals & Feedback            │
-                    │ M8 Engagement                  │
-                    │ M9 Messaging                   │
-                    │ M10 Analytics                  │
-                    └──────────────┬─────────────────┘
-                                   │
-                ┌──────────────────┼──────────────────┐
-                │                  │                  │
-                ▼                  ▼                  ▼
-           MongoDB              Redis             External
-        Source of Truth      Cache / Limits       Adapters
-                │                  │                  │
-                │                  ▼                  ├── SSO
-                │              BullMQ                 ├── Alumni Records
-                │                  │                  ├── Calendars
-                │                  ▼                  ├── Video
-                │              Workers                ├── Email/SMS
-                │                                     ├── LinkedIn
-                │                                     └── Object Storage
-                │
-                ▼
-        Durable application state
-```
-
-This architecture keeps P11 as a **single logical modular product**,
-while giving the system separate scaling and processing paths for
-interactive requests and background jobs. When M9 messaging is enabled,
-the realtime runtime can scale independently. Durable outbox dispatch
-connects committed business changes to asynchronous work.
-
-The architecture directly addresses the two most important correctness
-properties in P11: **mentor capacity protection under concurrency** and
-**absolute protection of alumni contact information**.
+The system preserves its two non-negotiable invariants—**atomic mentor capacity protection under concurrency** and **strict server-boundary masking of alumni personal contact info**—while adding 4-portal isolation, mandatory Admin 2FA, institutional governance/grievances, an alumni job/referral board, and passive latency & Loki observability.

@@ -6,6 +6,7 @@ import { isStudentRole } from "@/lib/token-verify";
 import { matchMentors, type MentorProfileMatchInput } from "@/lib/utils/matching";
 import { MAX_MENTEES_PER_MENTOR } from "@/lib/config";
 import { withRouteLatency } from "@/lib/latency";
+import { logApiRequestException } from "@/lib/api-error-logging";
 
 export const runtime = "nodejs";
 
@@ -157,6 +158,7 @@ export const GET = withRouteLatency("/api/v1/mentors/discovery", "GET", async (r
       id: m.mentorId,
       mentorId: m.mentorId,
       name: m.name,
+      ...(m.avatarUrl ? { avatarUrl: m.avatarUrl } : {}),
       company: m.company || "Independent",
       jobTitle: m.jobTitle || "Mentor",
       industry: m.industry || "Technology",
@@ -175,13 +177,13 @@ export const GET = withRouteLatency("/api/v1/mentors/discovery", "GET", async (r
 
     return NextResponse.json({ mentors: responseMentors });
   } catch (error) {
+    await logApiRequestException(error, request, "/api/v1/mentors/discovery", "GET", isDatabaseUnavailableError(error) ? 503 : 500);
     if (isDatabaseUnavailableError(error)) {
       return NextResponse.json(
         { error: "Database service temporarily unavailable" },
         { status: 503 }
       );
     }
-    console.error("Discovery error:", error);
     return NextResponse.json(
       { error: "Internal server error during mentor discovery" },
       { status: 500 }

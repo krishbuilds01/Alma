@@ -6,19 +6,16 @@ import {
   X,
   Briefcase,
   ShieldCheck,
-  Sparkles,
   Send,
-  CheckCircle2,
+  Check,
   Clock,
   AlertCircle,
   Loader2,
   Building2,
   Calendar,
-  Award,
   ExternalLink,
   Layers,
   Compass,
-  Users,
   Lock,
   Mail,
 } from "lucide-react";
@@ -228,19 +225,19 @@ export function MentorPublicProfileModal({
       {/* Modal Dialog Container */}
       <div className="relative w-full max-w-4xl lg:max-w-5xl bg-background rounded-3xl border border-stone-200/90 shadow-2xl overflow-hidden my-auto z-10 flex flex-col max-h-[92vh]">
         {/* Top Header Bar */}
-        <div className="px-6 py-4 bg-white border-b border-stone-200/80 flex items-center justify-between shrink-0">
-          <div className="flex items-center gap-2.5 text-xs font-semibold text-stone-700">
-            <span className="w-6 h-6 rounded-lg bg-blue-50 border border-blue-200/60 flex items-center justify-center text-blue-600">
-              <Award className="w-3.5 h-3.5" />
+        <div className="px-6 py-4 bg-white border-b border-[#E6DDD0] flex items-center justify-between shrink-0">
+          <div className="min-w-0">
+            <span className="text-xs font-medium text-primary-700 block">
+              Verified institutional dossier
             </span>
-            <span className="font-heading text-stone-800">
-              Alumni Mentor Profile &bull; Verified Institutional Dossier
-            </span>
+            <h2 className="font-serif text-base font-medium text-deep">
+              Alumni Mentor Profile
+            </h2>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-xl text-stone-400 hover:text-stone-700 hover:bg-stone-100 transition-colors cursor-pointer"
+            className="p-1.5 rounded-xl text-muted hover:text-deep hover:bg-[#FAF6F0] transition-colors cursor-pointer"
             title="Close dialog (Esc)"
           >
             <X className="w-5 h-5" />
@@ -349,7 +346,7 @@ export function MentorPublicProfileModal({
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                     <div>
                       <div className="flex items-center gap-2.5 flex-wrap">
-                        <h2 className="text-xl sm:text-2xl font-bold font-heading text-stone-900 tracking-tight">
+                        <h2 className="text-xl sm:text-2xl font-semibold font-serif text-deep tracking-tight">
                           {displayName}
                         </h2>
                         {viewerMode === "officer" && officerMeta && !officerMeta.isVerified ? (
@@ -394,31 +391,30 @@ export function MentorPublicProfileModal({
                     <div className="flex items-center gap-2.5 self-start sm:self-center flex-wrap">
                       {/* Match Score Badge (Student Discovery Only) */}
                       {viewerMode !== "officer" && (
-                        <div className="px-3.5 py-2 rounded-xl bg-blue-50 border border-blue-200 flex items-center gap-1.5 text-blue-600 font-bold text-xs shadow-2xs">
-                          <Sparkles className="w-3.5 h-3.5" />
+                        <div className="px-3.5 py-2 rounded-xl bg-[#FAF4EC] border border-[#E6DDD0] flex items-center gap-1.5 text-deep font-semibold text-xs tabular-nums">
                           <span>
-                            Score: {Math.round(mentor.matchScore <= 1 ? mentor.matchScore * 100 : mentor.matchScore)}%
+                            Match {Math.round(mentor.matchScore <= 1 ? mentor.matchScore * 100 : mentor.matchScore)}%
                           </span>
                         </div>
                       )}
 
                       {/* Capacity Indicator */}
-                      <div className="px-3.5 py-2 rounded-xl bg-white border border-stone-200 flex items-center gap-2 text-xs font-medium text-stone-700 shadow-2xs">
+                      <div className="px-3.5 py-2 rounded-xl bg-white border border-[#E6DDD0] flex items-center gap-2 text-xs font-medium text-deep">
                         <span
-                          className={`w-2 h-2 rounded-full ${
+                          className={`w-2 h-2 rounded-[2px] ${
                             profile?.capacity?.acceptingRequests === false
                               ? "bg-rose-500"
                               : isAtCapacity
-                              ? "bg-stone-300"
-                              : "bg-emerald-500"
+                              ? "bg-[#D8CEC0]"
+                              : "bg-primary-600"
                           }`}
                         />
-                        <span>
+                        <span className="tabular-nums">
                           {profile?.capacity?.acceptingRequests === false
                             ? "Intake Stopped"
                             : isAtCapacity
                             ? "At Capacity"
-                            : `${remainingSpots} spot${
+                            : `${remainingSpots} seat${
                                 remainingSpots !== 1 ? "s" : ""
                               } open`}
                         </span>
@@ -432,20 +428,20 @@ export function MentorPublicProfileModal({
                   2. MATCH RATIONALE CALLOUT CARD (Student Discovery Only)
               ====================================================================== */}
               {viewerMode !== "officer" && (
-                <section className="bg-gradient-to-r from-blue-50/80 via-white to-blue-50/50 border border-blue-200/90 rounded-2xl p-4.5 sm:p-5 flex items-start gap-3.5 shadow-2xs">
-                  <div className="w-8 h-8 rounded-xl bg-blue-600 text-white flex items-center justify-center shrink-0 shadow-xs">
-                    <Sparkles className="w-4 h-4" />
+                <section className="bg-[#FAF4EC] border border-[#E6DDD0] rounded-2xl p-4.5 sm:p-5 flex items-start gap-3.5">
+                  <div className="w-8 h-8 rounded-xl bg-primary-600 text-white flex items-center justify-center shrink-0">
+                    <Compass className="w-4 h-4" />
                   </div>
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center justify-between gap-2 flex-wrap">
-                      <h3 className="text-xs font-bold uppercase tracking-wider text-blue-900">
+                      <h3 className="text-xs font-semibold text-deep">
                         Why this match was recommended
                       </h3>
-                      <span className="text-[11px] font-semibold text-blue-700 bg-blue-100/70 px-2 py-0.5 rounded-full">
-                        Hybrid Score: {Math.round(mentor.matchScore <= 1 ? mentor.matchScore * 100 : mentor.matchScore)}%
+                      <span className="text-[11px] font-semibold text-primary-700 bg-white border border-[#E6DDD0] px-2 py-0.5 rounded-md tabular-nums">
+                        Match Score: {Math.round(mentor.matchScore <= 1 ? mentor.matchScore * 100 : mentor.matchScore)}%
                       </span>
                     </div>
-                    <p className="text-xs sm:text-sm text-stone-700 font-normal mt-1 leading-relaxed">
+                    <p className="text-xs sm:text-sm text-body font-normal mt-1 leading-relaxed">
                       {mentor.matchRationale}
                     </p>
                   </div>
@@ -461,7 +457,7 @@ export function MentorPublicProfileModal({
                   {viewerMode === "officer" ? (
                     <section className="bg-white rounded-2xl border border-stone-200/90 p-5 sm:p-6 shadow-xs space-y-3">
                       <div className="flex items-center justify-between gap-3 flex-wrap">
-                        <h3 className="font-heading font-bold text-stone-900 text-sm sm:text-base flex items-center gap-2">
+                        <h3 className="font-serif font-semibold text-deep text-base flex items-center gap-2">
                           <ShieldCheck className="w-4 h-4 text-primary-600" />
                           <span>Officer Governance &amp; Capacity Overview</span>
                         </h3>
@@ -497,8 +493,8 @@ export function MentorPublicProfileModal({
                     <section className="bg-white rounded-2xl border border-stone-200/90 p-5 sm:p-6 shadow-xs">
                     <div className="flex items-start justify-between gap-3 mb-3">
                       <div>
-                        <h3 className="font-heading font-bold text-stone-900 text-sm sm:text-base flex items-center gap-1.5">
-                          <Send className="w-4 h-4 text-blue-600" />
+                        <h3 className="font-serif font-semibold text-deep text-base flex items-center gap-1.5">
+                          <Send className="w-4 h-4 text-primary-600" />
                           <span>Request Mentorship Intro</span>
                         </h3>
                         <p className="text-xs text-stone-500 mt-0.5 leading-relaxed font-normal">
@@ -506,52 +502,42 @@ export function MentorPublicProfileModal({
                         </p>
                       </div>
 
-                      <div className="shrink-0 text-[11px] font-medium text-stone-500 flex items-center gap-1.5 bg-stone-50 px-2.5 py-1 rounded-lg border border-stone-200/70">
-                        <span
-                          className={`w-2 h-2 rounded-full ${
-                            isAtCapacity ? "bg-stone-300" : "bg-emerald-500"
-                          }`}
-                        />
-                        <span>
-                          {isAtCapacity
-                            ? "At Capacity"
-                            : `${remainingSpots} spot${
-                                remainingSpots !== 1 ? "s" : ""
-                              } open`}
-                        </span>
+                      <div className="shrink-0 text-xs font-medium text-stone-600 bg-stone-50 px-2.5 py-1 rounded-md border border-stone-200/70 tabular-nums">
+                        {isAtCapacity
+                          ? "At capacity"
+                          : `${remainingSpots} spot${remainingSpots !== 1 ? "s" : ""} open`}
                       </div>
                     </div>
 
                     {isSent ? (
-                      <div className="p-4 bg-emerald-50 border border-emerald-200 rounded-xl text-center space-y-1.5 animate-in fade-in duration-200">
-                        <CheckCircle2 className="w-6 h-6 text-emerald-600 mx-auto" />
-                        <p className="text-xs font-bold text-emerald-800">
-                          Request Successfully Sent!
+                      <div className="p-4 bg-[#FAF4EC] border border-[#E6DDD0] rounded-xl text-center space-y-1.5 animate-in fade-in duration-200">
+                        <Check className="w-5 h-5 text-primary-700 mx-auto" />
+                        <p className="text-xs font-semibold text-deep">
+                          Introduction sent
                         </p>
-                        <p className="text-[11px] text-emerald-600 leading-normal">
-                          The mentor has been notified. You can track this request on your student dashboard.
+                        <p className="text-[11px] text-body leading-normal">
+                          The mentor has been notified. Track status on your dashboard.
                         </p>
                       </div>
                     ) : isAtCapacity ? (
-                      <div className="p-4 bg-stone-100 border border-stone-200 rounded-xl text-center space-y-1.5">
-                        <Clock className="w-6 h-6 text-stone-400 mx-auto" />
-                        <p className="text-xs font-bold text-stone-700">
-                          Currently at Full Capacity
+                      <div className="p-4 bg-[#FAF6F0] border border-[#E6DDD0] rounded-xl text-center space-y-1.5">
+                        <Clock className="w-5 h-5 text-muted mx-auto" />
+                        <p className="text-xs font-semibold text-deep">
+                          At full capacity
                         </p>
-                        <p className="text-[11px] text-stone-500 leading-normal">
-                          This mentor has reached their declared mentee limit. Please check back later or explore other recommended mentors.
+                        <p className="text-[11px] text-body leading-normal">
+                          This mentor has reached their active mentee limit.
                         </p>
                       </div>
                     ) : (
                       <div className="space-y-3">
                         <div>
                           <div className="flex items-center justify-between mb-1">
-                            <label className="block text-[11px] font-semibold uppercase tracking-wider text-stone-500">
-                              Your Intro Note
+                            <label className="block text-xs font-medium text-deep">
+                              Your intro note
                             </label>
                             {message.trim().length > 0 && (
-                              <span className="text-[10px] text-emerald-600 font-medium flex items-center gap-1">
-                                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                              <span className="text-[11px] text-stone-500 font-medium">
                                 Draft saved locally
                               </span>
                             )}
@@ -611,7 +597,7 @@ export function MentorPublicProfileModal({
                   <section className="bg-white rounded-2xl border border-stone-200/80 p-5 sm:p-6 shadow-xs">
                     <div className="flex items-center gap-2 mb-3">
                       <Compass className="w-4 h-4 text-blue-600" />
-                      <h3 className="font-heading font-bold text-stone-900 text-sm">
+                      <h3 className="font-serif font-semibold text-deep text-base">
                         About & Mentorship Philosophy
                       </h3>
                     </div>
@@ -628,7 +614,7 @@ export function MentorPublicProfileModal({
                       <div className="flex items-center justify-between mb-4">
                         <div className="flex items-center gap-2">
                           <Layers className="w-4 h-4 text-blue-600" />
-                          <h3 className="font-heading font-bold text-stone-900 text-sm">
+                          <h3 className="font-serif font-semibold text-deep text-base">
                             Mentorship Focus Areas
                           </h3>
                         </div>
@@ -643,9 +629,8 @@ export function MentorPublicProfileModal({
                             key={idx}
                             className="p-3.5 rounded-xl border border-stone-200/80 bg-stone-50/60 hover:bg-white hover:border-blue-200 transition-all flex flex-col justify-between"
                           >
-                            <h4 className="text-xs font-bold text-stone-900 mb-1 flex items-center gap-1.5">
-                              <span className="w-1.5 h-1.5 rounded-full bg-blue-600 shrink-0" />
-                              <span>{area.title}</span>
+                            <h4 className="text-xs font-semibold text-stone-900 mb-1">
+                              {area.title}
                             </h4>
                             {area.description && (
                               <p className="text-[11px] text-stone-500 leading-relaxed font-normal">
@@ -664,7 +649,7 @@ export function MentorPublicProfileModal({
                       <div className="flex items-center justify-between mb-4">
                         <div className="flex items-center gap-2">
                           <Briefcase className="w-4 h-4 text-blue-600" />
-                          <h3 className="font-heading font-bold text-stone-900 text-sm">
+                          <h3 className="font-serif font-semibold text-deep text-base">
                             Career Journey & Experience
                           </h3>
                         </div>
@@ -816,7 +801,7 @@ export function MentorPublicProfileModal({
                 <div className="lg:col-span-4 space-y-6">
                   {/* Endorsed Skills & Expertise */}
                   <section className="bg-white rounded-2xl border border-stone-200/80 p-5 shadow-xs">
-                    <h3 className="font-heading font-bold text-stone-900 text-xs uppercase tracking-wider mb-3">
+                    <h3 className="font-serif font-semibold text-deep text-sm mb-3">
                       Skills & Expertise
                     </h3>
                     <div className="flex flex-wrap gap-1.5">
@@ -843,46 +828,44 @@ export function MentorPublicProfileModal({
                   </section>
 
                   {/* Track Record & Stats */}
-                  <section className="bg-white rounded-2xl border border-stone-200/80 p-5 shadow-xs space-y-3">
-                    <h3 className="font-heading font-bold text-stone-900 text-xs uppercase tracking-wider">
-                      Mentorship Impact
+                  <section className="bg-white rounded-2xl border border-[#E6DDD0] p-5 space-y-3">
+                    <h3 className="font-serif font-medium text-deep text-base">
+                      Mentorship track record
                     </h3>
 
-                    <div className="grid grid-cols-2 gap-2.5">
-                      <div className="p-3 bg-stone-50 rounded-xl border border-stone-200/70 text-center">
-                        <Users className="w-4 h-4 text-blue-600 mx-auto mb-1" />
-                        <span className="block text-base font-bold text-stone-900">
+                    <div className="grid grid-cols-2 divide-x divide-[#E6DDD0] rounded-xl border border-[#E6DDD0] bg-[#FCF9F4] py-3">
+                      <div className="text-center px-2">
+                        <span className="block font-serif text-xl font-medium text-deep tabular-nums">
                           {profile?.totalMentees ?? 0}
                         </span>
-                        <span className="text-[10px] text-stone-500 font-medium">
-                          Mentees Guided
+                        <span className="text-[11px] text-body">
+                          Mentees guided
                         </span>
                       </div>
 
-                      <div className="p-3 bg-stone-50 rounded-xl border border-stone-200/70 text-center">
-                        <Award className="w-4 h-4 text-emerald-600 mx-auto mb-1" />
-                        <span className="block text-base font-bold text-stone-900">
+                      <div className="text-center px-2">
+                        <span className="block font-serif text-xl font-medium text-deep tabular-nums">
                           {profile?.sessionsCompleted ?? 0}
                         </span>
-                        <span className="text-[10px] text-stone-500 font-medium">
-                          Sessions Done
+                        <span className="text-[11px] text-body">
+                          Sessions held
                         </span>
                       </div>
                     </div>
 
-                    <p className="text-[11px] text-stone-500 text-center pt-1 flex items-center justify-center gap-1">
-                      <Clock className="w-3.5 h-3.5 text-stone-400" />
+                    <p className="text-[11px] text-body text-center pt-1 flex items-center justify-center gap-1">
+                      <Clock className="w-3.5 h-3.5 text-muted" />
                       <span>Typically responds in 24–48 hours</span>
                     </p>
                   </section>
 
                   {/* Governance / Invariant 2 Privacy Notice */}
-                  <section className="p-4 bg-blue-50/50 rounded-2xl border border-blue-200/60 flex items-start gap-2.5 text-[11px] text-stone-600">
-                    <Lock className="w-4 h-4 text-blue-600 shrink-0 mt-0.5" />
+                  <section className="p-4 bg-[#FAF4EC] rounded-2xl border border-[#E6DDD0] flex items-start gap-2.5 text-[11px] text-body">
+                    <Lock className="w-4 h-4 text-primary-700 shrink-0 mt-0.5" />
                     <span>
                       {viewerMode === "officer"
                         ? "Officer Oversight View: Mentor verification status, capacity limits, and pause holds are governed under institutional mentorship policy."
-                        : "Alumni contact info is shielded by Alma to prevent unsolicited outreach. All messaging and scheduled sessions occur within platform channels."}
+                        : "Alumni contact info stays inside Alma to prevent unsolicited outreach. All messaging and scheduled sessions occur within platform channels."}
                     </span>
                   </section>
                 </div>
@@ -892,15 +875,15 @@ export function MentorPublicProfileModal({
         </div>
 
         {/* Bottom Footer Bar */}
-        <div className="px-6 py-3.5 bg-white border-t border-stone-200/80 flex items-center justify-between text-xs text-stone-500 shrink-0">
+        <div className="px-6 py-3.5 bg-white border-t border-[#E6DDD0] flex items-center justify-between text-xs text-body shrink-0">
           <span className="flex items-center gap-1.5 font-medium">
-            <ShieldCheck className="w-3.5 h-3.5 text-blue-600" />
-            <span>Alma Verified Institutional Mentorship Network</span>
+            <ShieldCheck className="w-3.5 h-3.5 text-primary-700" />
+            <span>Alma Verified Institutional Network</span>
           </span>
           <button
             type="button"
             onClick={onClose}
-            className="px-4 py-1.5 border border-stone-200 rounded-lg text-stone-700 hover:bg-stone-50 font-medium transition-colors cursor-pointer"
+            className="px-4 py-1.5 border border-[#E6DDD0] rounded-lg text-deep hover:bg-[#FAF6F0] font-medium transition-colors cursor-pointer"
           >
             Close
           </button>

@@ -55,11 +55,14 @@ export default async function PublicMentorProfilePage({ params }: PublicProfileP
     const isTargetMentor = Boolean(mentorUser && isMentorRole(mentorUser.role));
     const isVerifiedMentor =
       mentorUser?.isVerified === true && mentorUser?.verificationStatus === "verified";
+    const isActiveAccount =
+      mentorUser?.isSuspended !== true &&
+      mentorUser?.terminationStatus !== "pending_termination";
     const viewerInstitution = session.institutionId || "INST-001";
     const targetInstitution = mentorUser?.institutionId || "INST-001";
     const sameInstitution = viewerInstitution === targetInstitution;
 
-    if (mentorUser && isTargetMentor && isVerifiedMentor && sameInstitution) {
+    if (mentorUser && isTargetMentor && isVerifiedMentor && isActiveAccount && sameInstitution) {
       const standalone = standaloneProfile as Record<string, unknown> | null;
       const embedded = ((mentorUser.mentorProfile || {}) as Record<string, unknown>);
 
@@ -101,7 +104,7 @@ export default async function PublicMentorProfilePage({ params }: PublicProfileP
   }
 
   return (
-    <div className="min-h-screen bg-stone-50 pb-16">
+    <div className="min-h-screen pb-16">
       <PublicMentorView
         mentor={mentorData}
         studentGoals={studentGoals}

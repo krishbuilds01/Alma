@@ -2,8 +2,8 @@
 
 > **Module:** M4 (Mentor Discovery & Matching)  
 > **Repository:** `Alumni-Mentorship-and-Career-Network`  
-> **Architecture:** 4-Stage Funnel (Filtering $\to$ Hybrid Retrieval $\to$ Multi-Factor Ranking $\to$ MMR Diversity & Explanations)  
-> **Status:** Production-Ready, Fully Typed, Sub-35ms Latency
+> **Architecture:** 4-Stage Funnel (Eligibility Filtering $\to$ Hybrid + BGE Semantic Retrieval $\to$ 9-Factor Ranking $\to$ MMR Diversity & Explanations)  
+> **ML Service:** Python FastAPI + FastEmbed (`BAAI/bge-small-en-v1.5`, 384-d ONNX CPU) + SQLite (`backend/data/alma_profiles.db`)
 
 ---
 
@@ -11,16 +11,16 @@
 
 The **Alma Recommendation Engine** is an outcome-driven, explainable mentorship matching system designed to connect university students with verified alumni mentors.
 
-Traditional directory searches rank alumni solely based on static profile keyword overlap. Alma's engine replaces this with a **request-centric, 4-stage recommendation funnel**:
+Traditional directory searches rank alumni solely based on static profile keyword overlap. Alma's engine pairs a **Next.js TypeScript 4-stage pipeline** (`src/lib/recommendation/`) with a separately deployed **Python FastAPI BGE ML microservice** (`backend/`, hosted on Render via `render.yaml`):
 
 > *"Recommend the alumni mentor who is best positioned to help a particular student achieve a particular academic or career goal."*
 
 ### Key Tenets:
-1. **Request-Centric Matching**: A student's static profile is separated from their specific learning objectives (e.g. SDE interview prep vs. startup fundraising). Each request produces custom recommendations.
-2. **Profile Asymmetry Resolution**: Structured pseudo-documents translate student needs (*"What I want to learn"*) into terms symmetrical with mentor capabilities (*"What I can teach"*).
+1. **Request-Centric Matching**: A student's static profile is separated from their specific learning objectives (`MentorshipGoalRequest`). Each request generates tailored recommendations.
+2. **Real 384-d BGE Semantic Inference + Local Fallback**: Dense vectors (`BAAI/bge-small-en-v1.5`, 384-d float32 via FastEmbed ONNX CPU) are pre-computed in SQLite (`alma_profiles.db`) and queried over HTTP (`POST /api/mentors/search`, `2500ms` timeout, `20s` circuit breaker). When offline or degraded, retrieval degrades cleanly to local skill/keyword matching (`mlServiceAvailable: false`).
 3. **Hard Eligibility Guarantees**: Absolute protection of mentor capacity invariants (`available_slots > 0`), verification checks, and tenant isolation before computing similarity.
-4. **Deterministic Multi-Factor Scoring**: Transparent 8-component ranking combining 384-d semantic similarity, exact skill coverage, Gaussian seniority, Bayesian ratings, availability windows, and reliability.
-5. **Diversity & Zero-Hallucination Explanations**: Maximal Marginal Relevance (MMR) prevents employer monopolies, and every score is backed by verified database facts.
+4. **Deterministic 9-Factor Scoring**: Transparent 9-component ranking combining semantic similarity (`45%`), skill coverage (`20%`), career relevance (`10%`), interest alignment (`5%`), mentoring capability (`5%`), Gaussian seniority (`5%`), availability (`5%`), Laplace reliability (`2.5%`), and Bayesian ratings (`2.5%`).
+5. **Diversity & Zero-Hallucination Explanations**: Maximal Marginal Relevance (MMR, $\lambda = 0.75$) prevents employer monopolies, and every score is backed by verified database facts.
 
 ---
 
@@ -39,36 +39,37 @@ flowchart TD
         D["Duplicate Request & Active Relationship Guard"]
     end
 
-    subgraph "Stage 2: Hybrid Retrieval"
+    subgraph "Stage 2: Hybrid + BGE Semantic Retrieval"
         E["Structured Pseudo-Document Generation"]
-        F["384-d Dense Vector Dot Product Cosine Similarity"]
+        F["FastAPI BGE Service (BAAI/bge-small-en-v1.5, 384-d)"]
         G["Canonical Skill Taxonomy & Synonym Normalization"]
-        H["Candidate Pool Truncation (Top 50–100)"]
+        H["Candidate Pool Truncation (retrievalCandidatePoolSize = 75)"]
     end
 
-    subgraph "Stage 3: Multi-Factor Ranking"
-        I["Semantic Relevance (25%)"]
+    subgraph "Stage 3: 9-Factor Mentorship-Fit Ranking"
+        I["Semantic Similarity (45%)"]
         J["Skill Coverage (20%)"]
-        K["Career-Path Relevance (15%)"]
-        L["Mentoring Capability (10%)"]
-        N["Seniority Compatibility (Gaussian 10%)"]
-        O["Availability Windows (10%)"]
-        P["Laplace Reliability (5%)"]
-        Q["Bayesian Rating (5%)"]
+        K["Career-Path Relevance (10%)"]
+        M2["Interest Alignment (5%)"]
+        L["Mentoring Capability (5%)"]
+        N["Seniority Compatibility (Gaussian 5%)"]
+        O["Availability Windows (5%)"]
+        P["Laplace Reliability (2.5%)"]
+        Q["Bayesian Rating (2.5%)"]
     end
 
     subgraph "Stage 4: Diversity & Explanations"
         R["MMR Company & Background Diversification"]
         S["Fact-Grounded Evidence Generation"]
-        T["Reproducible Score Breakdown"]
+        T["Reproducible 9-Dimension Score Breakdown"]
     end
 
     A --> B
     M --> B
     B --> C --> D --> E
     E --> F & G --> H
-    H --> I & J & K & L & N & O & P & Q
-    I & J & K & L & N & O & P & Q --> R
+    H --> I & J & K & M2 & L & N & O & P & Q
+    I & J & K & M2 & L & N & O & P & Q --> R
     R --> S --> T --> U["Final Top Recommendations Output"]
 ```
 
@@ -101,13 +102,15 @@ Students describe aspirations; alumni describe history. In `src/lib/recommendati
 * **Mentor Capability Document**:
   `"[MENTOR CAPABILITY PROFILE] Current Role: ... Can Teach: ... Topics Willing to Mentor: ... Experience: ..."`
 
-#### Dense Vector Similarity
-* **Dimension**: Exactly 384 dimensions.
-* **Normalization**: Vectors are strictly $L_2$-normalized:
-  $$\|v\|_2 = \sqrt{\sum_{i=0}^{383} v_i^2} = 1.0$$
-* **Cosine Similarity**: With normalized vectors, cosine similarity equals the dot product:
-  $$\text{CosineSimilarity}(u, v) = u \cdot v = \sum_{i=0}^{383} u_i \cdot v_i$$
-* **Caching**: Query vectors are generated once per request; mentor vectors are cached in an LRU memory map and reuse pre-computed `capabilityEmbedding` vectors.
+#### Dense Vector Similarity & FastAPI ML Backend (`backend/`)
+* **Model & Dimension**: `BAAI/bge-small-en-v1.5` (`384` dimensions, float32 ONNX CPU via `fastembed` in `backend/app/services/embedding_service.py`).
+* **Normalization**: Vectors are strictly $L_2$-normalized ($\|v\|_2 = 1.0$) so cosine similarity equals dot product $\in [-1.0, 1.0]$.
+* **FastAPI Endpoints (`backend/app/routes/mentor_routes.py`, authenticated via `X-Alma-Internal-Secret`)**:
+  * `GET /api/health` & `GET /api/model-info` — Liveness, SQLite profile counts, and loaded model verification.
+  * `POST /api/mentors/search` — Vector retrieval against synced SQLite embeddings (`backend/data/alma_profiles.db`).
+  * `POST /api/mentors/sync` & `POST /api/mentors/reembed` — Upsert and hash-deduplicate mentor embeddings on signup/profile updates (`syncedMentorFingerprints`, cap `2000`).
+  * `POST /api/embeddings/query` & `POST /api/embeddings/document` — Direct text vectorization.
+* **TypeScript Client Fault Tolerance (`src/lib/recommendation/embedding.ts`)**: `2500ms` search timeout (`ALMA_ML_SEARCH_TIMEOUT_MS`), `5000ms` sync timeout (`ALMA_ML_SYNC_TIMEOUT_MS`), and `20,000ms` circuit breaker (`ALMA_ML_CIRCUIT_RESET_MS`). If unavailable, ranking proceeds without failing requests (`mlServiceAvailable: false`, semantic weight zeroed in snapshots).
 
 #### Canonical Skill Taxonomy & Normalization
 Located in `src/lib/recommendation/taxonomy.ts`:
@@ -125,23 +128,24 @@ Located in `src/lib/recommendation/taxonomy.ts`:
 
 ---
 
-### Stage 3: Multi-Factor Mentorship-Fit Ranking
+### Stage 3: 9-Factor Mentorship-Fit Ranking
 
-In `src/lib/recommendation/ranking.ts`, retrieved candidates are evaluated across 8 normalized sub-scores $[0.0, 1.0]$:
+In `src/lib/recommendation/ranking.ts`, retrieved candidates (`retrievalCandidatePoolSize = 75`) are evaluated across **9 dimensions** (`ScoreBreakdown` in `types.ts`, preserving raw cosine similarity $\in [-1.0, 1.0]$ and computing the weighted `finalScore`):
 
-$$\text{Final Score} = \sum_{i=1}^{8} w_i \cdot s_i$$
+$$\text{Final Score} = \sum_{i=1}^{9} w_i \cdot s_i$$
 
-| Component | Default Weight | Mathematical Formula / Mechanism |
+| Component | Default Weight (`DEFAULT_ENGINE_CONFIG`) | Mathematical Formula / Mechanism |
 |---|---:|---|
-| **Semantic Relevance** | 25% | Dot product cosine similarity of 384-d pseudo-documents $\in [0.0, 1.0]$ |
-| **Skill Coverage** | 20% | Ratio of student's desired skills that mentor explicitly can teach |
-| **Career-Path Relevance** | 15% | Token and domain overlap between student target role/industry and mentor role/industry |
-| **Mentoring Capability** | 10% | Verified `skillsCanTeach` overlap + `topicsCanMentor` + active mentoring track record |
-| **Seniority Compatibility** | 10% | Gaussian curve: $S = \exp\left(-\frac{(\Delta - \mu)^2}{2\sigma^2}\right)$ with $\mu = 3.5\text{ yrs}, \sigma = 2.0\text{ yrs}$ |
-| **Availability Compatibility**| 10% | Ratio of overlapping 30+ min time windows on mutual days + meeting mode preference |
-| **Reliability** | 5% | Bayesian Laplace smoothed response rate & session completion rate |
-| **Bayesian-Smoothed Rating** | 5% | Shrinkage: $\frac{C \cdot \text{PriorMean} + N \cdot \text{AvgRating}}{C + N}$ with $\text{PriorMean}=4.0, C=3.0$ |
-| **Total** | **100%** | Configurable via `EngineConfig` in `types.ts` |
+| **Semantic Relevance (`semantic`)** | **45%** | Dot product cosine similarity of 384-d BGE pseudo-documents $\in [-1.0, 1.0]$ |
+| **Skill Coverage (`skillCoverage`)** | **20%** | Ratio of student's desired canonical skills that mentor explicitly teaches |
+| **Career-Path Relevance (`careerRelevance`)** | **10%** | Token and domain overlap between student target role/industry and mentor role/industry |
+| **Interest Alignment (`interestAlignment`)** | **5%** | Overlap between student interests and mentor interests/topics |
+| **Mentoring Capability (`mentoringCapability`)** | **5%** | Verified `skillsCanTeach` overlap + `topicsCanMentor` + active mentoring track record |
+| **Seniority Compatibility (`seniority`)** | **5%** | Gaussian curve: $S = \exp\left(-\frac{(\Delta - \mu)^2}{2\sigma^2}\right)$ with $\mu = 3.5\text{ yrs}, \sigma = 2.0\text{ yrs}$ |
+| **Availability Compatibility (`availability`)**| **5%** | Ratio of overlapping 30+ min time windows on mutual days + meeting mode preference |
+| **Reliability (`reliability`)** | **2.5%** | Bayesian Laplace smoothed response rate & session completion rate |
+| **Bayesian-Smoothed Rating (`rating`)** | **2.5%** | Shrinkage: $\frac{C \cdot \text{PriorMean} + N \cdot \text{AvgRating}}{C + N}$ ($\text{PriorMean}=4.0, C=3.0$) divided by `5.0` |
+| **Total** | **100%** | Configured in `DEFAULT_ENGINE_CONFIG` (plus `EXPERIMENTAL_HYBRID_WEIGHTS`: `65/20/10/5`) |
 
 ---
 
@@ -241,11 +245,12 @@ interface IRecommendationSnapshot extends Document {
       "name": "Priya Nair",
       "company": "Stripe",
       "jobTitle": "Staff Software Engineer",
-      "finalScore": 87,
+      "finalScore": 0.8924,
       "scoreBreakdown": {
         "semantic": 0.88,
         "skillCoverage": 1.0,
         "careerRelevance": 0.90,
+        "interestAlignment": 0.75,
         "mentoringCapability": 0.85,
         "seniority": 0.92,
         "availability": 0.85,
@@ -284,7 +289,7 @@ const menteeGoal: MenteeGoalInput = {
   careerGoal: "Pass product company system design interviews",
 };
 
-const result = recommendMentors(menteeGoal, mentorList, {
+const result = await recommendMentors(menteeGoal, mentorList, {
   limit: 10,
   applyDiversity: true,
 });
@@ -295,37 +300,16 @@ console.log(result.metrics.timing);  // Execution latency breakdown
 
 ---
 
-## 6. Performance Benchmarks
+## 6. Automated Verification & Test Suites
 
-Benchmark evaluated over a realistic synthetic corpus of **1,000 mentor profiles** with 867 eligible mentors:
+The recommendation architecture is covered across both TypeScript unit/E2E suites (`tests/`) and Python FastAPI `pytest` suites (`backend/tests/`):
 
-| Pipeline Stage | Measured Latency | Target | Status |
-|---|---|---|---|
-| **Stage 1 (Hard Filtering)** | `0.20 ms` | $< 2.0\text{ ms}$ | **PASSED** |
-| **Stage 2 (Hybrid Retrieval)** | `21.02 ms` | $< 35.0\text{ ms}$ | **PASSED** |
-| **Stage 3 (Multi-Factor Ranking)** | `0.63 ms` | $< 5.0\text{ ms}$ | **PASSED** |
-| **Stage 4 (MMR Diversity & Explanations)**| `6.67 ms` | $< 10.0\text{ ms}$ | **PASSED** |
-| **TOTAL COMPUTATION TIME** | **28.57 ms** | **$< 50.0\text{ ms}$** | **EXCEEDED (43% faster than target)** |
+### TypeScript Test Suites (`pnpm test` / `tsx --test`)
+- [`tests/recommendation_engine.test.ts`](../tests/recommendation_engine.test.ts): Hard eligibility filters, canonical taxonomy normalization, 9-factor scoring formulas, MMR diversity, and explanations.
+- [`tests/e2e_recommendation.test.ts`](../tests/e2e_recommendation.test.ts): End-to-end 4-stage pipeline integration and circuit-breaker behavior.
+- [`tests/ml-health.test.ts`](../tests/ml-health.test.ts): FastAPI URL resolution, secret header validation, and degraded ML probe handling.
 
-### Quality Metrics:
-* **Precision@5**: `100.0%` (Target: $\ge 80\%$)
-* **NDCG@5**: `1.000` (Target: $\ge 0.85$)
-
----
-
-## 7. Verification & Automated Test Suite
-
-Run the complete test suite at any time:
-
-```bash
-npx tsx tests/recommendation_engine.test.ts
-```
-
-### Coverage Summary (51 Tests, 0 Failures):
-* **Skill Taxonomy**: Canonical mapping, synonym normalization, array deduping, skill coverage, Jaccard similarity.
-* **Vector Embeddings**: 384 dimensions, strict $L_2$ normalization, cosine discrimination, query prefix handling.
-* **Hard Filters**: Rejection of unverified, inactive, paused, full-capacity, reserved-capacity, cross-tenant mentors. Preserves soft department signals.
-* **Concurrency Guard**: Atomic capacity reservation simulation prevents overbooking.
-* **Ranking Formulas**: Gaussian curve peak near $\mu = 3.5$, Bayesian rating shrinkage, Laplace reliability smoothing, availability window detection.
-* **Diversity & Explanations**: MMR company diversification, non-hallucinated evidence generation, mathematical score reproducibility.
-* **End-to-End**: Request-centric recommendations, legacy `matchMentors` compatibility, clean no-match responses.
+### Python ML Service Test Suites (`cd backend && pytest`)
+- [`backend/tests/test_embedding_unit.py`](../backend/tests/test_embedding_unit.py): Text normalization and `BAAI/bge-small-en-v1.5` embedding shape verification.
+- [`backend/tests/test_recommendation_unit.py`](../backend/tests/test_recommendation_unit.py): SQLite vector storage, fingerprint dedupe, and cosine ranking.
+- [`backend/tests/test_integration_bge.py`](../backend/tests/test_integration_bge.py): FastAPI `/api/health`, `/api/mentors/sync`, and `/api/mentors/search` endpoint integration.

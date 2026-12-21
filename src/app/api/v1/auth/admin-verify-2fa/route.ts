@@ -24,6 +24,8 @@ import {
   rateLimit,
   resetRateLimit,
 } from "@/lib/auth-security";
+import { recordAuthEvent } from "@/lib/auth-event-logger";
+import { getSafeRequestId, logApiException } from "@/lib/api-error-logging";
 
 export const runtime = "nodejs";
 
@@ -42,8 +44,10 @@ const verify2faSchema = z.discriminatedUnion("action", [
 ]);
 
 export async function POST(request: Request) {
+  const requestId = getSafeRequestId(request.headers);
   try {
     if (!checkOriginIfPresent(request)) {
+      await recordAuthEvent({ kind: "login_access_denied", requestId, method: "totp", reason: "origin_rejected" });
       return NextResponse.json({ error: "Untrusted request origin" }, { status: 403 });
     }
 
@@ -60,6 +64,7 @@ export async function POST(request: Request) {
     const challenge = await verifyAdmin2faChallengeToken(challengeCookie);
 
     if (!challenge) {
+      await recordAuthEvent({ kind: "login_access_denied", requestId, method: "totp", reason: "challenge_expired" });
       return NextResponse.json(
         { error: "Your Admin 2FA session expired. Please sign in again." },
         { status: 401 }
@@ -80,6 +85,7 @@ export async function POST(request: Request) {
 
     const allowed = await checkRateLimit(`admin-2fa:${challenge.email}`);
     if (!allowed) {
+      await recordAuthEvent({ kind: "login_rate_limited", requestId, method: "totp", reason: "challenge_attempt_limit" });
       return NextResponse.json(
         { error: "Too many Admin 2FA attempts. Please try again in 2 minutes." },
         { status: 429 }
@@ -90,6 +96,7 @@ export async function POST(request: Request) {
 
     const user = await User.findById(challenge.sub).select("+twoFactorSecret");
     if (!user || user.isDeleted || !isAdminRole(user.role)) {
+      await recordAuthEvent({ kind: "login_access_denied", requestId, method: "totp", reason: "administrator_unavailable" });
       return NextResponse.json(
         { error: "Administrator account is unavailable." },
         { status: 403 }
@@ -97,6 +104,13 @@ export async function POST(request: Request) {
     }
 
     if (user.isSuspended) {
+      await recordAuthEvent({
+        kind: "login_access_denied",
+        requestId,
+        method: "totp",
+        reason: "account_suspended",
+        actor: { userId: String(user._id), role: user.role, institutionId: user.institutionId },
+      });
       return NextResponse.json(
         { error: "This administrator account has been suspended." },
         { status: 403 }
@@ -124,6 +138,13 @@ export async function POST(request: Request) {
     });
 
     if (!check.valid) {
+      await recordAuthEvent({
+        kind: "login_invalid_credentials",
+        requestId,
+        method: "totp",
+        reason: "invalid_second_factor",
+        actor: { userId: String(user._id), role: user.role, institutionId: user.institutionId },
+      });
       return NextResponse.json(
         { error: check.error || "Invalid verification code." },
         { status: 401 }
@@ -152,6 +173,7 @@ export async function POST(request: Request) {
       actorRole: user.role,
       actorEmail: user.email,
       institutionId: user.institutionId || "INST-001",
+      requestId,
       metadata: { method: challenge.method },
     });
 
@@ -190,7 +212,7 @@ export async function POST(request: Request) {
 
     return response;
   } catch (error) {
-    console.error("Admin 2FA verification error:", error);
+    await logApiException(error, { route: "/api/v1/auth/admin-verify-2fa", method: "POST", requestId, statusCode: isDatabaseUnavailableError(error) ? 503 : 500 });
     if (isDatabaseUnavailableError(error)) {
       return NextResponse.json(
         { error: "Database service temporarily unavailable. Please try again shortly." },

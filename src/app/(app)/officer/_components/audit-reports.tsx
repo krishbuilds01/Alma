@@ -9,7 +9,7 @@ import {
   Search,
   BarChart3,
   Award,
-  Sparkles,
+  Star,
 } from "lucide-react";
 
 export interface AuditLogItem {
@@ -92,49 +92,49 @@ export function AuditReports({ initialStats, initialLogs }: AuditReportsProps) {
   return (
     <div className="space-y-6">
       {/* KPI Cards Strip */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="p-5 rounded-2xl bg-white border border-stone-200/80 shadow-2xs space-y-2">
-          <div className="flex items-center justify-between text-xs font-semibold text-stone-600">
+      <div className="alma-enter grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="alma-card-interactive p-5 rounded-2xl bg-white border border-[#E6DDD0] shadow-[0_1px_2px_rgba(34,20,43,0.04)] space-y-2">
+          <div className="flex items-center justify-between text-xs font-semibold text-body">
             <span>Verified Alumni Mentors</span>
-            <ShieldCheck className="w-4 h-4 text-emerald-600" />
+            <ShieldCheck className="w-4 h-4 text-primary-600" />
           </div>
-          <p className="text-2xl font-bold text-stone-900">{initialStats.totalVerifiedAlumni}</p>
-          <p className="text-[11px] text-stone-500">Degree & credentials validated</p>
+          <p className="text-2xl font-semibold font-serif text-deep tabular-nums">{initialStats.totalVerifiedAlumni}</p>
+          <p className="text-[11px] text-muted">Degree &amp; credentials validated</p>
         </div>
 
-        <div className="p-5 rounded-2xl bg-white border border-stone-200/80 shadow-2xs space-y-2">
-          <div className="flex items-center justify-between text-xs font-semibold text-stone-600">
+        <div className="alma-card-interactive p-5 rounded-2xl bg-white border border-[#E6DDD0] shadow-[0_1px_2px_rgba(34,20,43,0.04)] space-y-2">
+          <div className="flex items-center justify-between text-xs font-semibold text-body">
             <span>Active Relationships</span>
             <BarChart3 className="w-4 h-4 text-primary-600" />
           </div>
-          <p className="text-2xl font-bold text-stone-900">{initialStats.activePairings}</p>
-          <p className="text-[11px] text-stone-500">Currently in progress</p>
+          <p className="text-2xl font-semibold font-serif text-deep tabular-nums">{initialStats.activePairings}</p>
+          <p className="text-[11px] text-muted">Currently in progress</p>
         </div>
 
-        <div className="p-5 rounded-2xl bg-white border border-stone-200/80 shadow-2xs space-y-2">
-          <div className="flex items-center justify-between text-xs font-semibold text-stone-600">
+        <div className="alma-card-interactive p-5 rounded-2xl bg-white border border-[#E6DDD0] shadow-[0_1px_2px_rgba(34,20,43,0.04)] space-y-2">
+          <div className="flex items-center justify-between text-xs font-semibold text-body">
             <span>Completion Rate</span>
-            <Award className="w-4 h-4 text-amber-600" />
+            <Award className="w-4 h-4 text-primary-600" />
           </div>
-          <p className="text-2xl font-bold text-stone-900">{initialStats.completionRate}%</p>
-          <p className="text-[11px] text-stone-500">
+          <p className="text-2xl font-semibold font-serif text-deep tabular-nums">{initialStats.completionRate}%</p>
+          <p className="text-[11px] text-muted tabular-nums">
             {initialStats.completedPairings} mentorships graduated
           </p>
         </div>
 
-        <div className="p-5 rounded-2xl bg-white border border-stone-200/80 shadow-2xs space-y-2">
-          <div className="flex items-center justify-between text-xs font-semibold text-stone-600">
+        <div className="alma-card-interactive p-5 rounded-2xl bg-white border border-[#E6DDD0] shadow-[0_1px_2px_rgba(34,20,43,0.04)] space-y-2">
+          <div className="flex items-center justify-between text-xs font-semibold text-body">
             <span>Student Satisfaction</span>
-            <Sparkles className="w-4 h-4 text-amber-500" />
+            <Star className="w-4 h-4 text-primary-600" />
           </div>
-          <p className="text-2xl font-bold text-stone-900">
+          <p className="text-2xl font-semibold font-serif text-deep tabular-nums">
             {initialStats.satisfactionScore !== null &&
             initialStats.satisfactionScore !== undefined &&
             (initialStats.satisfactionCount ?? 0) > 0
               ? `${initialStats.satisfactionScore.toFixed(1)} / 5.0`
               : "—"}
           </p>
-          <p className="text-[11px] text-stone-500">
+          <p className="text-[11px] text-muted">
             {(initialStats.satisfactionCount ?? 0) > 0
               ? `Across ${initialStats.satisfactionCount} verified session rating${initialStats.satisfactionCount === 1 ? "" : "s"}`
               : "No session ratings yet"}
@@ -145,10 +145,10 @@ export function AuditReports({ initialStats, initialLogs }: AuditReportsProps) {
       {/* Header and CSV Export Button */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h3 className="text-sm font-semibold text-stone-900">
-            Institutional Audit Trail & Governance Logs
+          <h3 className="text-base font-semibold font-serif text-deep">
+            Institutional Audit Trail &amp; Governance Logs
           </h3>
-          <p className="text-xs text-stone-500 mt-0.5">
+          <p className="text-xs text-muted mt-0.5">
             Immutable log of verification reviews, momentum nudges, and capacity adjustments.
           </p>
         </div>
@@ -156,7 +156,7 @@ export function AuditReports({ initialStats, initialLogs }: AuditReportsProps) {
         <button
           onClick={handleExportCSV}
           disabled={isExporting || logs.length === 0}
-          className="px-4 py-2 rounded-xl bg-stone-900 hover:bg-stone-800 text-white text-xs font-semibold shadow-2xs transition-all flex items-center gap-2 self-start sm:self-auto disabled:opacity-50"
+          className="px-4 py-2 rounded-xl bg-deep hover:bg-plum text-parchment text-xs font-semibold transition-colors flex items-center gap-2 self-start sm:self-auto disabled:opacity-50 cursor-pointer"
         >
           <Download className="w-3.5 h-3.5" />
           <span>Export Compliance CSV</span>
@@ -165,18 +165,18 @@ export function AuditReports({ initialStats, initialLogs }: AuditReportsProps) {
 
       {/* Search Input */}
       <div className="relative flex items-center">
-        <Search className="w-4 h-4 text-stone-400 absolute left-3.5 pointer-events-none" />
+        <Search className="w-4 h-4 text-muted absolute left-3.5 pointer-events-none" />
         <input
           type="text"
           value={searchTerm}
           onChange={(e) => setSearchTerm(e.target.value)}
           placeholder="Filter audit logs by action, role, resource, or details..."
-          className="w-full bg-white border border-stone-200/80 rounded-xl pl-10 pr-4 py-2.5 text-xs text-stone-900 placeholder:text-stone-400 focus:outline-none focus:ring-2 focus:ring-primary-600/15 focus:border-stone-400 transition-all shadow-2xs"
+          className="w-full bg-white border border-[#E6DDD0] rounded-xl pl-10 pr-4 py-2.5 text-xs text-deep placeholder:text-muted focus:outline-none focus:border-primary-600 transition-colors"
         />
       </div>
 
       {/* Audit Log Table */}
-      <div className="bg-white rounded-2xl border border-stone-200/80 shadow-2xs overflow-hidden">
+      <div className="bg-white rounded-2xl border border-[#E6DDD0] shadow-[0_1px_2px_rgba(34,20,43,0.04)] overflow-hidden">
         {filteredLogs.length === 0 ? (
           <div className="p-12 text-center">
             <FileText className="w-10 h-10 text-stone-300 mx-auto mb-3" />

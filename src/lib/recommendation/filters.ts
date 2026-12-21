@@ -67,7 +67,10 @@ export function applyHardEligibilityFilters(
     }
 
     // 3. Verification Guard (Alumni must be explicitly verified)
-    if (mentor.isVerified !== true && mentor.verificationStatus !== "verified") {
+    if (
+      mentor.isVerified !== true ||
+      (mentor.verificationStatus !== undefined && mentor.verificationStatus !== "verified")
+    ) {
       reasonsCount.unverified++;
       continue;
     }

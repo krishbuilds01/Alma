@@ -1,4 +1,5 @@
 import mongoose from "mongoose";
+import { withApiErrorLogging } from "@/lib/api-error-logging";
 
 export interface PercentileStats {
   count: number;
@@ -77,11 +78,12 @@ export function withRouteLatency<TReq extends Request>(
   method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE",
   handler: (request: TReq) => Promise<Response>
 ): (request: TReq) => Promise<Response> {
+  const loggedHandler = withApiErrorLogging(routeLabel, method, handler);
   return async (request: TReq) => {
     const start = performance.now();
     let statusCode = 500;
     try {
-      const response = await handler(request);
+      const response = await loggedHandler(request);
       statusCode = response.status;
       return response;
     } finally {

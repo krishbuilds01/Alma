@@ -8,6 +8,7 @@ import { requireAuthenticatedDbUser } from "@/lib/app-tokens";
 import { checkOriginIfPresent } from "@/lib/auth-security";
 import { isMentorRole } from "@/lib/token-verify";
 import { calculateSessionInterval } from "@/lib/utils/scheduling";
+import { logApiRequestException } from "@/lib/api-error-logging";
 
 export const dynamic = "force-dynamic";
 
@@ -142,11 +143,10 @@ export async function PATCH(
       message: "Session cancelled successfully and time slot freed.",
     });
   } catch (err: unknown) {
+    await logApiRequestException(err, request, "/api/sessions/[id]/cancel", "PATCH", isDatabaseUnavailableError(err) ? 503 : 500);
     if (isDatabaseUnavailableError(err)) {
       return NextResponse.json({ error: "Database service temporarily unavailable" }, { status: 503 });
     }
-    const message = err instanceof Error ? err.message : "Internal error";
-    console.error("[PATCH /api/sessions/[id]/cancel] Error:", message);
     return NextResponse.json({ error: "Failed to cancel session" }, { status: 500 });
   }
 }

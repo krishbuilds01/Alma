@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import sys
+import json
+from types import SimpleNamespace
 from pathlib import Path
 
 import numpy as np
@@ -13,6 +15,29 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from app.config import Settings
 from app.main import create_app
 from app.services.embedding_service import EmbeddingService, cosine_similarity
+from app.routes.mentor_routes import health_check
+
+
+def test_health_endpoint_returns_service_unavailable_when_not_ready() -> None:
+    embedding_service = SimpleNamespace(is_loaded=False, get_model_info=lambda: {})
+    recommendation_service = SimpleNamespace(
+        db=SimpleNamespace(count_mentors=lambda: {"total_mentors": 0, "embedded_mentors": 0})
+    )
+    request = SimpleNamespace(
+        app=SimpleNamespace(
+            state=SimpleNamespace(
+                embedding_service=embedding_service,
+                recommendation_service=recommendation_service,
+            )
+        )
+    )
+
+    response = health_check(request)
+    payload = json.loads(response.body)
+    assert response.status_code == 503
+    assert payload["status"] == "degraded"
+    assert payload["model_loaded"] is False
+    assert payload["database_ok"] is True
 
 
 def test_real_bge_embedding_properties_offline(tmp_path: Path) -> None:

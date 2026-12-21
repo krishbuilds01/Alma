@@ -1,6 +1,6 @@
 @import "tailwindcss";
 
-/* Alma × LPU theme: warm orange, plum ink, and a quiet ivory canvas. */
+/* Alma × LPU theme: airy warm ivory canvas, crisp white cards, deep plum ink, burnt orange accent. */
 :root {
   --lpu-orange-50: #fff7ed;
   --lpu-orange-100: #ffedd5;
@@ -8,27 +8,34 @@
   --lpu-orange-300: #fdba74;
   --lpu-orange-400: #fb923c;
   --lpu-orange-500: #f97316;
-  --lpu-orange-600: #f58220;
-  --lpu-orange-700: #d96b0b;
+  --lpu-orange-600: #e56a13;
+  --lpu-orange-700: #a84e15;
   --lpu-orange-800: #9a3412;
   --lpu-orange-900: #7c2d12;
 
-  --lpu-ink: #2d2038;
-  --lpu-plum: #4c2a54;
-  --page-bg: #fffcf8;
-  --surface: #ffffff;
-  --body-text: #57505f;
-  --border: #eee7e0;
+  --lpu-ink: #22142b;
+  --lpu-plum: #3b264d;
+  --parchment: #faf6f0;
+  --parchment-strong: #f2ebe0;
 
-  --font-body: var(--font-inter), var(--font-plus-jakarta), -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  --font-display: var(--font-plus-jakarta), -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  --font-handwriting: var(--font-caveat), "Caveat", "Comic Sans MS", cursive;
+  --page-bg: #faf6f0;
+  --surface: #ffffff;
+  --body-text: #5a4e66;
+  --border: #e6ddd0;
+
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+
+  --font-body: var(--font-plus-jakarta), -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-display: var(--font-newsreader), Georgia, "Times New Roman", serif;
+  --font-ui: var(--font-plus-jakarta), -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --font-mono-stack: var(--font-jetbrains-mono), ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
 @theme inline {
   --color-background: var(--page-bg);
   --color-foreground: var(--lpu-ink);
+  --color-body: var(--body-text);
 
   --color-primary-50: var(--lpu-orange-50);
   --color-primary-100: var(--lpu-orange-100);
@@ -41,7 +48,7 @@
   --color-primary-800: var(--lpu-orange-800);
   --color-primary-900: var(--lpu-orange-900);
 
-  /* Keep existing Tailwind blue utilities on-brand during the migration. */
+  /* Preserve compatibility for existing internal portals */
   --color-blue-50: var(--lpu-orange-50);
   --color-blue-100: var(--lpu-orange-100);
   --color-blue-200: var(--lpu-orange-200);
@@ -55,56 +62,36 @@
 
   --color-deep: var(--lpu-ink);
   --color-plum: var(--lpu-plum);
+  --color-parchment: var(--parchment);
+  --color-parchment-strong: var(--parchment-strong);
   --color-accent: var(--lpu-orange-400);
   --color-soft: var(--lpu-orange-100);
 
   --font-sans: var(--font-body);
-  --font-heading: var(--font-display);
-  --font-handwriting: var(--font-handwriting);
-  --font-script: var(--font-handwriting);
-  --font-mono: var(--font-mono-stack);
+  --font-heading: var(--font-ui);
   --font-serif: var(--font-display);
-  --font-serif-accent: var(--font-handwriting);
+  --font-serif-accent: var(--font-display);
   --font-academic: var(--font-display);
+  --font-mono: var(--font-mono-stack);
 }
 
 @layer base {
-  *,
-  *::before,
-  *::after {
-    box-sizing: border-box;
-    scrollbar-width: none;
-    -ms-overflow-style: none;
-  }
-
-  *::-webkit-scrollbar,
-  html::-webkit-scrollbar,
-  body::-webkit-scrollbar {
-    display: none;
-    width: 0;
-    height: 0;
-  }
-
   html {
     min-width: 320px;
     scroll-behavior: smooth;
     background: var(--page-bg);
     color: var(--body-text);
     color-scheme: light;
-    scrollbar-width: none;
-    -ms-overflow-style: none;
   }
 
   body {
-    min-height: 100vh;
+    min-height: 100dvh;
     margin: 0;
     background: var(--page-bg);
     color: var(--body-text);
     font-family: var(--font-body);
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
-    scrollbar-width: none;
-    -ms-overflow-style: none;
   }
 
   h1,
@@ -113,18 +100,9 @@
   h4,
   h5,
   h6 {
-    font-family: var(--font-display);
+    font-family: var(--font-ui);
     font-weight: 700;
-    letter-spacing: -0.025em;
-  }
-
-  h1 em,
-  h2 em,
-  h3 em {
-    color: var(--lpu-orange-600);
-    font-family: var(--font-handwriting);
-    font-style: normal;
-    font-weight: 600;
+    letter-spacing: -0.02em;
   }
 
   p {
@@ -138,27 +116,345 @@
     font: inherit;
   }
 
-  button {
+  button:not(:disabled) {
     cursor: pointer;
   }
 
   button,
   a {
     -webkit-tap-highlight-color: transparent;
-    transition: all 180ms cubic-bezier(0.16, 1, 0.3, 1);
+    transition: color 160ms ease, background-color 160ms ease, border-color 160ms ease,
+      transform 160ms var(--ease-out), box-shadow 160ms ease;
   }
 
   a {
     text-decoration: none;
   }
 
-  button:focus-visible,
-  a:focus-visible,
-  input:focus-visible,
-  select:focus-visible,
-  textarea:focus-visible {
+  :where(button, a, input, select, textarea, summary):focus-visible {
     outline: 2px solid var(--lpu-orange-600);
     outline-offset: 2px;
+  }
+}
+
+/* Light, airy warm-ivory paper background with subtle organic grain */
+.alma-light-canvas {
+  position: relative;
+  color-scheme: light;
+  background-color: var(--parchment);
+  background-image:
+    radial-gradient(58% 44% at 86% 2%, rgba(229, 106, 19, 0.065), transparent 68%),
+    radial-gradient(48% 42% at 10% 72%, rgba(59, 38, 77, 0.04), transparent 68%),
+    url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.78' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.032'/%3E%3C/svg%3E");
+}
+
+/* Native modal dialog scroll containment, @starting-style backdrop, & motion */
+dialog.alma-dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog.alma-dialog::backdrop {
+  background: rgba(34, 20, 43, 0.42);
+  backdrop-filter: blur(4px);
+  overflow: hidden;
+  overscroll-behavior: contain;
+  opacity: 0;
+  transition: opacity 200ms var(--ease-out);
+}
+
+dialog.alma-dialog[open]::backdrop {
+  opacity: 1;
+}
+
+@starting-style {
+  dialog.alma-dialog[open]::backdrop {
+    opacity: 0;
+  }
+}
+
+/* Motion primitives: GPU transform + opacity only, strong ease-out, staggered & pointer-gated */
+.alma-enter {
+  animation: alma-rise-in 260ms var(--ease-out) backwards;
+  animation-delay: calc(var(--stagger, 0) * 45ms);
+}
+
+.alma-step-enter {
+  animation: alma-step-in 210ms var(--ease-out) backwards;
+}
+
+.alma-msg-in {
+  animation: alma-msg-in 200ms var(--ease-out) backwards;
+}
+
+.alma-slide-next {
+  animation: alma-slide-next 260ms var(--ease-out) backwards;
+}
+
+.alma-slide-prev {
+  animation: alma-slide-prev 260ms var(--ease-out) backwards;
+}
+
+.alma-pop-in {
+  animation: alma-pop-in 210ms var(--ease-out) both;
+}
+
+.alma-reveal {
+  opacity: 0;
+  transform: translateY(10px);
+  transition: opacity 280ms var(--ease-out), transform 280ms var(--ease-out);
+  transition-delay: calc(var(--stagger, 0) * 45ms);
+}
+
+.alma-reveal[data-visible="true"] {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+@keyframes alma-rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes alma-step-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes alma-pop-in {
+  from {
+    opacity: 0;
+    transform: scale(0.93);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes alma-msg-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes alma-slide-next {
+  from {
+    opacity: 0;
+    transform: translateX(18px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes alma-slide-prev {
+  from {
+    opacity: 0;
+    transform: translateX(-18px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes alma-tour-fill {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+.alma-tour-progress {
+  transform-origin: left center;
+  animation: alma-tour-fill 6500ms linear forwards;
+}
+
+@keyframes alma-dialog-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes alma-compass-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes alma-ambient-drift {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1) rotate(0deg);
+  }
+  33% {
+    transform: translate3d(-44px, 26px, 0) scale(1.07) rotate(3deg);
+  }
+  66% {
+    transform: translate3d(24px, -18px, 0) scale(0.96) rotate(-2deg);
+  }
+}
+
+@keyframes alma-ambient-drift-wide {
+  0%, 100% {
+    transform: translate3d(-28px, 10px, 0) scale(0.98);
+  }
+  50% {
+    transform: translate3d(42px, -24px, 0) scale(1.08);
+  }
+}
+
+@keyframes alma-ribbon-sway {
+  0%, 100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(-18px, -14px, 0);
+  }
+}
+
+@keyframes alma-ribbon-sway-reverse {
+  0%, 100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(20px, 12px, 0);
+  }
+}
+
+@keyframes alma-silk-flow {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes alma-silk-flow-reverse {
+  from {
+    stroke-dashoffset: 0;
+  }
+  to {
+    stroke-dashoffset: 1;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  dialog.alma-dialog[open] {
+    animation: alma-dialog-in 220ms var(--ease-out) both;
+  }
+
+  .alma-ambient-drift {
+    animation: alma-ambient-drift 18s ease-in-out infinite;
+    will-change: transform;
+  }
+
+  .alma-ambient-drift-reverse {
+    animation: alma-ambient-drift 22s ease-in-out infinite reverse;
+    will-change: transform;
+  }
+
+  .alma-ambient-drift-wide {
+    animation: alma-ambient-drift-wide 16s ease-in-out infinite;
+    will-change: transform;
+  }
+
+  .alma-ribbon-sway {
+    animation: alma-ribbon-sway 15s ease-in-out infinite;
+    will-change: transform;
+  }
+
+  .alma-ribbon-sway-reverse {
+    animation: alma-ribbon-sway-reverse 19s ease-in-out infinite;
+    will-change: transform;
+  }
+
+  .alma-silk-flow {
+    animation: alma-silk-flow 12s linear infinite;
+  }
+
+  .alma-silk-flow-slow {
+    animation: alma-silk-flow 18s linear infinite;
+  }
+
+  .alma-silk-flow-reverse {
+    animation: alma-silk-flow-reverse 15s linear infinite;
+  }
+
+  .alma-compass-orbit {
+    transform-origin: 1240px 160px;
+    animation: alma-compass-spin 140s linear infinite;
+  }
+
+  .alma-compass-orbit-reverse {
+    transform-origin: 120px 860px;
+    animation: alma-compass-spin 180s linear infinite reverse;
+  }
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .alma-card-interactive {
+    transition: border-color 180ms ease, box-shadow 200ms var(--ease-out),
+      transform 200ms var(--ease-out), background-color 160ms ease;
+  }
+
+  .alma-card-interactive:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 10px 26px -14px rgba(34, 20, 43, 0.14);
+  }
+}
+
+/* Native <details> accordion animation */
+.alma-faq details::details-content {
+  interpolate-size: allow-keywords;
+  overflow: clip;
+  contain: layout;
+}
+
+.alma-faq details:not([open])::details-content {
+  block-size: 0;
+}
+
+.alma-faq summary {
+  list-style: none;
+}
+
+.alma-faq summary::-webkit-details-marker {
+  display: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .alma-faq details::details-content {
+    transition: block-size 0.25s var(--ease-out), content-visibility 0.25s ease;
+    transition-behavior: allow-discrete;
   }
 }
 
@@ -171,8 +467,28 @@
   }
 }
 
-@utility font-handwriting {
-  font-family: var(--font-handwriting);
+@utility alma-thin-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: #d4c8b8 transparent;
+  scrollbar-gutter: stable;
+
+  &::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+
+  &::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  &::-webkit-scrollbar-thumb {
+    background-color: #d4c8b8;
+    border-radius: 9999px;
+  }
+
+  &::-webkit-scrollbar-thumb:hover {
+    background-color: #b9aa96;
+  }
 }
 
 @utility font-mono {
@@ -183,13 +499,100 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* Harmonized logged-in workspace shell: unifies card radii, warm borders, & typography */
+.alma-app-shell .rounded-3xl {
+  border-radius: 1rem;
+}
+
+.alma-app-shell :where(h1, h2, h3).font-serif {
+  font-family: var(--font-display);
+  font-weight: 600;
+  letter-spacing: -0.025em;
+}
+
+@keyframes alma-drawer-right-in {
+  from {
+    opacity: 0;
+    transform: translateX(36px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes alma-backdrop-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.alma-drawer-right {
+  animation: alma-drawer-right-in 260ms var(--ease-out) both;
+}
+
+.alma-backdrop-fade {
+  animation: alma-backdrop-in 220ms var(--ease-out) both;
+}
+
+@keyframes alma-typing-bounce {
+  0%, 60%, 100% {
+    transform: translateY(0);
+    opacity: 0.35;
+  }
+  30% {
+    transform: translateY(-3px);
+    opacity: 0.9;
+  }
+}
+
+.alma-typing-dot {
+  animation: alma-typing-bounce 1100ms ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    scroll-behavior: auto !important;
-    transition-duration: 0.01ms !important;
+  .alma-enter,
+  .alma-step-enter,
+  .alma-msg-in,
+  .alma-slide-next,
+  .alma-slide-prev,
+  .alma-pop-in,
+  .alma-drawer-right {
+    animation: alma-fade-only 160ms ease both !important;
+  }
+
+  .alma-typing-dot {
+    animation: none !important;
+  }
+
+  .alma-reveal {
+    transform: none !important;
+    transition: opacity 160ms ease !important;
+  }
+
+  .alma-ambient-drift,
+  .alma-ambient-drift-reverse,
+  .alma-ambient-drift-wide,
+  .alma-ribbon-sway,
+  .alma-ribbon-sway-reverse,
+  .alma-silk-flow,
+  .alma-silk-flow-slow,
+  .alma-silk-flow-reverse,
+  .alma-tour-progress,
+  .alma-compass-orbit,
+  .alma-compass-orbit-reverse {
+    animation: none !important;
+  }
+}
+
+@keyframes alma-fade-only {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
   }
 }

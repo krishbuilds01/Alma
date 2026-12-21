@@ -7,7 +7,7 @@ const backendDir = path.join(rootDir, "backend");
 const mlOnly = process.argv.includes("--ml-only");
 const nextArgs = process.argv.slice(2).filter((arg) => arg !== "--ml-only");
 
-const mlUrl = (process.env.ALMA_ML_SERVICE_URL || "http://127.0.0.1:8000").replace(/\/+$/, "");
+const mlUrl = (process.env.ALMA_ML_SERVICE_URL || process.env.ML_SERVICE_URL || "http://127.0.0.1:8000").replace(/\/+$/, "");
 let mlHost = "127.0.0.1";
 let mlPort = "8000";
 try {

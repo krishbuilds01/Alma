@@ -1,103 +1,49 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
-  Sparkles,
-  Mail,
-  ShieldCheck,
-  CheckCircle2,
-  User,
-  Users,
-  Lock,
-  Eye,
-  EyeOff,
-  Building2,
+  AlertCircle,
+  ArrowLeft,
   ArrowRight,
   Briefcase,
+  Building2,
+  Calendar,
+  Check,
+  CheckCircle2,
+  Clock,
   Compass,
+  Eye,
+  EyeOff,
+  FileCheck2,
   Globe,
   GraduationCap,
-  Calendar,
   HeartHandshake,
   Loader2,
-  Check,
-  ArrowLeft,
-  AlertCircle,
+  Lock,
+  Mail,
+  ShieldCheck,
   UploadCloud,
-  FileCheck2,
-  Clock,
+  User,
+  Users,
   X,
 } from "lucide-react";
+import { AuthInput } from "../_components/auth-input";
 import { LiveFaceCapture } from "./_components/live-face-capture";
 
-interface FormInputProps extends React.InputHTMLAttributes<HTMLInputElement> {
-  icon?: React.ReactNode;
-  rightIcon?: React.ReactNode;
-  onRightIconClick?: () => void;
-  label?: string;
-  error?: string;
-}
-
-/**
- * Reusable input component with left icon and optional right action icon.
- */
-function FormInput({
-  icon,
-  rightIcon,
-  onRightIconClick,
-  label,
-  error,
-  className = "",
-  ...props
-}: FormInputProps) {
-  return (
-    <div className="w-full">
-      {label && <label className="block text-xs font-medium text-stone-600 mb-1.5">{label}</label>}
-      <div className="relative flex items-center">
-        {icon && (
-          <span className="absolute left-3.5 text-stone-400 pointer-events-none flex items-center justify-center">
-            {icon}
-          </span>
-        )}
-        <input
-          className={`w-full bg-white border ${
-            error ? "border-rose-300 focus:border-rose-500 ring-1 ring-rose-100" : "border-stone-200 focus:border-stone-400"
-          } rounded-xl py-2.5 text-sm text-stone-900 placeholder:text-stone-400 focus:outline-none focus:ring-2 focus:ring-primary-600/15 transition-all ${
-            icon ? "pl-10" : "pl-3.5"
-          } ${rightIcon ? "pr-10" : "pr-3.5"} ${className}`}
-          {...props}
-        />
-        {rightIcon && (
-          <button
-            type="button"
-            onClick={onRightIconClick}
-            className="absolute right-3.5 text-stone-400 hover:text-stone-600 transition-colors p-0.5"
-            tabIndex={-1}
-          >
-            {rightIcon}
-          </button>
-        )}
-      </div>
-      {error && <span className="block text-xs text-rose-500 mt-1">{error}</span>}
-    </div>
-  );
-}
+const REGISTER_STEPS = [
+  { num: 1, title: "Choose role", detail: "Student or alumni mentor" },
+  { num: 2, title: "Institutional email", detail: "Where we send your verification code" },
+  { num: 3, title: "Verify code", detail: "6-digit confirmation" },
+  { num: 4, title: "Create password", detail: "At least 8 characters" },
+  { num: 5, title: "Complete profile", detail: "Interests, role & credentials" },
+] as const;
 
 export default function RegisterPage() {
   const router = useRouter();
 
-  // Multi-step state:
-  // Step 1: Role Selection (First choice: Student vs Alumni)
-  // Step 2: Email Collection
-  // Step 3: OTP Verification
-  // Step 4: Password Creation
-  // Step 5: Profile Setup (5A for Student, 5B for Alumni)
-  // Step 6: Success State
   const [step, setStep] = useState<number>(1);
-
-  // Form fields state
   const [role, setRole] = useState<"student" | "alumni">("student");
   const [email, setEmail] = useState("");
   const [otp, setOtp] = useState("");
@@ -122,18 +68,29 @@ export default function RegisterPage() {
   const [faceCaptureFile, setFaceCaptureFile] = useState<File | null>(null);
   const [facePreviewUrl, setFacePreviewUrl] = useState<string | null>(null);
 
-  // UI status state
   const [errorMessage, setErrorMessage] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const [resendNotification, setResendNotification] = useState(false);
 
-  // STEP 1: Continue from Role Selection
+  const passwordChecks = useMemo(
+    () => [
+      { label: "8+ characters", ok: password.length >= 8 },
+      { label: "Letter & number", ok: /[A-Za-z]/.test(password) && /\d/.test(password) },
+      { label: "Mixed case or symbol", ok: (/[A-Z]/.test(password) && /[a-z]/.test(password)) || /[^A-Za-z0-9]/.test(password) },
+    ],
+    [password]
+  );
+
+  const passwordScore = useMemo(
+    () => passwordChecks.filter((c) => c.ok).length,
+    [passwordChecks]
+  );
+
   const handleContinueRole = () => {
     setErrorMessage("");
     setStep(2);
   };
 
-  // STEP 2: Submit Email and Trigger Real OTP Email via API
   const handleContinueEmail = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMessage("");
@@ -169,7 +126,6 @@ export default function RegisterPage() {
     }
   };
 
-  // STEP 3: Verify OTP via Backend API
   const handleVerifyOtp = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMessage("");
@@ -205,7 +161,6 @@ export default function RegisterPage() {
     }
   };
 
-  // Resend OTP Action
   const handleResendOtp = async () => {
     setErrorMessage("");
     try {
@@ -227,7 +182,6 @@ export default function RegisterPage() {
     }
   };
 
-  // STEP 4: Continue from Password Creation
   const handleContinuePassword = (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMessage("");
@@ -238,7 +192,6 @@ export default function RegisterPage() {
     setStep(5);
   };
 
-  // STEP 5: Final Submission -> Register API
   const handleCreateAccount = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMessage("");
@@ -249,12 +202,16 @@ export default function RegisterPage() {
     }
 
     if (role === "alumni" && !idProofFile) {
-      setErrorMessage("Please upload your Institutional ID proof document so the officer can verify your request.");
+      setErrorMessage(
+        "Please upload your Institutional ID proof document so the officer can verify your request."
+      );
       return;
     }
 
     if (role === "alumni" && !faceCaptureFile) {
-      setErrorMessage("Please complete the live camera face capture before submitting your alumni application.");
+      setErrorMessage(
+        "Please complete the live camera face capture before submitting your alumni application."
+      );
       return;
     }
 
@@ -296,7 +253,6 @@ export default function RegisterPage() {
         return;
       }
 
-      // Successful registration
       setStep(6);
     } catch (err) {
       console.error("Registration submission error:", err);
@@ -306,682 +262,830 @@ export default function RegisterPage() {
     }
   };
 
+  const progressRatio = step >= 6 ? 1 : step / 5;
+
   return (
-    <div className="max-w-md w-full bg-white rounded-2xl shadow-[0_8px_30px_rgb(0,0,0,0.04)] border border-stone-100 p-8 relative transition-all">
-      {/* Terracotta Sparkle Icon (Top-Right) */}
-      <div className="absolute top-7 right-7 text-primary-600 pointer-events-none">
-        <Sparkles className="w-4 h-4" />
+    <div className="max-w-5xl w-full mx-auto grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-14 items-start">
+      {/* Left Context & Live Interactive Step Tracker */}
+      <div
+        style={{ "--stagger": 0 } as React.CSSProperties}
+        className="alma-enter lg:col-span-5 space-y-6 order-2 lg:order-1 lg:sticky lg:top-28"
+      >
+        <div className="space-y-3">
+          <h1 className="font-serif text-3xl sm:text-4xl font-medium text-deep leading-[1.1] tracking-tight">
+            Join your university&apos;s alumni network.
+          </h1>
+          <p className="text-sm text-body leading-relaxed max-w-md">
+            {role === "student"
+              ? "Verify your university email, outline the roles you're exploring, and connect with alumni who have open seats."
+              : "Verify your graduation credentials once, choose your active mentee cap, and mentor on your own schedule."}
+          </p>
+        </div>
+
+        <ol className="rounded-2xl bg-white/85 border border-[#E6DDD0] p-5 space-y-3">
+          {REGISTER_STEPS.map((item) => {
+            const isCurrent = step === item.num;
+            const isCompleted = step > item.num;
+            const canJumpBack = isCompleted && step < 6;
+
+            return (
+              <li key={item.num}>
+                <button
+                  type="button"
+                  disabled={!canJumpBack}
+                  onClick={() => {
+                    if (canJumpBack) {
+                      setErrorMessage("");
+                      setStep(item.num);
+                    }
+                  }}
+                  className={`w-full text-left flex items-start gap-3 p-2 rounded-xl transition-colors ${
+                    isCurrent
+                      ? "bg-parchment"
+                      : canJumpBack
+                      ? "hover:bg-parchment/60 cursor-pointer"
+                      : "cursor-default"
+                  }`}
+                >
+                  <span
+                    className={`w-6 h-6 rounded-full flex items-center justify-center text-xs font-semibold shrink-0 mt-0.5 transition-colors tabular-nums ${
+                      isCompleted
+                        ? "bg-primary-600 text-white"
+                        : isCurrent
+                        ? "bg-deep text-parchment"
+                        : "bg-parchment-strong text-body"
+                    }`}
+                  >
+                    {isCompleted ? <Check className="w-3.5 h-3.5" aria-hidden="true" /> : item.num}
+                  </span>
+                  <span className="min-w-0">
+                    <span
+                      className={`block text-xs font-semibold ${
+                        isCurrent || isCompleted ? "text-deep" : "text-body"
+                      }`}
+                    >
+                      {item.title}
+                    </span>
+                    <span className="block text-[11.5px] text-body/80">{item.detail}</span>
+                  </span>
+                </button>
+              </li>
+            );
+          })}
+        </ol>
       </div>
 
-      {/* ================================================================ */}
-      {/* STEP 1: ROLE SELECTION (FIRST STEP UPON CLICKING REGISTER)       */}
-      {/* ================================================================ */}
-      {step === 1 && (
-        <div className="flex flex-col">
-          <span className="uppercase tracking-widest text-[10px] font-semibold text-stone-400">
-            YOUR COMMUNITY
-          </span>
-          <h1 className="text-xl sm:text-2xl font-bold text-stone-900 mt-1 mb-1 font-serif tracking-tight">
-            How are you joining Alma?
-          </h1>
-          <p className="text-xs sm:text-sm text-stone-500 mb-6 leading-relaxed">
-            Select whether you are joining as a student or an alumni mentor.
-          </p>
-
-          <div className="flex flex-col gap-3">
-            {/* Option 1: Student */}
-            <button
-              type="button"
-              onClick={() => setRole("student")}
-              className={`p-4 rounded-xl border text-left flex items-start gap-3.5 transition-all cursor-pointer ${
-                role === "student"
-                  ? "border-primary-600 bg-primary-600/5 ring-1 ring-primary-600"
-                  : "border-stone-200 hover:border-stone-300 bg-white"
-              }`}
-            >
-              <div
-                className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 ${
-                  role === "student" ? "bg-primary-600 text-white" : "bg-stone-100 text-stone-600"
-                }`}
-              >
-                <User className="w-5 h-5" />
-              </div>
-              <div className="flex-1 min-w-0">
-                <div className="flex items-center justify-between">
-                  <h3 className="text-sm font-semibold text-stone-900">I&apos;m a student</h3>
-                  {role === "student" && (
-                    <span className="w-4 h-4 rounded-full bg-primary-600 flex items-center justify-center text-white">
-                      <Check className="w-2.5 h-2.5" />
-                    </span>
-                  )}
-                </div>
-                <p className="text-xs text-stone-500 mt-0.5">
-                  Build your path with guidance and support from alumni.
-                </p>
-              </div>
-            </button>
-
-            {/* Option 2: Alumni */}
-            <button
-              type="button"
-              onClick={() => setRole("alumni")}
-              className={`p-4 rounded-xl border text-left flex items-start gap-3.5 transition-all cursor-pointer ${
-                role === "alumni"
-                  ? "border-primary-600 bg-primary-600/5 ring-1 ring-primary-600"
-                  : "border-stone-200 hover:border-stone-300 bg-white"
-              }`}
-            >
-              <div
-                className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 ${
-                  role === "alumni" ? "bg-primary-600 text-white" : "bg-stone-100 text-stone-600"
-                }`}
-              >
-                <Users className="w-5 h-5" />
-              </div>
-              <div className="flex-1 min-w-0">
-                <div className="flex items-center justify-between">
-                  <h3 className="text-sm font-semibold text-stone-900">I&apos;m an alum</h3>
-                  {role === "alumni" && (
-                    <span className="w-4 h-4 rounded-full bg-primary-600 flex items-center justify-center text-white">
-                      <Check className="w-2.5 h-2.5" />
-                    </span>
-                  )}
-                </div>
-                <p className="text-xs text-stone-500 mt-0.5">
-                  Share what you&apos;ve learned and guide university students.
-                </p>
-              </div>
-            </button>
-          </div>
-
-          <button
-            type="button"
-            onClick={handleContinueRole}
-            className="w-full bg-primary-600 hover:bg-primary-700 active:scale-[0.99] text-white rounded-lg py-3 mt-6 flex justify-center items-center gap-2 transition-all font-medium text-sm shadow-sm cursor-pointer"
-          >
-            <span>Continue</span>
-            <ArrowRight className="w-4 h-4" />
-          </button>
-
-          {/* Link back to login */}
-          <div className="mt-6 pt-5 border-t border-stone-100 flex items-center justify-between text-xs text-stone-500">
-            <span>Already have an account?</span>
-            <Link
-              href="/login"
-              className="text-primary-600 hover:text-primary-700 font-semibold transition-colors flex items-center gap-1 group"
-            >
-              <span>Sign in</span>
-              <ArrowRight className="w-3.5 h-3.5 transition-transform group-hover:translate-x-0.5" />
-            </Link>
-          </div>
-        </div>
-      )}
-
-      {/* ================================================================ */}
-      {/* STEP 2: EMAIL COLLECTION                                         */}
-      {/* ================================================================ */}
-      {step === 2 && (
-        <form onSubmit={handleContinueEmail} className="flex flex-col">
-          <div className="flex items-center justify-between mb-2">
-            <span className="uppercase tracking-widest text-[10px] font-semibold text-stone-400">
-              EMAIL
-            </span>
-            <button
-              type="button"
-              onClick={() => {
-                setErrorMessage("");
-                setStep(1);
-              }}
-              className="text-[11px] text-stone-400 hover:text-stone-700 transition-colors flex items-center gap-1 cursor-pointer"
-            >
-              <ArrowLeft className="w-3 h-3" />
-              <span>Change role ({role === "student" ? "Student" : "Alum"})</span>
-            </button>
-          </div>
-
-          <h1 className="text-xl sm:text-2xl font-bold text-stone-900 mt-1 mb-1 font-serif tracking-tight">
-            {role === "student" ? "What's your student email?" : "What's your email address?"}
-          </h1>
-          <p className="text-xs sm:text-sm text-stone-500 mb-6 leading-relaxed">
-            {role === "student"
-              ? "Enter your email to receive a 6-digit verification code."
-              : "Enter your email for alumni identity verification."}
-          </p>
-
-          <FormInput
-            type="email"
-            placeholder={role === "student" ? "aarav@university.edu" : "priya@alumni.edu"}
-            value={email}
-            onChange={(e) => {
-              setEmail(e.target.value);
-              if (errorMessage) setErrorMessage("");
-            }}
-            icon={<Mail className="w-4 h-4" />}
-            autoFocus
-            required
-            error={errorMessage}
-          />
-
-          <button
-            type="submit"
-            disabled={isLoading}
-            className="w-full bg-primary-600 hover:bg-primary-700 active:scale-[0.99] text-white rounded-lg py-3 mt-5 flex justify-center items-center gap-2 transition-all font-medium text-sm shadow-sm cursor-pointer disabled:opacity-60"
-          >
-            {isLoading ? (
-              <>
-                <Loader2 className="w-4 h-4 animate-spin" />
-                <span>Sending verification code...</span>
-              </>
-            ) : (
-              <>
-                <span>Continue</span>
-                <ArrowRight className="w-4 h-4" />
-              </>
-            )}
-          </button>
-        </form>
-      )}
-
-      {/* ================================================================ */}
-      {/* STEP 3: OTP VERIFICATION                                         */}
-      {/* ================================================================ */}
-      {step === 3 && (
-        <form onSubmit={handleVerifyOtp} className="flex flex-col">
-          <span className="uppercase tracking-widest text-[10px] font-semibold text-stone-400">
-            EMAIL VERIFICATION
-          </span>
-          <h1 className="text-xl sm:text-2xl font-bold text-stone-900 mt-1 mb-1 font-serif tracking-tight">
-            Verify your email.
-          </h1>
-          <p className="text-xs sm:text-sm text-stone-500 mb-6 leading-relaxed">
-            We sent a six digit code to{" "}
-            <span className="font-semibold text-stone-700">{email || "your email"}</span>.
-          </p>
-
-          <FormInput
-            type="text"
-            placeholder="123456"
-            value={otp}
-            onChange={(e) => {
-              const val = e.target.value.replace(/\D/g, "").slice(0, 6);
-              setOtp(val);
-              if (errorMessage) setErrorMessage("");
-            }}
-            maxLength={6}
-            className="tracking-[0.35em] text-center font-mono font-semibold text-base"
-            icon={<ShieldCheck className="w-4 h-4" />}
-            autoFocus
-            required
-            error={errorMessage}
-          />
-
-          {/* Light green success banner */}
-          <div className="flex items-center gap-2.5 p-3 mt-3 bg-emerald-50 border border-emerald-100 rounded-lg text-xs text-emerald-800">
-            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-            <span>We sent a six digit code to your email. Check your inbox and spam folder.</span>
-          </div>
-
-          <button
-            type="submit"
-            disabled={isLoading}
-            className="w-full bg-primary-600 hover:bg-primary-700 active:scale-[0.99] text-white rounded-lg py-3 mt-5 flex justify-center items-center gap-2 transition-all font-medium text-sm shadow-sm cursor-pointer disabled:opacity-60"
-          >
-            {isLoading ? (
-              <>
-                <Loader2 className="w-4 h-4 animate-spin" />
-                <span>Verifying code...</span>
-              </>
-            ) : (
-              <>
-                <span>Verify email</span>
-                <ArrowRight className="w-4 h-4" />
-              </>
-            )}
-          </button>
-
-          {/* Actions below button */}
-          <div className="flex items-center justify-between mt-4 text-xs text-stone-500">
-            <button
-              type="button"
-              onClick={() => {
-                setErrorMessage("");
-                setStep(2);
-              }}
-              className="hover:text-stone-900 transition-colors cursor-pointer"
-            >
-              Use a different method
-            </button>
-            <button
-              type="button"
-              onClick={handleResendOtp}
-              className="hover:text-stone-900 transition-colors cursor-pointer"
-            >
-              Send a new code
-            </button>
-          </div>
-
-          {resendNotification && (
-            <div className="text-center text-xs text-emerald-600 mt-2 font-medium">
-              A new code was dispatched to your inbox.
-            </div>
-          )}
-        </form>
-      )}
-
-      {/* ================================================================ */}
-      {/* STEP 4: PASSWORD CREATION                                        */}
-      {/* ================================================================ */}
-      {step === 4 && (
-        <form onSubmit={handleContinuePassword} className="flex flex-col">
-          <span className="uppercase tracking-widest text-[10px] font-semibold text-stone-400">
-            ACCOUNT SECURITY
-          </span>
-          <h1 className="text-xl sm:text-2xl font-bold text-stone-900 mt-1 mb-1 font-serif tracking-tight">
-            Create a password.
-          </h1>
-          <p className="text-xs sm:text-sm text-stone-500 mb-6 leading-relaxed">
-            Use at least eight characters. You&apos;ll add your profile details next.
-          </p>
-
-          <FormInput
-            type={showPassword ? "text" : "password"}
-            placeholder="••••••••••••"
-            value={password}
-            onChange={(e) => {
-              setPassword(e.target.value);
-              if (errorMessage) setErrorMessage("");
-            }}
-            icon={<Lock className="w-4 h-4" />}
-            rightIcon={
-              showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />
-            }
-            onRightIconClick={() => setShowPassword(!showPassword)}
-            autoFocus
-            required
-            error={errorMessage}
-          />
-
-          <button
-            type="submit"
-            className="w-full bg-primary-600 hover:bg-primary-700 active:scale-[0.99] text-white rounded-lg py-3 mt-5 flex justify-center items-center gap-2 transition-all font-medium text-sm shadow-sm cursor-pointer"
-          >
-            <span>Continue to your profile</span>
-            <ArrowRight className="w-4 h-4" />
-          </button>
-        </form>
-      )}
-
-      {/* ================================================================ */}
-      {/* STEP 5A: STUDENT PROFILE SETUP (IF STUDENT SELECTED)             */}
-      {/* ================================================================ */}
-      {step === 5 && role === "student" && (
-        <form onSubmit={handleCreateAccount} className="flex flex-col">
-          <span className="uppercase tracking-widest text-[10px] font-semibold text-stone-400">
-            PROFILE
-          </span>
-          <h1 className="text-xl sm:text-2xl font-bold text-stone-900 mt-1 mb-1 font-serif tracking-tight">
-            A little about you.
-          </h1>
-          <p className="text-xs sm:text-sm text-stone-500 mb-5 leading-relaxed">
-            Add your institution and the career areas you&apos;re exploring.
-          </p>
-
-          <div className="flex flex-col gap-3">
-            {/* Full Name */}
-            <FormInput
-              label="Full Name"
-              type="text"
-              placeholder="e.g. Aarav Sharma"
-              value={fullName}
-              onChange={(e) => setFullName(e.target.value)}
-              icon={<User className="w-4 h-4" />}
-              required
-            />
-
-            {/* Read-Only Institution Box */}
-            <div>
-              <label className="block text-xs font-medium text-stone-600 mb-1.5">
-                Institution
-              </label>
-              <div className="flex items-center gap-2.5 p-2.5 bg-stone-100/90 border border-stone-200/60 rounded-xl text-xs sm:text-sm text-stone-700 font-medium select-none">
-                <Building2 className="w-4 h-4 text-stone-500 shrink-0" />
-                <span>Lovely Professional University</span>
-              </div>
-            </div>
-
-            {/* Career Interests */}
-            <FormInput
-              label="Career interests"
-              type="text"
-              placeholder="Design, data, product"
-              value={careerInterests}
-              onChange={(e) => setCareerInterests(e.target.value)}
-              icon={<Compass className="w-4 h-4" />}
-            />
-
-            {/* Roles Exploring */}
-            <FormInput
-              label="Roles you're exploring"
-              type="text"
-              placeholder="Product designer, analyst"
-              value={rolesExploring}
-              onChange={(e) => setRolesExploring(e.target.value)}
-              icon={<Briefcase className="w-4 h-4" />}
-            />
-
-            {/* Industries Curious */}
-            <FormInput
-              label="Industries you're curious about"
-              type="text"
-              placeholder="Technology, healthcare"
-              value={industriesCurious}
-              onChange={(e) => setIndustriesCurious(e.target.value)}
-              icon={<Globe className="w-4 h-4" />}
+      {/* Right Multi-Step Card */}
+      <div
+        style={{ "--stagger": 1 } as React.CSSProperties}
+        className="alma-enter lg:col-span-7 order-1 lg:order-2 flex justify-center lg:justify-end"
+      >
+        <div className="max-w-lg w-full bg-white text-deep rounded-2xl border border-[#E6DDD0] shadow-xs overflow-hidden">
+          {/* Smooth GPU-scaled progress bar */}
+          <div className="h-1 w-full bg-parchment-strong overflow-hidden">
+            <div
+              className="h-full bg-primary-600 origin-left transition-transform duration-300 ease-[cubic-bezier(0.23,1,0.32,1)]"
+              style={{ transform: `scaleX(${progressRatio})` }}
             />
           </div>
 
-          {errorMessage && (
-            <div className="flex items-center gap-2 p-3 mt-3 bg-rose-50 border border-rose-100 rounded-xl text-xs text-rose-700">
-              <AlertCircle className="w-4 h-4 text-rose-500 shrink-0" />
-              <span>{errorMessage}</span>
-            </div>
-          )}
-
-          <button
-            type="submit"
-            disabled={isLoading}
-            className="w-full bg-primary-600 hover:bg-primary-700 active:scale-[0.99] text-white rounded-lg py-3 mt-6 flex justify-center items-center gap-2 transition-all font-medium text-sm shadow-sm cursor-pointer disabled:opacity-60"
-          >
-            {isLoading ? (
-              <>
-                <Loader2 className="w-4 h-4 animate-spin" />
-                <span>Creating account...</span>
-              </>
-            ) : (
-              <>
-                <span>Create account</span>
-                <ArrowRight className="w-4 h-4" />
-              </>
-            )}
-          </button>
-        </form>
-      )}
-
-      {/* ================================================================ */}
-      {/* STEP 5B: ALUMNI PROFILE SETUP (IF ALUMNI SELECTED)               */}
-      {/* ================================================================ */}
-      {step === 5 && role === "alumni" && (
-        <form onSubmit={handleCreateAccount} className="flex flex-col">
-          <span className="uppercase tracking-widest text-[10px] font-semibold text-stone-400">
-            PROFILE
-          </span>
-          <h1 className="text-xl sm:text-2xl font-bold text-stone-900 mt-1 mb-1 font-serif tracking-tight">
-            A little about you.
-          </h1>
-          <p className="text-xs sm:text-sm text-stone-500 mb-4 leading-relaxed">
-            Add your alumni details so your verification request can be reviewed.
-          </p>
-
-          <div className="flex flex-col gap-3">
-            {/* Full Name */}
-            <FormInput
-              label="Full Name"
-              type="text"
-              placeholder="e.g. Priya Nair"
-              value={fullName}
-              onChange={(e) => setFullName(e.target.value)}
-              icon={<User className="w-4 h-4" />}
-              required
-            />
-
-            {/* Read-Only Institution Box */}
-            <div>
-              <label className="block text-xs font-medium text-stone-600 mb-1.5">
-                Institution
-              </label>
-              <div className="flex items-center gap-2.5 p-2.5 bg-stone-100/90 border border-stone-200/60 rounded-xl text-xs sm:text-sm text-stone-700 font-medium select-none">
-                <Building2 className="w-4 h-4 text-stone-500 shrink-0" />
-                <span>Lovely Professional University</span>
-              </div>
-            </div>
-
-            {/* Institutional ID */}
-            <FormInput
-              label="Institutional ID"
-              type="text"
-              placeholder="Your former student ID"
-              value={institutionalId}
-              onChange={(e) => setInstitutionalId(e.target.value)}
-              icon={<GraduationCap className="w-4 h-4" />}
-            />
-
-            {/* Split Row: Graduation Year & Current Role */}
-            <div className="grid grid-cols-2 gap-3">
-              <FormInput
-                label="Graduation Year"
-                type="text"
-                placeholder="e.g. 2020"
-                value={graduationYear}
-                onChange={(e) => setGraduationYear(e.target.value)}
-                icon={<Calendar className="w-4 h-4" />}
-              />
-              <FormInput
-                label="Current Role"
-                type="text"
-                placeholder="e.g. Lead Designer"
-                value={currentRole}
-                onChange={(e) => setCurrentRole(e.target.value)}
-                icon={<Briefcase className="w-4 h-4" />}
-              />
-            </div>
-
-            {/* Industry */}
-            <FormInput
-              label="Industry"
-              type="text"
-              placeholder="e.g. FinTech, Healthcare"
-              value={industry}
-              onChange={(e) => setIndustry(e.target.value)}
-              icon={<Globe className="w-4 h-4" />}
-            />
-
-            {/* Professional Headline (Optional) */}
-            <FormInput
-              label="Professional Headline (Optional)"
-              type="text"
-              placeholder="e.g. Building scalable cloud platforms"
-              value={professionalHeadline}
-              onChange={(e) => setProfessionalHeadline(e.target.value)}
-              icon={<Sparkles className="w-4 h-4" />}
-            />
-
-            {/* Mentoring Interests */}
-            <FormInput
-              label="Mentoring Interests"
-              type="text"
-              placeholder="e.g. Portfolio reviews, career pivots"
-              value={mentoringInterests}
-              onChange={(e) => setMentoringInterests(e.target.value)}
-              icon={<HeartHandshake className="w-4 h-4" />}
-            />
-
-            {/* FIELD 1: Institutional ID Proof Upload */}
-            <div className="w-full">
-              <label className="block text-xs font-medium text-stone-600 mb-1.5 flex items-center justify-between">
-                <span>Institutional ID Proof (Student ID / Degree) <span className="text-rose-500">*</span></span>
-                <span className="text-[10px] text-stone-400">PDF, PNG, JPG (Max 10MB)</span>
-              </label>
-              {idProofFile ? (
-                <div className="flex items-center justify-between p-3 bg-blue-50/70 border border-blue-200/90 rounded-xl text-xs">
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <FileCheck2 className="w-4 h-4 text-primary-600 shrink-0" />
-                    <div className="min-w-0">
-                      <p className="font-semibold text-stone-900 truncate">{idProofFile.name}</p>
-                      <p className="text-[10px] text-stone-500">{(idProofFile.size / 1024).toFixed(0)} KB • Ready to verify</p>
-                    </div>
+          <div className="p-7 sm:p-8">
+            <div key={`${step}-${role}`} className="alma-step-enter">
+              {/* STEP 1: ROLE SELECTION */}
+              {step === 1 && (
+                <div className="flex flex-col">
+                  <div className="flex items-center justify-between text-xs text-body mb-2">
+                    <span className="font-medium text-primary-700">Step 1 of 5</span>
+                    <span className="tabular-nums">20%</span>
                   </div>
+                  <h2 className="font-serif text-2xl sm:text-[26px] font-semibold text-deep">
+                    How are you joining Alma?
+                  </h2>
+                  <p className="text-sm text-body mt-1 mb-6">
+                    Choose whether you&apos;re signing up as a student or an alumni mentor.
+                  </p>
+
+                  <div className="flex flex-col gap-3">
+                    <button
+                      type="button"
+                      onClick={() => setRole("student")}
+                      className={`alma-card-interactive p-4 rounded-xl border text-left flex items-start gap-3.5 transition-[border-color,background-color,transform] duration-150 ${
+                        role === "student"
+                          ? "border-primary-600 bg-primary-50/60 ring-1 ring-primary-600"
+                          : "border-[#E6DDD0] hover:border-[#CBBBA4] bg-white"
+                      }`}
+                    >
+                      <div
+                        className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 transition-colors ${
+                          role === "student"
+                            ? "bg-primary-600 text-white"
+                            : "bg-parchment text-deep"
+                        }`}
+                      >
+                        <User className="w-5 h-5" aria-hidden="true" />
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-sm font-semibold text-deep">
+                            I&apos;m a student
+                          </span>
+                          {role === "student" && (
+                            <span className="alma-pop-in w-4.5 h-4.5 rounded-full bg-primary-600 flex items-center justify-center text-white">
+                              <Check className="w-3 h-3" aria-hidden="true" />
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs text-body mt-1">
+                          Discover verified alumni mentors, schedule sessions, and track shared career goals.
+                        </p>
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setRole("alumni")}
+                      className={`alma-card-interactive p-4 rounded-xl border text-left flex items-start gap-3.5 transition-[border-color,background-color,transform] duration-150 ${
+                        role === "alumni"
+                          ? "border-primary-600 bg-primary-50/60 ring-1 ring-primary-600"
+                          : "border-[#E6DDD0] hover:border-[#CBBBA4] bg-white"
+                      }`}
+                    >
+                      <div
+                        className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 transition-colors ${
+                          role === "alumni"
+                            ? "bg-primary-600 text-white"
+                            : "bg-parchment text-deep"
+                        }`}
+                      >
+                        <Users className="w-5 h-5" aria-hidden="true" />
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-sm font-semibold text-deep">
+                            I&apos;m an alum
+                          </span>
+                          {role === "alumni" && (
+                            <span className="alma-pop-in w-4.5 h-4.5 rounded-full bg-primary-600 flex items-center justify-center text-white">
+                              <Check className="w-3 h-3" aria-hidden="true" />
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs text-body mt-1">
+                          Guide students within your own mentee limit, with personal contact details kept private.
+                        </p>
+                      </div>
+                    </button>
+                  </div>
+
                   <button
                     type="button"
-                    onClick={() => setIdProofFile(null)}
-                    className="p-1 text-stone-400 hover:text-rose-600 hover:bg-stone-100 rounded-lg transition-colors ml-2 shrink-0 cursor-pointer"
-                    title="Remove file"
+                    onClick={handleContinueRole}
+                    className="w-full bg-primary-600 hover:bg-primary-700 active:scale-[0.98] text-white rounded-xl py-3 mt-6 flex justify-center items-center gap-2 font-semibold text-sm"
                   >
-                    <X className="w-3.5 h-3.5" />
+                    <span>Continue</span>
+                    <ArrowRight className="w-4 h-4" aria-hidden="true" />
                   </button>
-                </div>
-              ) : (
-                <label className="flex flex-col items-center justify-center p-3.5 border border-dashed border-stone-300 hover:border-primary-600 rounded-xl bg-stone-50/60 hover:bg-blue-50/30 cursor-pointer transition-all group">
-                  <UploadCloud className="w-5 h-5 text-stone-400 group-hover:text-primary-600 mb-1 transition-colors" />
-                  <span className="text-xs font-medium text-stone-700 group-hover:text-primary-600">
-                    Upload Institutional ID Proof
-                  </span>
-                  <span className="text-[10px] text-stone-400 mt-0.5">
-                    Click to select university student card, degree, or transcript
-                  </span>
-                  <input
-                    type="file"
-                    accept=".pdf,image/png,image/jpeg,image/webp"
-                    onChange={(e) => {
-                      const file = e.target.files?.[0];
-                      if (file) setIdProofFile(file);
-                    }}
-                    className="hidden"
-                  />
-                </label>
-              )}
-            </div>
 
-            {/* FIELD 2: Additional Supporting Document Upload */}
-            <div className="w-full">
-              <label className="block text-xs font-medium text-stone-600 mb-1.5 flex items-center justify-between">
-                <span>Additional Document (Optional)</span>
-                <span className="text-[10px] text-stone-400">Experience, offer letter, or ID</span>
-              </label>
-              {extraDocFile ? (
-                <div className="flex items-center justify-between p-3 bg-blue-50/70 border border-blue-200/90 rounded-xl text-xs">
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <FileCheck2 className="w-4 h-4 text-primary-600 shrink-0" />
-                    <div className="min-w-0">
-                      <p className="font-semibold text-stone-900 truncate">{extraDocFile.name}</p>
-                      <p className="text-[10px] text-stone-500">{(extraDocFile.size / 1024).toFixed(0)} KB • Attached</p>
+                  <div className="mt-6 pt-5 border-t border-[#EEE6DA] flex items-center justify-between text-xs text-body">
+                    <span>Already have an account?</span>
+                    <Link
+                      href="/login"
+                      className="text-primary-700 hover:text-primary-800 font-semibold inline-flex items-center gap-1 group"
+                    >
+                      <span>Sign in</span>
+                      <ArrowRight
+                        className="w-3.5 h-3.5 transition-transform duration-150 group-hover:translate-x-0.5"
+                        aria-hidden="true"
+                      />
+                    </Link>
+                  </div>
+                </div>
+              )}
+
+              {/* STEP 2: EMAIL COLLECTION */}
+              {step === 2 && (
+                <form onSubmit={handleContinueEmail} className="flex flex-col">
+                  <div className="flex items-center justify-between text-xs mb-2">
+                    <span className="font-medium text-primary-700">Step 2 of 5</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setErrorMessage("");
+                        setStep(1);
+                      }}
+                      className="text-body hover:text-deep inline-flex items-center gap-1 font-medium"
+                    >
+                      <ArrowLeft className="w-3 h-3" aria-hidden="true" />
+                      <span>Change role ({role === "student" ? "Student" : "Alum"})</span>
+                    </button>
+                  </div>
+
+                  <h2 className="font-serif text-2xl sm:text-[26px] font-semibold text-deep">
+                    {role === "student"
+                      ? "What's your student email?"
+                      : "What's your email address?"}
+                  </h2>
+                  <p className="text-sm text-body mt-1 mb-6">
+                    {role === "student"
+                      ? "Enter your email to receive a 6-digit verification code."
+                      : "Enter your email for alumni identity verification."}
+                  </p>
+
+                  <AuthInput
+                    id="register-email"
+                    label="Email address"
+                    type="email"
+                    placeholder={role === "student" ? "name@university.edu" : "name@alumni.edu"}
+                    value={email}
+                    onChange={(e) => {
+                      setEmail(e.target.value);
+                      if (errorMessage) setErrorMessage("");
+                    }}
+                    icon={<Mail className="w-4 h-4" />}
+                    autoFocus
+                    required
+                    error={errorMessage}
+                  />
+
+                  <button
+                    type="submit"
+                    disabled={isLoading}
+                    className="w-full bg-primary-600 hover:bg-primary-700 active:scale-[0.98] text-white rounded-xl py-3 mt-5 flex justify-center items-center gap-2 font-semibold text-sm disabled:opacity-60"
+                  >
+                    {isLoading ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        <span>Sending verification code...</span>
+                      </>
+                    ) : (
+                      <>
+                        <span>Send verification code</span>
+                        <ArrowRight className="w-4 h-4" aria-hidden="true" />
+                      </>
+                    )}
+                  </button>
+                </form>
+              )}
+
+              {/* STEP 3: OTP VERIFICATION */}
+              {step === 3 && (
+                <form onSubmit={handleVerifyOtp} className="flex flex-col">
+                  <div className="flex items-center justify-between text-xs mb-2">
+                    <span className="font-medium text-primary-700">Step 3 of 5</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setErrorMessage("");
+                        setStep(2);
+                      }}
+                      className="text-body hover:text-deep inline-flex items-center gap-1 font-medium"
+                    >
+                      <ArrowLeft className="w-3 h-3" aria-hidden="true" />
+                      <span>Edit email</span>
+                    </button>
+                  </div>
+
+                  <h2 className="font-serif text-2xl sm:text-[26px] font-semibold text-deep">
+                    Verify your email.
+                  </h2>
+                  <p className="text-sm text-body mt-1 mb-5">
+                    We sent a 6-digit code to{" "}
+                    <span className="font-semibold text-deep">{email || "your email"}</span>.
+                  </p>
+
+                  <AuthInput
+                    id="register-otp"
+                    label="6-digit verification code"
+                    type="text"
+                    placeholder="123456"
+                    value={otp}
+                    onChange={(e) => {
+                      const val = e.target.value.replace(/\D/g, "").slice(0, 6);
+                      setOtp(val);
+                      if (errorMessage) setErrorMessage("");
+                    }}
+                    maxLength={6}
+                    className="tracking-[0.35em] text-center font-mono font-semibold text-base"
+                    icon={<ShieldCheck className="w-4 h-4" />}
+                    autoFocus
+                    required
+                    error={errorMessage}
+                  />
+
+                  <div className="flex items-center gap-2.5 p-3 mt-3.5 bg-parchment border border-[#E6DDD0] rounded-xl text-xs text-deep">
+                    <CheckCircle2 className="w-4 h-4 text-primary-700 shrink-0" aria-hidden="true" />
+                    <span>Check your inbox and spam folder for the 6-digit code.</span>
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={isLoading}
+                    className="w-full bg-primary-600 hover:bg-primary-700 active:scale-[0.98] text-white rounded-xl py-3 mt-5 flex justify-center items-center gap-2 font-semibold text-sm disabled:opacity-60"
+                  >
+                    {isLoading ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        <span>Verifying code...</span>
+                      </>
+                    ) : (
+                      <>
+                        <span>Verify email</span>
+                        <ArrowRight className="w-4 h-4" aria-hidden="true" />
+                      </>
+                    )}
+                  </button>
+
+                  <div className="flex items-center justify-between mt-4 text-xs text-body">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setErrorMessage("");
+                        setStep(2);
+                      }}
+                      className="hover:text-deep font-medium"
+                    >
+                      Use a different email
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleResendOtp}
+                      className="hover:text-deep font-medium"
+                    >
+                      Send a new code
+                    </button>
+                  </div>
+
+                  {resendNotification && (
+                    <div className="alma-step-enter text-center text-xs text-primary-700 mt-2 font-medium">
+                      A new code was dispatched to your inbox.
+                    </div>
+                  )}
+                </form>
+              )}
+
+              {/* STEP 4: PASSWORD CREATION + LIVE STRENGTH METER */}
+              {step === 4 && (
+                <form onSubmit={handleContinuePassword} className="flex flex-col">
+                  <div className="flex items-center justify-between text-xs mb-2">
+                    <span className="font-medium text-primary-700">Step 4 of 5</span>
+                    <span className="tabular-nums text-body">80%</span>
+                  </div>
+
+                  <h2 className="font-serif text-2xl sm:text-[26px] font-semibold text-deep">
+                    Create a password.
+                  </h2>
+                  <p className="text-sm text-body mt-1 mb-5">
+                    Use at least 8 characters. You&apos;ll finish your profile on the next step.
+                  </p>
+
+                  <AuthInput
+                    id="register-password"
+                    label="Password"
+                    type={showPassword ? "text" : "password"}
+                    placeholder="••••••••••••"
+                    value={password}
+                    onChange={(e) => {
+                      setPassword(e.target.value);
+                      if (errorMessage) setErrorMessage("");
+                    }}
+                    icon={<Lock className="w-4 h-4" />}
+                    rightIcon={
+                      showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />
+                    }
+                    rightIconLabel={showPassword ? "Hide password" : "Show password"}
+                    onRightIconClick={() => setShowPassword(!showPassword)}
+                    autoFocus
+                    required
+                    error={errorMessage}
+                  />
+
+                  {/* Live Password Strength Indicator */}
+                  <div className="mt-3.5 space-y-2">
+                    <div className="h-1.5 w-full rounded-full bg-parchment-strong overflow-hidden">
+                      <div
+                        className="h-full bg-primary-600 origin-left transition-transform duration-200 ease-[cubic-bezier(0.23,1,0.32,1)]"
+                        style={{ transform: `scaleX(${password ? Math.max(0.15, passwordScore / 3) : 0})` }}
+                      />
+                    </div>
+                    <div className="flex flex-wrap gap-x-4 gap-y-1.5 text-xs">
+                      {passwordChecks.map((check) => (
+                        <span
+                          key={check.label}
+                          className={`inline-flex items-center gap-1 transition-colors ${
+                            check.ok ? "text-deep font-medium" : "text-body/70"
+                          }`}
+                        >
+                          <Check
+                            className={`w-3.5 h-3.5 ${
+                              check.ok ? "text-primary-600" : "text-body/35"
+                            }`}
+                            aria-hidden="true"
+                          />
+                          <span>{check.label}</span>
+                        </span>
+                      ))}
                     </div>
                   </div>
+
+                  <button
+                    type="submit"
+                    className="w-full bg-primary-600 hover:bg-primary-700 active:scale-[0.98] text-white rounded-xl py-3 mt-6 flex justify-center items-center gap-2 font-semibold text-sm"
+                  >
+                    <span>Continue to your profile</span>
+                    <ArrowRight className="w-4 h-4" aria-hidden="true" />
+                  </button>
+                </form>
+              )}
+
+              {/* STEP 5A: STUDENT PROFILE SETUP */}
+              {step === 5 && role === "student" && (
+                <form onSubmit={handleCreateAccount} className="flex flex-col">
+                  <div className="flex items-center justify-between text-xs mb-2">
+                    <span className="font-medium text-primary-700">Step 5 of 5 · Student</span>
+                    <button
+                      type="button"
+                      onClick={() => setStep(4)}
+                      className="text-body hover:text-deep inline-flex items-center gap-1 font-medium"
+                    >
+                      <ArrowLeft className="w-3 h-3" aria-hidden="true" />
+                      <span>Back</span>
+                    </button>
+                  </div>
+
+                  <h2 className="font-serif text-2xl sm:text-[26px] font-semibold text-deep">
+                    A little about you.
+                  </h2>
+                  <p className="text-sm text-body mt-1 mb-5">
+                    Add your institution and the career areas you&apos;re exploring.
+                  </p>
+
+                  <div className="flex flex-col gap-3">
+                    <AuthInput
+                      id="student-full-name"
+                      label="Full name"
+                      type="text"
+                      placeholder="e.g. Riya Mehta"
+                      value={fullName}
+                      onChange={(e) => setFullName(e.target.value)}
+                      icon={<User className="w-4 h-4" />}
+                      required
+                    />
+
+                    <div>
+                      <span className="block text-xs font-medium text-deep mb-1.5">
+                        Institution
+                      </span>
+                      <div className="flex items-center gap-2.5 p-2.5 bg-parchment border border-[#E6DDD0] rounded-xl text-xs sm:text-sm text-deep font-medium select-none">
+                        <Building2 className="w-4 h-4 text-primary-700 shrink-0" aria-hidden="true" />
+                        <span>Lovely Professional University</span>
+                      </div>
+                    </div>
+
+                    <AuthInput
+                      id="student-career-interests"
+                      label="Career interests"
+                      type="text"
+                      placeholder="Design, data, product"
+                      value={careerInterests}
+                      onChange={(e) => setCareerInterests(e.target.value)}
+                      icon={<Compass className="w-4 h-4" />}
+                    />
+
+                    <AuthInput
+                      id="student-roles-exploring"
+                      label="Roles you're exploring"
+                      type="text"
+                      placeholder="Product designer, analyst"
+                      value={rolesExploring}
+                      onChange={(e) => setRolesExploring(e.target.value)}
+                      icon={<Briefcase className="w-4 h-4" />}
+                    />
+
+                    <AuthInput
+                      id="student-industries"
+                      label="Industries you're curious about"
+                      type="text"
+                      placeholder="Technology, healthcare"
+                      value={industriesCurious}
+                      onChange={(e) => setIndustriesCurious(e.target.value)}
+                      icon={<Globe className="w-4 h-4" />}
+                    />
+                  </div>
+
+                  {errorMessage && (
+                    <div className="alma-step-enter flex items-center gap-2 p-3 mt-3 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-800">
+                      <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" aria-hidden="true" />
+                      <span>{errorMessage}</span>
+                    </div>
+                  )}
+
+                  <button
+                    type="submit"
+                    disabled={isLoading}
+                    className="w-full bg-primary-600 hover:bg-primary-700 active:scale-[0.98] text-white rounded-xl py-3 mt-6 flex justify-center items-center gap-2 font-semibold text-sm disabled:opacity-60"
+                  >
+                    {isLoading ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        <span>Creating account...</span>
+                      </>
+                    ) : (
+                      <>
+                        <span>Create account</span>
+                        <ArrowRight className="w-4 h-4" aria-hidden="true" />
+                      </>
+                    )}
+                  </button>
+                </form>
+              )}
+
+              {/* STEP 5B: ALUMNI PROFILE SETUP */}
+              {step === 5 && role === "alumni" && (
+                <form onSubmit={handleCreateAccount} className="flex flex-col">
+                  <div className="flex items-center justify-between text-xs mb-2">
+                    <span className="font-medium text-primary-700">Step 5 of 5 · Alumni</span>
+                    <button
+                      type="button"
+                      onClick={() => setStep(4)}
+                      className="text-body hover:text-deep inline-flex items-center gap-1 font-medium"
+                    >
+                      <ArrowLeft className="w-3 h-3" aria-hidden="true" />
+                      <span>Back</span>
+                    </button>
+                  </div>
+
+                  <h2 className="font-serif text-2xl sm:text-[26px] font-semibold text-deep">
+                    A little about you.
+                  </h2>
+                  <p className="text-sm text-body mt-1 mb-5">
+                    Add your alumni details so your verification request can be reviewed.
+                  </p>
+
+                  <div className="flex flex-col gap-3">
+                    <AuthInput
+                      id="alumni-full-name"
+                      label="Full name"
+                      type="text"
+                      placeholder="e.g. Karan Verma"
+                      value={fullName}
+                      onChange={(e) => setFullName(e.target.value)}
+                      icon={<User className="w-4 h-4" />}
+                      required
+                    />
+
+                    <div>
+                      <span className="block text-xs font-medium text-deep mb-1.5">
+                        Institution
+                      </span>
+                      <div className="flex items-center gap-2.5 p-2.5 bg-parchment border border-[#E6DDD0] rounded-xl text-xs sm:text-sm text-deep font-medium select-none">
+                        <Building2 className="w-4 h-4 text-primary-700 shrink-0" aria-hidden="true" />
+                        <span>Lovely Professional University</span>
+                      </div>
+                    </div>
+
+                    <AuthInput
+                      id="alumni-institutional-id"
+                      label="Institutional ID"
+                      type="text"
+                      placeholder="Your former student ID"
+                      value={institutionalId}
+                      onChange={(e) => setInstitutionalId(e.target.value)}
+                      icon={<GraduationCap className="w-4 h-4" />}
+                    />
+
+                    <div className="grid grid-cols-2 gap-3">
+                      <AuthInput
+                        id="alumni-grad-year"
+                        label="Graduation year"
+                        type="text"
+                        placeholder="e.g. 2020"
+                        value={graduationYear}
+                        onChange={(e) => setGraduationYear(e.target.value)}
+                        icon={<Calendar className="w-4 h-4" />}
+                      />
+                      <AuthInput
+                        id="alumni-current-role"
+                        label="Current role"
+                        type="text"
+                        placeholder="e.g. Lead Designer"
+                        value={currentRole}
+                        onChange={(e) => setCurrentRole(e.target.value)}
+                        icon={<Briefcase className="w-4 h-4" />}
+                      />
+                    </div>
+
+                    <AuthInput
+                      id="alumni-industry"
+                      label="Industry"
+                      type="text"
+                      placeholder="e.g. FinTech, Healthcare"
+                      value={industry}
+                      onChange={(e) => setIndustry(e.target.value)}
+                      icon={<Globe className="w-4 h-4" />}
+                    />
+
+                    <AuthInput
+                      id="alumni-headline"
+                      label="Professional headline (optional)"
+                      type="text"
+                      placeholder="e.g. Building scalable cloud platforms"
+                      value={professionalHeadline}
+                      onChange={(e) => setProfessionalHeadline(e.target.value)}
+                      icon={<Briefcase className="w-4 h-4" />}
+                    />
+
+                    <AuthInput
+                      id="alumni-interests"
+                      label="Mentoring interests"
+                      type="text"
+                      placeholder="e.g. Portfolio reviews, career pivots"
+                      value={mentoringInterests}
+                      onChange={(e) => setMentoringInterests(e.target.value)}
+                      icon={<HeartHandshake className="w-4 h-4" />}
+                    />
+
+                    {/* Institutional ID Proof Upload */}
+                    <div className="w-full pt-1">
+                      <div className="text-xs font-medium text-deep mb-1.5 flex items-center justify-between">
+                        <span>
+                          Institutional ID Proof <span className="text-rose-600">*</span>
+                        </span>
+                        <span className="text-[11px] text-body">PDF, PNG, JPG (Max 10MB)</span>
+                      </div>
+                      {idProofFile ? (
+                        <div className="flex items-center justify-between p-3 bg-parchment border border-primary-300 rounded-xl text-xs">
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <FileCheck2 className="w-4 h-4 text-primary-700 shrink-0" />
+                            <div className="min-w-0">
+                              <p className="font-semibold text-deep truncate">{idProofFile.name}</p>
+                              <p className="text-[11px] text-body">
+                                {(idProofFile.size / 1024).toFixed(0)} KB · Ready to verify
+                              </p>
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setIdProofFile(null)}
+                            aria-label="Remove ID proof file"
+                            className="p-1 text-body hover:text-rose-600 rounded-lg ml-2 shrink-0"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      ) : (
+                        <label className="flex flex-col items-center justify-center p-4 border border-dashed border-[#D3C6B4] hover:border-primary-600 rounded-xl bg-parchment/50 hover:bg-primary-50/40 cursor-pointer transition-colors group">
+                          <UploadCloud className="w-5 h-5 text-body/70 group-hover:text-primary-700 mb-1" />
+                          <span className="text-xs font-semibold text-deep">
+                            Upload Institutional ID Proof
+                          </span>
+                          <span className="text-[11px] text-body mt-0.5">
+                            Student card, degree, or transcript
+                          </span>
+                          <input
+                            type="file"
+                            accept=".pdf,image/png,image/jpeg,image/webp"
+                            onChange={(e) => {
+                              const file = e.target.files?.[0];
+                              if (file) setIdProofFile(file);
+                            }}
+                            className="hidden"
+                          />
+                        </label>
+                      )}
+                    </div>
+
+                    {/* Optional Supporting Document */}
+                    <div className="w-full">
+                      <div className="text-xs font-medium text-deep mb-1.5 flex items-center justify-between">
+                        <span>Additional document (optional)</span>
+                        <span className="text-[11px] text-body">Offer letter or work ID</span>
+                      </div>
+                      {extraDocFile ? (
+                        <div className="flex items-center justify-between p-3 bg-parchment border border-primary-300 rounded-xl text-xs">
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <FileCheck2 className="w-4 h-4 text-primary-700 shrink-0" />
+                            <div className="min-w-0">
+                              <p className="font-semibold text-deep truncate">{extraDocFile.name}</p>
+                              <p className="text-[11px] text-body">
+                                {(extraDocFile.size / 1024).toFixed(0)} KB · Attached
+                              </p>
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setExtraDocFile(null)}
+                            aria-label="Remove supporting document"
+                            className="p-1 text-body hover:text-rose-600 rounded-lg ml-2 shrink-0"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      ) : (
+                        <label className="flex flex-col items-center justify-center p-3.5 border border-dashed border-[#D3C6B4] hover:border-primary-600 rounded-xl bg-parchment/50 hover:bg-primary-50/40 cursor-pointer transition-colors group">
+                          <UploadCloud className="w-5 h-5 text-body/70 group-hover:text-primary-700 mb-1" />
+                          <span className="text-xs font-medium text-deep">
+                            Upload supporting document
+                          </span>
+                          <input
+                            type="file"
+                            accept=".pdf,image/png,image/jpeg,image/webp"
+                            onChange={(e) => {
+                              const file = e.target.files?.[0];
+                              if (file) setExtraDocFile(file);
+                            }}
+                            className="hidden"
+                          />
+                        </label>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="mt-4">
+                    <LiveFaceCapture
+                      capturedPreviewUrl={facePreviewUrl}
+                      onCapture={(file, previewUrl) => {
+                        setFaceCaptureFile(file);
+                        setFacePreviewUrl(previewUrl);
+                      }}
+                    />
+                  </div>
+
+                  <div className="p-3 bg-parchment border border-[#E6DDD0] rounded-xl text-xs text-deep leading-relaxed mt-3">
+                    Your mentor profile stays pending until institutional staff verify your alumni status.
+                  </div>
+
+                  {errorMessage && (
+                    <div className="alma-step-enter flex items-center gap-2 p-3 mt-3 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-800">
+                      <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" aria-hidden="true" />
+                      <span>{errorMessage}</span>
+                    </div>
+                  )}
+
+                  <button
+                    type="submit"
+                    disabled={isLoading}
+                    className="w-full bg-primary-600 hover:bg-primary-700 active:scale-[0.98] text-white rounded-xl py-3 mt-5 flex justify-center items-center gap-2 font-semibold text-sm disabled:opacity-60"
+                  >
+                    {isLoading ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        <span>Creating account...</span>
+                      </>
+                    ) : (
+                      <>
+                        <span>Create account</span>
+                        <ArrowRight className="w-4 h-4" aria-hidden="true" />
+                      </>
+                    )}
+                  </button>
+                </form>
+              )}
+
+              {/* STEP 6: ACCOUNT CREATED SUCCESS */}
+              {step === 6 && (
+                <div className="flex flex-col items-center text-center py-4">
+                  <div className="alma-pop-in w-12 h-12 rounded-2xl bg-primary-100 border border-primary-300 text-primary-700 flex items-center justify-center mb-4">
+                    {role === "student" ? (
+                      <Check className="w-6 h-6 stroke-[2.5]" aria-hidden="true" />
+                    ) : (
+                      <Clock className="w-6 h-6 stroke-[2.2]" aria-hidden="true" />
+                    )}
+                  </div>
+                  <p className="text-xs font-medium text-primary-700">
+                    {role === "student" ? "Welcome to Alma" : "Verification submitted"}
+                  </p>
+                  <h2 className="font-serif text-2xl font-semibold text-deep mt-1 mb-2">
+                    {role === "student"
+                      ? `You're all set${fullName ? `, ${fullName.split(" ")[0]}` : ""}.`
+                      : "Verification request received."}
+                  </h2>
+                  <p className="text-sm text-body mb-6 leading-relaxed max-w-xs">
+                    {role === "student"
+                      ? "Your student account is active. Start exploring verified mentors right away."
+                      : "Your alumni profile and ID proof are pending verification by the Alumni Relations Office."}
+                  </p>
+
                   <button
                     type="button"
-                    onClick={() => setExtraDocFile(null)}
-                    className="p-1 text-stone-400 hover:text-rose-600 hover:bg-stone-100 rounded-lg transition-colors ml-2 shrink-0 cursor-pointer"
-                    title="Remove file"
+                    onClick={() =>
+                      router.push(
+                        role === "student" ? "/student/dashboard" : "/mentor/dashboard"
+                      )
+                    }
+                    className="w-full bg-primary-600 hover:bg-primary-700 active:scale-[0.98] text-white rounded-xl py-3 flex justify-center items-center gap-2 font-semibold text-sm"
                   >
-                    <X className="w-3.5 h-3.5" />
+                    <span>
+                      {role === "student"
+                        ? "Go to your dashboard"
+                        : "Check verification status"}
+                    </span>
+                    <ArrowRight className="w-4 h-4" aria-hidden="true" />
                   </button>
                 </div>
-              ) : (
-                <label className="flex flex-col items-center justify-center p-3.5 border border-dashed border-stone-300 hover:border-primary-600 rounded-xl bg-stone-50/60 hover:bg-blue-50/30 cursor-pointer transition-all group">
-                  <UploadCloud className="w-5 h-5 text-stone-400 group-hover:text-primary-600 mb-1 transition-colors" />
-                  <span className="text-xs font-medium text-stone-700 group-hover:text-primary-600">
-                    Upload Extra Supporting Document
-                  </span>
-                  <span className="text-[10px] text-stone-400 mt-0.5">
-                    Optional: Offer letter, company badge, or work certificate
-                  </span>
-                  <input
-                    type="file"
-                    accept=".pdf,image/png,image/jpeg,image/webp"
-                    onChange={(e) => {
-                      const file = e.target.files?.[0];
-                      if (file) setExtraDocFile(file);
-                    }}
-                    className="hidden"
-                  />
-                </label>
               )}
             </div>
           </div>
-
-          <div className="mt-4">
-            <LiveFaceCapture
-              capturedPreviewUrl={facePreviewUrl}
-              onCapture={(file, previewUrl) => {
-                setFaceCaptureFile(file);
-                setFacePreviewUrl(previewUrl);
-              }}
-            />
-          </div>
-
-          {/* Yellow/Orange pending banner */}
-          <div className="p-3 bg-amber-50/90 border border-amber-200/70 rounded-xl text-xs text-amber-800 leading-relaxed mt-3 flex items-start gap-2">
-            <span className="text-amber-500 font-bold shrink-0 mt-0.5">•</span>
-            <span>
-              Your mentor profile stays pending until the institution verifies your alumni status.
-            </span>
-          </div>
-
-          {errorMessage && (
-            <div className="flex items-center gap-2 p-3 mt-3 bg-rose-50 border border-rose-100 rounded-xl text-xs text-rose-700">
-              <AlertCircle className="w-4 h-4 text-rose-500 shrink-0" />
-              <span>{errorMessage}</span>
-            </div>
-          )}
-
-          <button
-            type="submit"
-            disabled={isLoading}
-            className="w-full bg-primary-600 hover:bg-primary-700 active:scale-[0.99] text-white rounded-lg py-3 mt-5 flex justify-center items-center gap-2 transition-all font-medium text-sm shadow-sm cursor-pointer disabled:opacity-60"
-          >
-            {isLoading ? (
-              <>
-                <Loader2 className="w-4 h-4 animate-spin" />
-                <span>Creating account...</span>
-              </>
-            ) : (
-              <>
-                <span>Create account</span>
-                <ArrowRight className="w-4 h-4" />
-              </>
-            )}
-          </button>
-        </form>
-      )}
-
-      {/* ================================================================ */}
-      {/* STEP 6: ACCOUNT CREATED SUCCESS                                  */}
-      {/* ================================================================ */}
-      {step === 6 && (
-        <div className="flex flex-col items-center text-center py-4">
-          <div className={`w-12 h-12 rounded-full flex items-center justify-center mb-4 ${
-            role === "student" ? "bg-emerald-100 text-emerald-600" : "bg-amber-100 text-amber-600"
-          }`}>
-            {role === "student" ? <Check className="w-6 h-6 stroke-[2.5]" /> : <Clock className="w-6 h-6 stroke-[2.5]" />}
-          </div>
-          <span className="uppercase tracking-widest text-[10px] font-semibold text-stone-400">
-            {role === "student" ? "WELCOME TO ALMA" : "VERIFICATION SUBMITTED"}
-          </span>
-          <h1 className="text-2xl font-bold text-stone-900 mt-1 mb-2 font-serif">
-            {role === "student"
-              ? `You're all set${fullName ? `, ${fullName.split(" ")[0]}` : ""}!`
-              : "Verification Request Received!"}
-          </h1>
-          <p className="text-xs sm:text-sm text-stone-500 mb-6 leading-relaxed max-w-xs">
-            {role === "student"
-              ? "Your student account is active. Start exploring verified mentors right away."
-              : "Your alumni profile and institutional ID proof are pending verification by the Alumni Relations Office. You will receive an email once your account has been verified."}
-          </p>
-
-          <button
-            type="button"
-            onClick={() => router.push(role === "student" ? "/student/dashboard" : "/mentor/dashboard")}
-            className="w-full bg-primary-600 hover:bg-primary-700 active:scale-[0.99] text-white rounded-lg py-3 flex justify-center items-center gap-2 transition-all font-medium text-sm shadow-sm cursor-pointer"
-          >
-            <span>{role === "student" ? "Go to your dashboard" : "Check Verification Status"}</span>
-            <ArrowRight className="w-4 h-4" />
-          </button>
         </div>
-      )}
-
-      {/* Bottom Lock Security Text (All steps) */}
-      <div className="flex items-center gap-2 text-xs text-stone-400 mt-6 justify-center text-center">
-        <Lock className="w-3.5 h-3.5 text-stone-400 shrink-0" />
-        <span>Your details are saved to your institution&apos;s Alma network.</span>
       </div>
     </div>
   );

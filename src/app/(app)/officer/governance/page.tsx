@@ -1,6 +1,5 @@
 import React from "react";
 import { redirect } from "next/navigation";
-import { ShieldAlert } from "lucide-react";
 import {
   getGovernanceDirectoryData,
   getOfficerBroadcastsForOfficer,
@@ -28,16 +27,12 @@ export default async function OfficerGovernancePage() {
   }
 
   return (
-    <div className="max-w-7xl mx-auto space-y-6">
-      <div className="space-y-1">
-        <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-rose-50 text-rose-800 border border-rose-200/80 text-xs font-semibold">
-          <ShieldAlert className="w-3.5 h-3.5" />
-          <span>Institutional Governance</span>
-        </div>
-        <h1 className="text-2xl font-bold font-serif text-stone-900 tracking-tight">
+    <div className="max-w-[1440px] mx-auto space-y-6">
+      <div className="alma-enter pb-5 border-b border-[#E6DDD0]">
+        <h1 className="text-3xl sm:text-4xl font-semibold font-serif text-deep tracking-tight">
           Governance Hub
         </h1>
-        <p className="text-xs text-stone-500 max-w-2xl">
+        <p className="text-sm text-body mt-1.5 max-w-2xl">
           Inspect Mentee and Mentor profiles, initiate or revoke 7-day account termination notices, manage institutional broadcasts, and resolve formal grievances.
         </p>
       </div>

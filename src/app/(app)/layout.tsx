@@ -1,6 +1,7 @@
 import React, { Suspense } from "react";
 import { redirect } from "next/navigation";
 import { NavigationProgressBar } from "@/components/shared/navigation-progress-bar";
+import { StationeryBackdrop } from "@/components/marketing/stationery-backdrop";
 import { verifySessionUser } from "@/lib/dal";
 import { getPlatformOpsSettings, type SerializedMaintenanceNotice } from "@/lib/admin-alerts";
 import { isAdminRole } from "@/lib/token-verify";
@@ -30,23 +31,24 @@ export default async function AppLayout({
   }
 
   return (
-    <div className="min-h-screen bg-background text-slate-800 selection:bg-blue-100 selection:text-blue-600">
+    <div className="alma-app-shell alma-light-canvas min-h-screen text-deep relative selection:bg-primary-200 selection:text-deep">
+      <StationeryBackdrop subtle />
       <Suspense fallback={null}>
         <NavigationProgressBar />
       </Suspense>
       {maintenanceNotice && (
         <div
           role="status"
-          className={`border-b px-4 py-2 text-center text-xs font-medium ${
+          className={`relative z-20 border-b px-4 py-2 text-center text-xs font-medium ${
             maintenanceNotice.severity === "warning"
               ? "border-amber-200 bg-amber-50 text-amber-900"
-              : "border-[#fed7aa] bg-[#fff7ed] text-[#2d2038]"
+              : "border-[#E6DDD0] bg-parchment text-deep"
           }`}
         >
           <span>{maintenanceNotice.message}</span>
         </div>
       )}
-      {children}
+      <div className="relative z-10 flex min-h-screen flex-col">{children}</div>
     </div>
   );
 }

@@ -127,7 +127,6 @@ export function RelationshipMomentum({ initialPairings }: RelationshipMomentumPr
         >
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold text-emerald-800">Healthy Momentum</span>
-            <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse" />
           </div>
           <p className="text-2xl font-bold text-stone-900 mt-2">{healthyCount}</p>
           <p className="text-[11px] text-stone-500 mt-0.5">Active within last 7 days</p>
@@ -231,21 +230,18 @@ export function RelationshipMomentum({ initialPairings }: RelationshipMomentumPr
 
                     {/* Health Tag */}
                     {pairing.health === "healthy" && (
-                      <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-100 text-emerald-800 flex items-center gap-1">
-                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-600" />
-                        <span>Healthy</span>
+                      <span className="px-2 py-0.5 rounded-md text-[11px] font-medium bg-[#FAF4EC] text-deep border border-[#E6DDD0]">
+                        Healthy
                       </span>
                     )}
                     {pairing.health === "at_risk" && (
-                      <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-100 text-amber-800 flex items-center gap-1">
-                        <span className="w-1.5 h-1.5 rounded-full bg-amber-600" />
-                        <span>At Risk</span>
+                      <span className="px-2 py-0.5 rounded-md text-[11px] font-medium bg-amber-50 text-amber-800 border border-amber-200">
+                        At Risk
                       </span>
                     )}
                     {pairing.health === "stalled" && (
-                      <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-rose-100 text-rose-800 flex items-center gap-1">
-                        <span className="w-1.5 h-1.5 rounded-full bg-rose-600" />
-                        <span>Stalled</span>
+                      <span className="px-2 py-0.5 rounded-md text-[11px] font-medium bg-rose-50 text-rose-700 border border-rose-200">
+                        Stalled
                       </span>
                     )}
                   </div>

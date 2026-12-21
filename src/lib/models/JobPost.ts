@@ -40,6 +40,7 @@ export interface IJobPost extends Document {
   offersReferral: boolean;
   referralNote?: string;
   referralLimit?: number;
+  expiresAt: Date;
   status: "active" | "closed";
   createdAt: Date;
   updatedAt: Date;
@@ -148,6 +149,10 @@ const JobPostSchema = new Schema<IJobPost>(
       default: "active",
       index: true,
     },
+    expiresAt: {
+      type: Date,
+      required: true,
+    },
   },
   {
     timestamps: true,
@@ -157,6 +162,8 @@ const JobPostSchema = new Schema<IJobPost>(
 
 JobPostSchema.index({ institutionId: 1, status: 1, createdAt: -1 });
 JobPostSchema.index({ institutionId: 1, domain: 1, jobType: 1, offersReferral: 1 });
+// MongoDB removes expired listings asynchronously; feed queries also filter by expiresAt.
+JobPostSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
 
 export interface IJobReferralRequest extends Document {
   _id: mongoose.Types.ObjectId;

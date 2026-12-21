@@ -16,8 +16,12 @@ import {
 } from "@/lib/admin-context";
 import { isOfficerRole } from "@/lib/token-verify";
 import { redis, isRedisAvailable } from "@/lib/redis";
-import { checkMlServiceHealth } from "@/lib/recommendation/embedding";
+import {
+  getConfiguredMlServiceUrl,
+  probeMlServiceHealth,
+} from "@/lib/recommendation/embedding";
 import { buildAlmaEmailHtml, escapeHtml, sendAlmaEmail } from "@/lib/email";
+import { probeGrafanaLoki } from "@/lib/loki-logger";
 import { DEFAULT_INSTITUTION_NAME } from "@/lib/config";
 
 export type ProvisionableOfficerRole =
@@ -115,7 +119,7 @@ async function sendOfficerCredentialEmail(params: {
       : "Alumni Relations Officer";
   const subject = params.isReset
     ? `Your Alma ${roleLabel} password has been reset`
-    : `Welcome to Alma — Your ${roleLabel} account credentials`;
+    : `Welcome to Alma â€” Your ${roleLabel} account credentials`;
   const heading = params.isReset
     ? "Your Officer Password Was Reset"
     : "Your Alumni Officer Account Is Ready";
@@ -268,24 +272,25 @@ async function probeServiceHealth(): Promise<ServiceProbeStatus[]> {
 
   // 3. FastAPI ML Service /api/health
   const mlStart = Date.now();
-  const mlConfigured = Boolean(process.env.ML_SERVICE_URL?.trim());
+  const mlUrl = getConfiguredMlServiceUrl();
+  const mlConfigured = Boolean(mlUrl);
   if (!mlConfigured) {
     probes.push({
       key: "ml_service",
       label: "Recommendation ML Service",
       status: "unconfigured",
-      detail: "ML_SERVICE_URL not configured; heuristic matching active",
+      detail: "Neither ALMA_ML_SERVICE_URL nor ML_SERVICE_URL is configured; heuristic matching is active",
     });
   } else {
-    const mlHealthy = await checkMlServiceHealth();
+    const mlHealth = await probeMlServiceHealth();
     probes.push({
       key: "ml_service",
       label: "Recommendation ML Service",
-      status: mlHealthy ? "healthy" : "down",
+      status: mlHealth.healthy ? "healthy" : "down",
       latencyMs: Date.now() - mlStart,
-      detail: mlHealthy
+      detail: mlHealth.healthy
         ? "BGE embedding service responding"
-        : "ML /api/health unreachable or model warming up",
+        : `${mlHealth.detail} Target: ${mlUrl}`,
     });
   }
 
@@ -329,6 +334,16 @@ async function probeServiceHealth(): Promise<ServiceProbeStatus[]> {
       : "Cloudinary credentials unset",
   });
 
+  // 7. Grafana Cloud Loki External Log Sink
+  const lokiProbe = await probeGrafanaLoki();
+  probes.push({
+    key: "grafana_loki",
+    label: "Grafana Cloud Loki",
+    status: lokiProbe.status,
+    latencyMs: lokiProbe.latencyMs,
+    detail: lokiProbe.detail,
+  });
+
   return probes;
 }
 
@@ -346,12 +361,6 @@ export async function getAdminOverviewData(): Promise<
         suspended: number;
         pendingPasswordSetup: number;
       };
-      adminSummary: {
-        total: number;
-        active: number;
-        twoFactorEnabled: number;
-        suspended: number;
-      };
       services: ServiceProbeStatus[];
       runtime: {
         nodeVersion: string;
@@ -366,18 +375,12 @@ export async function getAdminOverviewData(): Promise<
   try {
     const adminCtx = await getAdminContext();
 
-    const [officerDocs, adminDocs, recentLogDocs, services] = await Promise.all([
+    const [officerDocs, recentLogDocs, services] = await Promise.all([
       User.find({
         role: { $in: ["alumni_relations_officer", "placement_officer"] },
         isDeleted: { $ne: true },
       })
         .select("isSuspended mustChangePassword")
-        .lean(),
-      User.find({
-        role: "administrator",
-        isDeleted: { $ne: true },
-      })
-        .select("isSuspended twoFactorEnabled")
         .lean(),
       SystemLog.find({}).sort({ createdAt: -1 }).limit(10).lean(),
       probeServiceHealth(),
@@ -399,12 +402,6 @@ export async function getAdminOverviewData(): Promise<
         pendingPasswordSetup: officerDocs.filter(
           (o) => !o.isSuspended && Boolean(o.mustChangePassword)
         ).length,
-      },
-      adminSummary: {
-        total: adminDocs.length,
-        active: adminDocs.filter((a) => !a.isSuspended).length,
-        twoFactorEnabled: adminDocs.filter((a) => Boolean(a.twoFactorEnabled)).length,
-        suspended: adminDocs.filter((a) => Boolean(a.isSuspended)).length,
       },
       services,
       runtime: {
@@ -1031,402 +1028,6 @@ export async function updateAdminPassword(input: {
     return {
       success: false,
       error: error instanceof Error ? error.message : "Unable to update password.",
-    };
-  }
-}
-
-// ============================================================================
-// PEER ADMINISTRATOR PROVISIONING & MANAGEMENT
-// ============================================================================
-
-export interface AdminAccountItem {
-  id: string;
-  name: string;
-  email: string;
-  institutionId: string;
-  mustChangePassword: boolean;
-  isSuspended: boolean;
-  suspendedReason: string | null;
-  twoFactorEnabled: boolean;
-  lastLoginAt: string | null;
-  createdAt: string;
-}
-
-function serializeAdminUser(doc: {
-  _id: unknown;
-  name?: string;
-  email: string;
-  institutionId?: string;
-  mustChangePassword?: boolean;
-  isSuspended?: boolean;
-  suspendedReason?: string | null;
-  twoFactorEnabled?: boolean;
-  lastLoginAt?: Date | null;
-  createdAt?: Date;
-}): AdminAccountItem {
-  return {
-    id: String(doc._id),
-    name: doc.name || doc.email.split("@")[0],
-    email: doc.email,
-    institutionId: doc.institutionId || "INST-001",
-    mustChangePassword: Boolean(doc.mustChangePassword),
-    isSuspended: Boolean(doc.isSuspended),
-    suspendedReason: doc.suspendedReason ?? null,
-    twoFactorEnabled: Boolean(doc.twoFactorEnabled),
-    lastLoginAt: doc.lastLoginAt ? new Date(doc.lastLoginAt).toISOString() : null,
-    createdAt: doc.createdAt
-      ? new Date(doc.createdAt).toISOString()
-      : new Date().toISOString(),
-  };
-}
-
-export async function getAdminAccountsData(): Promise<
-  | {
-      success: true;
-      currentAdminId: string;
-      admins: AdminAccountItem[];
-      institutions: AdminInstitutionOption[];
-    }
-  | { success: false; errorCode: AdminActionErrorCode; error: string }
-> {
-  try {
-    const ctx = await getAdminContext();
-
-    const [adminDocs, institutions] = await Promise.all([
-      User.find({
-        role: "administrator",
-        isDeleted: { $ne: true },
-      })
-        .sort({ createdAt: -1 })
-        .lean(),
-      resolveInstitutionOptions(),
-    ]);
-
-    return {
-      success: true,
-      currentAdminId: ctx.adminId,
-      admins: adminDocs.map(serializeAdminUser),
-      institutions,
-    };
-  } catch (error) {
-    const plain = toPlainDatabaseError(error);
-    return {
-      success: false,
-      errorCode: classifyAdminError(plain),
-      error: plain.message || "Unable to load administrator directory.",
-    };
-  }
-}
-
-export async function provisionAdminAccount(input: {
-  name: string;
-  email: string;
-  password: string;
-  institutionId?: string;
-  mustChangePassword?: boolean;
-  sendEmail?: boolean;
-}): Promise<{
-  success: boolean;
-  adminAccount?: AdminAccountItem;
-  issuedPassword?: string;
-  emailSent?: boolean;
-  emailSkipped?: boolean;
-  emailWarning?: string;
-  error?: string;
-}> {
-  try {
-    const actor = await getAdminContext();
-
-    const cleanName = typeof input.name === "string" ? input.name.trim() : "";
-    const cleanEmail =
-      typeof input.email === "string" ? input.email.trim().toLowerCase() : "";
-    const rawPassword = typeof input.password === "string" ? input.password : "";
-
-    if (cleanName.length < 2 || cleanName.length > 100) {
-      return { success: false, error: "Administrator name must be 2 to 100 characters." };
-    }
-
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
-      return { success: false, error: "Please enter a valid email address." };
-    }
-
-    const strengthError = validatePasswordStrength(rawPassword);
-    if (strengthError) {
-      return { success: false, error: strengthError };
-    }
-
-    const existing = await User.collection.findOne({ email: cleanEmail });
-    if (existing) {
-      return {
-        success: false,
-        error: "An account with this email address already exists.",
-      };
-    }
-
-    const targetInstCode =
-      typeof input.institutionId === "string" && input.institutionId.trim()
-        ? input.institutionId.trim().toUpperCase()
-        : "INST-001";
-
-    const instDoc = await Institution.findOne({ code: targetInstCode }).lean();
-    const institutionName = instDoc?.name || DEFAULT_INSTITUTION_NAME;
-
-    const hashedPassword = await bcrypt.hash(rawPassword, 12);
-    const requirePasswordChange = Boolean(input.mustChangePassword);
-
-    const createdAdmin = await User.create({
-      email: cleanEmail,
-      name: cleanName,
-      password: hashedPassword,
-      role: "administrator",
-      institutionId: targetInstCode,
-      isVerified: true,
-      verificationStatus: "verified",
-      mustChangePassword: requirePasswordChange,
-      isSuspended: false,
-      twoFactorEnabled: false,
-      createdByAdminId: new mongoose.Types.ObjectId(actor.adminId),
-    });
-
-    let emailSent = false;
-    let emailSkipped = true;
-    let emailWarning: string | undefined;
-
-    if (input.sendEmail !== false) {
-      const delivery = await sendAlmaEmail({
-        to: cleanEmail,
-        subject: "Welcome to Alma — Your System Administrator credentials",
-        text: `Hello ${cleanName},\n\nAn Alma System Administrator account has been created for you at ${institutionName}.\n\nEmail: ${cleanEmail}\nPassword: ${rawPassword}\n\nNote: Sign-in requires 2FA verification via email code or enrolled TOTP.`,
-        html: buildAlmaEmailHtml({
-          previewText: `Your Alma System Administrator account is ready.`,
-          institutionName,
-          ctaLabel: "Sign In to Admin Portal",
-          ctaPath: "/login",
-          ctaVariant: "dark",
-          bodyHtml: `
-            <h2 style="margin:0 0 12px 0;font-size:20px;font-weight:700;color:#1c1917;">System Administrator Account Provisioned</h2>
-            <p style="font-size:15px;margin:0 0 16px 0;color:#334155;">Hello ${escapeHtml(cleanName)}, an administrator account has been created for you at ${escapeHtml(institutionName)}.</p>
-            <div style="background-color:#fafaf9;border:1px solid #e7e5e4;border-radius:12px;padding:16px 18px;margin:18px 0;">
-              <p style="margin:0 0 6px 0;font-size:13px;color:#57534e;"><strong>Email:</strong> ${escapeHtml(cleanEmail)}</p>
-              <p style="margin:0;font-size:13px;color:#57534e;"><strong>Password:</strong> <code style="font-family:ui-monospace,monospace;">${escapeHtml(rawPassword)}</code></p>
-            </div>
-            <p style="font-size:13px;color:#64748b;margin:0;">All administrator sign-ins require 2FA verification. Please enroll an Authenticator app in Admin Security after signing in.</p>
-          `,
-        }),
-      });
-      emailSent = !delivery.error && !delivery.skipped;
-      emailSkipped = Boolean(delivery.skipped);
-      emailWarning = delivery.error ? String(delivery.error) : undefined;
-    }
-
-    await Promise.all([
-      AuditLog.create({
-        institutionId: targetInstCode,
-        actorId: new mongoose.Types.ObjectId(actor.adminId),
-        actorRole: actor.role,
-        action: "ADMIN_PROVISIONED",
-        resource: "User",
-        resourceId: String(createdAdmin._id),
-        details: {
-          newAdminEmail: cleanEmail,
-          newAdminName: cleanName,
-          emailSent,
-        },
-        timestamp: new Date(),
-      }),
-      writeSystemLog({
-        level: "info",
-        category: "admin",
-        action: "ADMIN_PROVISIONED",
-        message: `Admin ${actor.adminEmail} created administrator account ${cleanEmail} (${targetInstCode}).`,
-        actorId: actor.adminId,
-        actorRole: actor.role,
-        actorEmail: actor.adminEmail,
-        institutionId: targetInstCode,
-        metadata: { newAdminId: String(createdAdmin._id), emailSent },
-      }),
-    ]);
-
-    revalidatePath("/admin");
-    revalidatePath("/admin/admins");
-
-    return {
-      success: true,
-      adminAccount: serializeAdminUser(createdAdmin),
-      issuedPassword: rawPassword,
-      emailSent,
-      emailSkipped,
-      emailWarning,
-    };
-  } catch (error) {
-    console.error("Failed to provision admin account:", error);
-    return {
-      success: false,
-      error: error instanceof Error ? error.message : "Error creating administrator account.",
-    };
-  }
-}
-
-export async function resetAdminAccountPassword(input: {
-  targetAdminId: string;
-  customPassword?: string;
-  mustChangePassword?: boolean;
-}): Promise<{
-  success: boolean;
-  adminEmail?: string;
-  issuedPassword?: string;
-  error?: string;
-}> {
-  try {
-    const actor = await getAdminContext();
-
-    if (!mongoose.isValidObjectId(input.targetAdminId)) {
-      return { success: false, error: "Invalid administrator ID." };
-    }
-
-    const target = await User.findOne({
-      _id: input.targetAdminId,
-      role: "administrator",
-      isDeleted: { $ne: true },
-    });
-
-    if (!target) {
-      return { success: false, error: "Administrator account not found." };
-    }
-
-    const newPassword =
-      input.customPassword && input.customPassword.length > 0
-        ? input.customPassword
-        : generateStrongTemporaryPassword(14);
-
-    const strengthError = validatePasswordStrength(newPassword);
-    if (strengthError) {
-      return { success: false, error: strengthError };
-    }
-
-    target.password = await bcrypt.hash(newPassword, 12);
-    if (typeof input.mustChangePassword === "boolean") {
-      target.mustChangePassword = input.mustChangePassword;
-    }
-    await target.save();
-
-    await AuthRefreshToken.updateMany(
-      { userId: target._id, isRevoked: false },
-      { $set: { isRevoked: true, revokedAt: new Date() } }
-    );
-
-    await Promise.all([
-      AuditLog.create({
-        institutionId: target.institutionId || "INST-001",
-        actorId: new mongoose.Types.ObjectId(actor.adminId),
-        actorRole: actor.role,
-        action: "ADMIN_PASSWORD_RESET",
-        resource: "User",
-        resourceId: String(target._id),
-        details: { targetEmail: target.email },
-        timestamp: new Date(),
-      }),
-      writeSystemLog({
-        level: "warn",
-        category: "auth",
-        action: "ADMIN_PASSWORD_RESET",
-        message: `Admin ${actor.adminEmail} reset password for administrator ${target.email}.`,
-        actorId: actor.adminId,
-        actorRole: actor.role,
-        actorEmail: actor.adminEmail,
-        institutionId: target.institutionId || "INST-001",
-      }),
-    ]);
-
-    revalidatePath("/admin/admins");
-    return {
-      success: true,
-      adminEmail: target.email,
-      issuedPassword: newPassword,
-    };
-  } catch (error) {
-    console.error("Failed to reset admin password:", error);
-    return {
-      success: false,
-      error: error instanceof Error ? error.message : "Unable to reset administrator password.",
-    };
-  }
-}
-
-export async function toggleAdminSuspension(input: {
-  targetAdminId: string;
-  suspend: boolean;
-  reason?: string;
-}): Promise<{ success: boolean; error?: string }> {
-  try {
-    const actor = await getAdminContext();
-
-    if (input.targetAdminId === actor.adminId) {
-      return { success: false, error: "You cannot suspend your own administrator account." };
-    }
-
-    if (!mongoose.isValidObjectId(input.targetAdminId)) {
-      return { success: false, error: "Invalid administrator ID." };
-    }
-
-    const target = await User.findOne({
-      _id: input.targetAdminId,
-      role: "administrator",
-      isDeleted: { $ne: true },
-    });
-
-    if (!target) {
-      return { success: false, error: "Administrator account not found." };
-    }
-
-    const cleanReason =
-      typeof input.reason === "string" ? input.reason.trim().slice(0, 500) : "";
-
-    target.isSuspended = input.suspend;
-    target.suspendedAt = input.suspend ? new Date() : null;
-    target.suspendedReason = input.suspend
-      ? cleanReason || "Suspended by System Administration"
-      : null;
-    await target.save();
-
-    if (input.suspend) {
-      await AuthRefreshToken.updateMany(
-        { userId: target._id, isRevoked: false },
-        { $set: { isRevoked: true, revokedAt: new Date() } }
-      );
-    }
-
-    await Promise.all([
-      AuditLog.create({
-        institutionId: target.institutionId || "INST-001",
-        actorId: new mongoose.Types.ObjectId(actor.adminId),
-        actorRole: actor.role,
-        action: input.suspend ? "ADMIN_SUSPENDED" : "ADMIN_RESTORED",
-        resource: "User",
-        resourceId: String(target._id),
-        details: { targetEmail: target.email, reason: target.suspendedReason },
-        timestamp: new Date(),
-      }),
-      writeSystemLog({
-        level: input.suspend ? "warn" : "info",
-        category: "admin",
-        action: input.suspend ? "ADMIN_SUSPENDED" : "ADMIN_RESTORED",
-        message: `Admin ${actor.adminEmail} ${input.suspend ? "suspended" : "restored"} administrator ${target.email}.`,
-        actorId: actor.adminId,
-        actorRole: actor.role,
-        actorEmail: actor.adminEmail,
-        institutionId: target.institutionId || "INST-001",
-      }),
-    ]);
-
-    revalidatePath("/admin");
-    revalidatePath("/admin/admins");
-    return { success: true };
-  } catch (error) {
-    console.error("Failed to toggle admin suspension:", error);
-    return {
-      success: false,
-      error: error instanceof Error ? error.message : "Unable to update administrator status.",
     };
   }
 }

@@ -2,7 +2,7 @@
 
 A complete reference explaining the purpose, responsibilities, server/client boundaries, data dependencies, and Server Actions for every file inside [`src/app/(app)/student/`](../src/app/(app)/student/).
 
-> **Total Files:** `21` files across `layout`, `dashboard`, `mentors`, `mentorship`, `analytics`, and `profile`.
+> **Total Files:** `23` files across `layout`, `dashboard`, `mentors`, `mentorship`, `jobs`, `analytics`, and `profile`.
 
 ---
 
@@ -10,11 +10,12 @@ A complete reference explaining the purpose, responsibilities, server/client bou
 
 ```mermaid
 flowchart TB
-    Layout["layout.tsx<br/>Auth + Role Guard + StudentHeader"] --> Index["page.tsx<br/>Redirects to /student/dashboard"]
-    Layout --> Dashboard["dashboard/page.tsx<br/>StudentDashboardView"]
+    Layout["layout.tsx<br/>verifySessionUser + StudentHeader + ChatDrawerProvider"] --> Index["page.tsx<br/>Redirects to /student/dashboard"]
+    Layout --> Dashboard["dashboard/page.tsx<br/>StudentDashboardView (Unified Workspace)"]
     Layout --> Mentors["mentors/page.tsx<br/>StudentMentorsDirectory"]
     Layout --> Mentorship["mentorship/page.tsx<br/>StudentMentorshipHubView / Empty State"]
     Layout --> Chat["mentorship/[mentorId]/chat/page.tsx<br/>StudentChatView"]
+    Layout --> Jobs["jobs/page.tsx<br/>StudentJobsFeed"]
     Layout --> Analytics["analytics/page.tsx<br/>StudentAnalyticsView"]
     Layout --> Profile["profile/page.tsx<br/>StudentProfileEditor"]
 
@@ -36,9 +37,9 @@ flowchart TB
 
 | File | Kind | Purpose & Responsibilities |
 | :--- | :--- | :--- |
-| [`layout.tsx`](../src/app/(app)/student/layout.tsx) | Server Component | **Student Portal Auth & Role Guard.** Reads `access_token` cookie and verifies it via `verifyAccess()`. Deletes stale auth cookies (`access_token`, `refresh_token`, `better-auth.session_token`) and redirects to `/login` if missing, invalid, or user is deleted. Redirects mentors (`alumni`, `mentor`, `alumni_mentor`) to `/mentor/dashboard` and officers (`alumni_relations_officer`, `placement_officer`) to `/officer`. Loads `getCachedUser()` + `getCachedStudentProfile()` (`React.cache()`) and wraps every student route in `<StudentHeader />`. |
+| [`layout.tsx`](../src/app/(app)/student/layout.tsx) | Server Component | **Student Portal Auth & Role Guard.** Authenticates via `verifySessionUser()`. Redirects non-student, missing, or deleted users through `GET /api/v1/auth/clear-session` (strict 4-portal isolation) and routes `terminationStatus === "pending_termination"` accounts to `/account-notice`. Wraps all student pages in `<StudentHeader />`. |
 | [`page.tsx`](../src/app/(app)/student/page.tsx) | Server Component | **Portal Entry Redirect.** Visiting `/student` immediately calls `redirect("/student/dashboard")`. |
-| [`_components/student-header.tsx`](../src/app/(app)/student/_components/student-header.tsx) | Client Component | **Persistent Top Navigation Bar.** Renders the Alma logo, 5 navigation tabs (`Dashboard`, `Mentors`, `My Mentorship`, `Analytics`, `Profile`) with `prefetch={true}` and legacy route active-state matching (`/mentors`, `/mentorship`, `/analytics`, `/dashboard`), `Student Portal` badge, avatar/initials link to `/student/profile`, and sign-out button calling `POST /api/v1/auth/logout`. |
+| [`_components/student-header.tsx`](../src/app/(app)/student/_components/student-header.tsx) | Client Component | **Persistent Top Navigation Bar (`f75f250` Alma × LPU Shell).** Renders the Alma emblem, workspace navigation (`Dashboard`, `Mentors`, `Jobs & Referrals`, `My Mentorship`, `Analytics`, `Profile`), `<QuickJumpPalette />` (`Ctrl`/`Cmd+K`), global `<ChatDrawer />` trigger, institutional broadcast/grievance controls, and `<UserAccountMenu />` with clean sign-out (`POST /api/v1/auth/logout`). |
 
 ---
 
@@ -46,8 +47,8 @@ flowchart TB
 
 | File | Kind | Purpose & Responsibilities |
 | :--- | :--- | :--- |
-| [`dashboard/page.tsx`](../src/app/(app)/student/dashboard/page.tsx) | Server Component | **Dashboard Data Loader (`/student/dashboard`).** Authenticates via `access_token`, fetches `getCachedActiveMentorships()`, `getCachedUser()`, `getCachedStudentProfile()`, all upcoming `scheduled` sessions across both `Session` and `MentorSession` (serialized via `serializeSession()`, deduplicated, and sorted chronologically), `Goal` docs, and `Action` items in parallel. Seeds 3 starter `Action` tasks via `Action.insertMany()` if the student has none yet, computes `goalsData` completion percentages, and renders `<StudentDashboardView />`. |
-| [`dashboard/_components/student-dashboard-view.tsx`](../src/app/(app)/student/dashboard/_components/student-dashboard-view.tsx) | Client Component | **Interactive Dashboard & Daily Planner UI.** Displays reputation points (`+20/task`), the **Next on Your Calendar** auto-rolling carousel (cycling through all upcoming sessions every `15s`, pausing on hover/focus, with `1 / N` counter, Prev/Next buttons, clickable dots, meeting links / 15-min `linkNotice`, and prerequisites), goal progress summary, and a categorized task planner (`Ongoing`, `Completed`, `Missed` via `categorizeTasks()`). Handles optimistic task toggling (`toggleActionCompletion`) and task create/edit/delete modals (`createTaskAction`, `updateTaskAction`, `deleteTaskAction`). |
+| [`dashboard/page.tsx`](../src/app/(app)/student/dashboard/page.tsx) | Server Component | **Consolidated Workspace Loader (`/student/dashboard`).** Authenticates via `verifySessionUser()` and loads `loadStudentWorkspaceData()` ([`src/lib/student-workspace-data.ts`](../src/lib/student-workspace-data.ts)), aggregating active mentorships, upcoming `Session` + `MentorSession` bookings, goals, 3-ledger tasks, pending requests, shared notes, and 12-month analytics in one parallel pass. |
+| [`dashboard/_components/student-dashboard-view.tsx`](../src/app/(app)/student/dashboard/_components/student-dashboard-view.tsx) | Client Component | **Unified Dashboard & Daily Planner UI.** Integrates workspace tabs (`Overview`, `Mentorship`, `Analytics`, `Tasks`), institutional announcement banners (`<OfficerAnnouncementsStrip />`), grievance drawer trigger (`<FormalGrievancePanel />`), reputation points (`+20/task`), **Next on Your Calendar** session carousel (with 15-min `linkNotice`), and categorized tasks (`Ongoing`, `Completed`, `Missed`). |
 
 ---
 
@@ -76,7 +77,16 @@ flowchart TB
 
 ---
 
-## 5. Student Analytics & Performance (`2` files)
+## 5. Alumni Job & Referral Board (`2` files)
+
+| File | Kind | Purpose & Responsibilities |
+| :--- | :--- | :--- |
+| [`jobs/page.tsx`](../src/app/(app)/student/jobs/page.tsx) | Server Component | **Job Board Loader (`/student/jobs`).** Authenticates via `verifySessionUser()` and loads active `JobPost` opportunities + the student's existing `JobReferralRequest` history via [`src/actions/jobs.ts`](../src/actions/jobs.ts), stripped of private mentor contact emails (Invariant 2). |
+| [`jobs/_components/student-jobs-feed.tsx`](../src/app/(app)/student/jobs/_components/student-jobs-feed.tsx) | Client Component | **Interactive Job & Referral Browser.** Filters opportunities by domain, work mode (`remote`/`hybrid`/`onsite`), and tech stack; displays expiry deadlines & referral availability; submits single-per-job referral requests (`note`, optional `resumeUrl`, `portfolioUrl`). |
+
+---
+
+## 6. Student Analytics & Performance (`2` files)
 
 | File | Kind | Purpose & Responsibilities |
 | :--- | :--- | :--- |
@@ -85,7 +95,7 @@ flowchart TB
 
 ---
 
-## 6. Student Profile & External Links (`3` files)
+## 7. Student Profile & External Links (`3` files)
 
 | File | Kind | Purpose & Responsibilities |
 | :--- | :--- | :--- |

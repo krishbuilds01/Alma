@@ -8,6 +8,7 @@ import { requireAuthenticatedDbUser } from "@/lib/app-tokens";
 import { checkOriginIfPresent } from "@/lib/auth-security";
 import { isMentorRole, isStudentRole } from "@/lib/token-verify";
 import { checkSessionOverlap } from "@/lib/utils/scheduling";
+import { logApiRequestException } from "@/lib/api-error-logging";
 import {
   validateMeetingLink,
   generate5MinSlots,
@@ -277,11 +278,10 @@ export async function POST(request: NextRequest) {
       throw createErr;
     }
   } catch (err: unknown) {
+    await logApiRequestException(err, request, "/api/sessions", "POST", isDatabaseUnavailableError(err) ? 503 : 500);
     if (isDatabaseUnavailableError(err)) {
       return NextResponse.json({ error: "Database service temporarily unavailable" }, { status: 503 });
     }
-    const message = err instanceof Error ? err.message : "Internal error";
-    console.error("[POST /api/sessions] Error:", message);
     return NextResponse.json({ error: "Failed to create session" }, { status: 500 });
   }
 }
@@ -350,11 +350,10 @@ export async function GET(request: NextRequest) {
 
     return NextResponse.json({ sessions: serializedSessions });
   } catch (err: unknown) {
+    await logApiRequestException(err, request, "/api/sessions", "GET", isDatabaseUnavailableError(err) ? 503 : 500);
     if (isDatabaseUnavailableError(err)) {
       return NextResponse.json({ error: "Database service temporarily unavailable" }, { status: 503 });
     }
-    const message = err instanceof Error ? err.message : "Internal error";
-    console.error("[GET /api/sessions] Error:", message);
     return NextResponse.json({ error: "Failed to retrieve sessions" }, { status: 500 });
   }
 }

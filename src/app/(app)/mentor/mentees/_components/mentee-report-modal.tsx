@@ -2,32 +2,15 @@
 
 import React, { useState, useEffect, useMemo } from "react";
 import Image from "next/image";
+import { X } from "lucide-react";
 import {
-  X,
-  CheckCircle2,
-  Clock,
-  Calendar,
-  Video,
-  Award,
-  FileText,
-  ExternalLink,
-  Download,
-  Copy,
-  Check,
-  Plus,
-  Briefcase,
-  Target,
-  Sparkles,
-  TrendingUp,
-  AlertCircle,
-} from "lucide-react";
-import {
-  getFileTypeInfo,
   getAttachmentViewUrl,
   getAttachmentDownloadUrl,
   formatAttachmentBytes,
 } from "@/lib/chat-attachments";
 import { categorizeTasks, isTaskExpired } from "@/lib/utils/tasks";
+import { formatRelativeTaskDate } from "@/lib/utils/session-time";
+import { ModalPortal } from "@/components/shared/modal-portal";
 
 export interface MenteeReportTaskItem {
   id: string;
@@ -106,7 +89,6 @@ export function MenteeReportModal({
   const [sessionFilter, setSessionFilter] = useState<"all" | "completed" | "scheduled">("all");
   const [copiedSessionId, setCopiedSessionId] = useState<string | null>(null);
 
-  // Close on Escape key
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape" && isOpen) {
@@ -125,13 +107,11 @@ export function MenteeReportModal({
 
   const { report } = mentee || { report: { tasks: [], sessions: [] } as unknown as MenteeReportData };
 
-  // Categorize tasks into ongoing, completed, and missed
   const categorizedTasks = useMemo(() => {
     if (!report?.tasks) return { ongoing: [], completed: [], missed: [] };
     return categorizeTasks(report.tasks);
   }, [report?.tasks]);
 
-  // Filtered Tasks based on category
   const filteredTasks = useMemo(() => {
     if (taskFilter === "ongoing") return categorizedTasks.ongoing;
     if (taskFilter === "completed") return categorizedTasks.completed;
@@ -140,6 +120,7 @@ export function MenteeReportModal({
   }, [taskFilter, categorizedTasks, report?.tasks]);
 
   if (!isOpen || !mentee) return null;
+
   const initials = mentee.name
     .split(" ")
     .map((p) => p[0])
@@ -155,14 +136,12 @@ export function MenteeReportModal({
 
   const hoursMentored = (report.totalMinutesMentored / 60).toFixed(1);
 
-  // Handle meeting link copy
   const handleCopyLink = (sessionId: string, url: string) => {
     navigator.clipboard.writeText(url);
     setCopiedSessionId(sessionId);
     setTimeout(() => setCopiedSessionId(null), 2000);
   };
 
-  // Filtered Sessions
   const filteredSessions = report.sessions.filter((s) => {
     if (sessionFilter === "completed") return s.status === "completed";
     if (sessionFilter === "scheduled") return s.status === "scheduled";
@@ -170,15 +149,25 @@ export function MenteeReportModal({
   });
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/45 backdrop-blur-xs animate-in fade-in">
-      <div className="bg-white rounded-3xl border border-stone-200 max-w-3xl w-full max-h-[92vh] flex flex-col shadow-2xl animate-in zoom-in-95 overflow-hidden">
-        {/* ===================================================================
-            MODAL HEADER & STUDENT PROFILE HERO
-        ==================================================================== */}
-        <div className="p-5 sm:p-6 border-b border-stone-100 bg-stone-50/70">
+    <ModalPortal>
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={`Progress report for ${mentee.name}`}
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 overflow-y-auto"
+    >
+      <div
+        className="alma-backdrop-fade fixed inset-0 bg-deep/30 backdrop-blur-sm"
+        onClick={onClose}
+        aria-hidden="true"
+      />
+
+      <div className="alma-pop-in relative z-10 bg-white rounded-2xl border border-[#E6DDD0] max-w-2xl w-full max-h-[90vh] flex flex-col shadow-[0_24px_60px_-15px_rgba(34,20,43,0.22)] overflow-hidden">
+        {/* Header */}
+        <div className="px-6 sm:px-7 pt-6 pb-5 border-b border-[#EFE7DA] space-y-5 shrink-0">
           <div className="flex items-start justify-between gap-4">
             <div className="flex items-center gap-3.5 min-w-0">
-              <div className="relative w-12 h-12 rounded-2xl overflow-hidden bg-primary-600/10 text-primary-600 font-bold flex items-center justify-center text-sm border border-stone-200 shadow-2xs shrink-0">
+              <div className="relative w-12 h-12 rounded-xl overflow-hidden bg-[#EFE7DA] text-deep font-serif font-semibold flex items-center justify-center text-sm border border-[#E6DDD0] shrink-0">
                 {mentee.avatarUrl ? (
                   <Image
                     src={mentee.avatarUrl}
@@ -192,19 +181,12 @@ export function MenteeReportModal({
                 )}
               </div>
               <div className="min-w-0">
-                <div className="flex items-center gap-2 flex-wrap">
-                  <h2 className="text-base sm:text-lg font-bold text-stone-900 font-serif leading-tight truncate">
-                    {mentee.name}
-                  </h2>
-                  <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-mono font-semibold">
-                    Mentee Report
-                  </span>
-                </div>
-                <p className="text-xs text-stone-500 mt-0.5 truncate">
-                  {mentee.major || "Computer Science"} &bull; Class of {mentee.graduationYear || 2026}
-                </p>
-                <p className="text-[11px] text-stone-400 font-mono mt-0.5">
-                  Paired on {formattedPairedDate}
+                <h2 className="text-xl sm:text-2xl font-semibold text-deep font-serif leading-tight truncate">
+                  {mentee.name}
+                </h2>
+                <p className="text-xs text-muted mt-0.5 truncate">
+                  {mentee.major || "Computer Science"} &middot; Class of{" "}
+                  {mentee.graduationYear || 2026} &middot; Paired {formattedPairedDate}
                 </p>
               </div>
             </div>
@@ -212,476 +194,265 @@ export function MenteeReportModal({
             <button
               type="button"
               onClick={onClose}
-              className="p-1.5 rounded-xl text-stone-400 hover:text-stone-700 hover:bg-stone-200/60 transition-colors cursor-pointer"
-              title="Close Report"
+              className="min-w-[44px] min-h-[44px] -mr-2 -mt-2 flex items-center justify-center rounded-full text-muted hover:text-deep hover:bg-[#FAF4EC] transition-colors cursor-pointer shrink-0"
+              aria-label="Close report"
             >
-              <X className="w-5 h-5" />
+              <X className="w-4 h-4" />
             </button>
           </div>
 
-          {/* ===================================================================
-              TOP KEY PERFORMANCE INDICATORS (KPIs)
-          ==================================================================== */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mt-5">
-            {/* 1. Completeness Rate */}
-            <div className="p-3.5 rounded-2xl bg-white border border-stone-200/90 shadow-2xs">
-              <div className="flex items-center justify-between">
-                <span className="text-[10px] font-mono uppercase font-bold tracking-wider text-stone-400">
-                  Completion Rate
-                </span>
-                <TrendingUp className="w-3.5 h-3.5 text-emerald-600" />
-              </div>
-              <div className="mt-1 flex items-baseline gap-1.5">
-                <span className="text-2xl font-black font-mono text-stone-900">
-                  {report.completionRate}%
-                </span>
-              </div>
-              {/* Visual Progress Bar */}
-              <div className="w-full bg-stone-100 rounded-full h-1.5 mt-2 overflow-hidden">
-                <div
-                  className={`h-full rounded-full transition-all duration-500 ${
-                    report.completionRate >= 75
-                      ? "bg-emerald-500"
-                      : report.completionRate >= 40
-                      ? "bg-amber-500"
-                      : "bg-primary-600"
+          {/* Slim Editorial Ledger Row */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-[#EFE7DA] border-t border-[#EFE7DA] pt-4">
+            <div className="py-1 sm:pr-4">
+              <span className="text-xs text-muted block">Completion</span>
+              <p className="text-xl font-semibold font-serif text-deep tabular-nums mt-0.5">
+                {report.completionRate}%
+              </p>
+            </div>
+            <div className="py-1 sm:px-4">
+              <span className="text-xs text-muted block">Milestones</span>
+              <p className="text-xl font-semibold font-serif text-deep tabular-nums mt-0.5">
+                {categorizedTasks.completed.length}
+                <span className="text-sm font-normal text-muted">/{report.totalTasks}</span>
+              </p>
+            </div>
+            <div className="py-1 sm:px-4">
+              <span className="text-xs text-muted block">Sessions</span>
+              <p className="text-xl font-semibold font-serif text-deep tabular-nums mt-0.5">
+                {report.totalSessions}
+              </p>
+            </div>
+            <div className="py-1 sm:pl-4">
+              <span className="text-xs text-muted block">Mentored</span>
+              <p className="text-xl font-semibold font-serif text-deep tabular-nums mt-0.5">
+                {hoursMentored} hrs
+              </p>
+            </div>
+          </div>
+
+          {/* Underline Tabs */}
+          <div className="flex items-center gap-6 -mb-5 border-t border-[#EFE7DA]">
+            {(
+              [
+                { id: "tasks", label: "Tasks", count: report.tasks.length },
+                { id: "sessions", label: "Sessions", count: report.sessions.length },
+                { id: "snapshot", label: "Career focus" },
+              ] as const
+            ).map((tab) => {
+              const active = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`min-h-[44px] py-2.5 text-sm border-b-2 -mb-px transition-colors cursor-pointer inline-flex items-center gap-2 ${
+                    active
+                      ? "border-primary-600 text-deep font-semibold"
+                      : "border-transparent text-muted hover:text-deep font-medium"
                   }`}
-                  style={{ width: `${report.completionRate}%` }}
-                />
-              </div>
-              <span className="text-[9px] text-stone-400 font-mono mt-1 block">
-                {report.completedTasks} of {report.totalTasks} assigned tasks done
-              </span>
-            </div>
-
-            {/* 2. Tasks Completed / Ongoing / Missed */}
-            <div className="p-3.5 rounded-2xl bg-white border border-stone-200/90 shadow-2xs">
-              <div className="flex items-center justify-between">
-                <span className="text-[10px] font-mono uppercase font-bold tracking-wider text-stone-400">
-                  Tasks Done
-                </span>
-                <CheckCircle2 className="w-3.5 h-3.5 text-primary-600" />
-              </div>
-              <div className="mt-1 flex items-baseline gap-1.5">
-                <span className="text-2xl font-black font-mono text-stone-900">
-                  {categorizedTasks.completed.length}
-                </span>
-                <span className="text-xs text-stone-400 font-mono">/ {report.totalTasks}</span>
-              </div>
-              <span className="text-[10px] font-medium mt-1.5 block space-x-1.5">
-                <span className="text-blue-600 font-semibold">{categorizedTasks.ongoing.length} ongoing</span>
-                <span className="text-stone-300">&bull;</span>
-                <span className="text-rose-600 font-semibold">{categorizedTasks.missed.length} missed</span>
-              </span>
-            </div>
-
-            {/* 3. Personal Sessions */}
-            <div className="p-3.5 rounded-2xl bg-white border border-stone-200/90 shadow-2xs">
-              <div className="flex items-center justify-between">
-                <span className="text-[10px] font-mono uppercase font-bold tracking-wider text-stone-400">
-                  Sessions Held
-                </span>
-                <Calendar className="w-3.5 h-3.5 text-blue-600" />
-              </div>
-              <div className="mt-1 flex items-baseline gap-1.5">
-                <span className="text-2xl font-black font-mono text-stone-900">
-                  {report.totalSessions}
-                </span>
-                <span className="text-xs text-stone-400">held</span>
-              </div>
-              <span className="text-[10px] text-stone-500 mt-1.5 block">
-                {report.completedSessions} done &bull; {report.scheduledSessions} upcoming
-              </span>
-            </div>
-
-            {/* 4. Hours Mentored */}
-            <div className="p-3.5 rounded-2xl bg-white border border-stone-200/90 shadow-2xs">
-              <div className="flex items-center justify-between">
-                <span className="text-[10px] font-mono uppercase font-bold tracking-wider text-stone-400">
-                  Time Mentored
-                </span>
-                <Clock className="w-3.5 h-3.5 text-purple-600" />
-              </div>
-              <div className="mt-1 flex items-baseline gap-1.5">
-                <span className="text-2xl font-black font-mono text-stone-900">
-                  {hoursMentored}
-                </span>
-                <span className="text-xs text-stone-400 font-mono">hrs</span>
-              </div>
-              <span className="text-[10px] text-stone-500 mt-1.5 block">
-                Total consultation time
-              </span>
-            </div>
-          </div>
-
-          {/* ===================================================================
-              INTERACTIVE TABS NAVIGATION
-          ==================================================================== */}
-          <div className="flex items-center gap-2 mt-4 pt-4 border-t border-stone-200/70">
-            <button
-              type="button"
-              onClick={() => setActiveTab("tasks")}
-              className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer flex items-center gap-1.5 ${
-                activeTab === "tasks"
-                  ? "bg-primary-600 text-white shadow-2xs"
-                  : "bg-white text-stone-600 hover:text-stone-900 border border-stone-200/80"
-              }`}
-            >
-              <CheckCircle2 className="w-3.5 h-3.5" />
-              <span>Assigned Tasks ({report.tasks.length})</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setActiveTab("sessions")}
-              className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer flex items-center gap-1.5 ${
-                activeTab === "sessions"
-                  ? "bg-primary-600 text-white shadow-2xs"
-                  : "bg-white text-stone-600 hover:text-stone-900 border border-stone-200/80"
-              }`}
-            >
-              <Calendar className="w-3.5 h-3.5" />
-              <span>Personal Sessions ({report.sessions.length})</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setActiveTab("snapshot")}
-              className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer flex items-center gap-1.5 ${
-                activeTab === "snapshot"
-                  ? "bg-primary-600 text-white shadow-2xs"
-                  : "bg-white text-stone-600 hover:text-stone-900 border border-stone-200/80"
-              }`}
-            >
-              <Award className="w-3.5 h-3.5" />
-              <span>Career Snapshot</span>
-            </button>
+                >
+                  <span>{tab.label}</span>
+                  {"count" in tab && typeof tab.count === "number" && tab.count > 0 && (
+                    <span
+                      className={`px-1.5 py-0.5 rounded-full text-[11px] font-semibold leading-none tabular-nums ${
+                        active ? "bg-[#EFE7DA] text-deep" : "bg-[#FAF6F0] text-muted"
+                      }`}
+                    >
+                      {tab.count}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
           </div>
         </div>
 
-        {/* ===================================================================
-            MODAL SCROLLABLE BODY
-        ==================================================================== */}
-        <div className="p-5 sm:p-6 overflow-y-auto flex-1 space-y-4">
-          {/* TAB 1: ASSIGNED TASKS */}
+        {/* Scrollable Body */}
+        <div className="px-6 sm:px-7 py-5 overflow-y-auto flex-1 space-y-4">
           {activeTab === "tasks" && (
             <div className="space-y-4">
-              {/* Filter Chips & Add Action */}
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-2">
-                <div className="flex items-center gap-1.5 text-xs font-medium flex-wrap">
-                  <span className="text-stone-400 text-[11px] font-mono mr-1">Filter:</span>
-                  <button
-                    type="button"
-                    onClick={() => setTaskFilter("all")}
-                    className={`px-2.5 py-1 rounded-lg text-xs transition-colors cursor-pointer ${
-                      taskFilter === "all"
-                        ? "bg-stone-900 text-white font-semibold"
-                        : "bg-stone-100 text-stone-600 hover:bg-stone-200"
-                    }`}
-                  >
-                    All ({report.tasks.length})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setTaskFilter("ongoing")}
-                    className={`px-2.5 py-1 rounded-lg text-xs transition-colors cursor-pointer ${
-                      taskFilter === "ongoing"
-                        ? "bg-blue-600 text-white font-semibold"
-                        : "bg-blue-50 text-blue-700 hover:bg-blue-100 border border-blue-200"
-                    }`}
-                  >
-                    Ongoing ({categorizedTasks.ongoing.length})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setTaskFilter("completed")}
-                    className={`px-2.5 py-1 rounded-lg text-xs transition-colors cursor-pointer ${
-                      taskFilter === "completed"
-                        ? "bg-emerald-700 text-white font-semibold"
-                        : "bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border border-emerald-200"
-                    }`}
-                  >
-                    Completed ({categorizedTasks.completed.length})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setTaskFilter("missed")}
-                    className={`px-2.5 py-1 rounded-lg text-xs transition-colors cursor-pointer ${
-                      taskFilter === "missed"
-                        ? "bg-rose-600 text-white font-semibold"
-                        : "bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-200"
-                    }`}
-                  >
-                    Missed ({categorizedTasks.missed.length})
-                  </button>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  {(
+                    [
+                      { id: "all", label: "All", count: report.tasks.length },
+                      { id: "ongoing", label: "Ongoing", count: categorizedTasks.ongoing.length },
+                      { id: "completed", label: "Completed", count: categorizedTasks.completed.length },
+                      { id: "missed", label: "Missed", count: categorizedTasks.missed.length },
+                    ] as const
+                  ).map((f) => {
+                    const active = taskFilter === f.id;
+                    return (
+                      <button
+                        key={f.id}
+                        type="button"
+                        onClick={() => setTaskFilter(f.id)}
+                        className={`px-3 py-1.5 rounded-full text-xs font-medium border transition-colors cursor-pointer tabular-nums ${
+                          active
+                            ? "bg-[#FAF4EC] border-primary-600 text-deep"
+                            : "bg-white border-[#E6DDD0] text-muted hover:text-deep"
+                        }`}
+                      >
+                        {f.label}
+                        {f.count > 0 ? ` · ${f.count}` : ""}
+                      </button>
+                    );
+                  })}
                 </div>
-
-                {onOpenAddTask && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onClose();
-                      onOpenAddTask();
-                    }}
-                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-primary-600 hover:bg-primary-700 text-white text-xs font-semibold transition-colors shadow-2xs cursor-pointer self-start sm:self-auto"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>Assign New Task</span>
-                  </button>
-                )}
               </div>
 
-              {/* Tasks List */}
               {filteredTasks.length > 0 ? (
-                <div className="space-y-2.5">
+                <div
+                  key={taskFilter}
+                  className="h-[256px] overflow-y-auto overflow-x-hidden overscroll-contain alma-thin-scroll pr-1 divide-y divide-[#EFE7DA]"
+                >
                   {filteredTasks.map((task) => {
                     const isMissed = !task.completed && isTaskExpired(task.dueDate);
-                    const dueDateFormatted = new Date(task.dueDate).toLocaleDateString("en-US", {
-                      month: "short",
-                      day: "numeric",
-                      year: "numeric",
-                    });
-                    const completedDateFormatted = task.completedAt
-                      ? new Date(task.completedAt).toLocaleDateString("en-US", {
-                          month: "short",
-                          day: "numeric",
-                          year: "numeric",
-                        })
-                      : null;
+                    const dateLabel = task.completed
+                      ? formatRelativeTaskDate(task.completedAt || task.dueDate, "done")
+                      : isMissed
+                      ? formatRelativeTaskDate(task.dueDate, "overdue")
+                      : formatRelativeTaskDate(task.dueDate, "due");
 
                     return (
                       <div
                         key={task.id}
-                        className={`p-4 rounded-2xl border transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
-                          task.completed
-                            ? "bg-emerald-50/40 border-emerald-200/70"
-                            : isMissed
-                            ? "bg-rose-50/40 border-rose-200/70"
-                            : "bg-stone-50 border-stone-200/90"
-                        }`}
+                        className="py-3.5 first:pt-1 last:pb-1 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
                       >
-                        <div className="space-y-1 min-w-0">
-                          <div className="flex items-center gap-2">
-                            <span
-                              className={`px-2 py-0.5 rounded-md text-[10px] font-mono font-bold uppercase tracking-wider ${
-                                task.completed
-                                  ? "bg-emerald-100 text-emerald-800"
-                                  : isMissed
-                                  ? "bg-rose-100 text-rose-800"
-                                  : "bg-blue-100 text-blue-800"
-                              }`}
-                            >
-                              {task.completed ? "COMPLETED" : isMissed ? "MISSED" : "ONGOING"}
-                            </span>
-                            {task.pointsAwarded && (
-                              <span className="text-[10px] font-mono text-emerald-700 font-semibold flex items-center gap-1">
-                                <Sparkles className="w-3 h-3 text-emerald-600" />
-                                +20 pts
-                              </span>
-                            )}
-                          </div>
+                        <div className="min-w-0">
                           <h4
-                            className={`text-xs sm:text-sm font-bold leading-snug ${
-                              task.completed ? "line-through text-stone-500" : "text-stone-900"
+                            className={`text-sm font-medium leading-snug ${
+                              task.completed ? "line-through text-muted" : "text-deep"
                             }`}
                           >
                             {task.title}
                           </h4>
+                          <p
+                            className={`text-xs mt-0.5 tabular-nums ${
+                              isMissed ? "text-rose-700 font-medium" : "text-muted"
+                            }`}
+                          >
+                            {dateLabel}
+                            {task.pointsAwarded ? " · +20 pts" : ""}
+                          </p>
                         </div>
 
-                        <div className="flex items-center gap-3 shrink-0 text-[11px] font-mono text-stone-500 self-start sm:self-center">
-                          {task.completed ? (
-                            <span className="text-emerald-700 font-medium">
-                              Completed {completedDateFormatted || "recently"}
-                            </span>
-                          ) : isMissed ? (
-                            <span className="text-rose-700 font-medium flex items-center gap-1">
-                              <AlertCircle className="w-3 h-3 text-rose-600" />
-                              Missed Deadline &bull; {dueDateFormatted}
-                            </span>
-                          ) : (
-                            <span className="text-blue-700 font-medium flex items-center gap-1">
-                              <Clock className="w-3 h-3 text-blue-600" />
-                              Due: {dueDateFormatted}
-                            </span>
-                          )}
-                        </div>
+                        <span
+                          className={`text-xs font-medium shrink-0 ${
+                            task.completed
+                              ? "text-primary-700"
+                              : isMissed
+                              ? "text-rose-700"
+                              : "text-muted"
+                          }`}
+                        >
+                          {task.completed ? "Completed" : isMissed ? "Missed" : "Ongoing"}
+                        </span>
                       </div>
                     );
                   })}
                 </div>
               ) : (
-                <div className="py-10 text-center text-stone-400 space-y-2 bg-stone-50 rounded-2xl border border-stone-200/80 p-6">
-                  <CheckCircle2 className="w-8 h-8 mx-auto text-stone-300" />
-                  <p className="text-xs font-semibold text-stone-700">No tasks match this filter</p>
-                  <p className="text-[11px] text-stone-500 max-w-sm mx-auto">
+                <div
+                  key={taskFilter}
+                  className="h-[256px] flex items-center justify-center text-center text-xs text-muted"
+                >
+                  <p>
                     {taskFilter === "completed"
-                      ? "The mentee hasn't marked any tasks completed yet."
+                      ? "No completed milestones yet."
                       : taskFilter === "missed"
-                      ? "None of the tasks missed their deadlines."
+                      ? "No missed deadlines."
                       : taskFilter === "ongoing"
-                      ? "No active ongoing tasks right now."
-                      : "You haven't assigned any structured tasks to this mentee yet."}
+                      ? "No ongoing tasks right now."
+                      : "No milestones assigned to this mentee yet."}
                   </p>
                 </div>
               )}
             </div>
           )}
 
-          {/* TAB 2: PERSONAL SESSIONS */}
           {activeTab === "sessions" && (
             <div className="space-y-4">
-              {/* Filter Chips */}
-              <div className="flex items-center gap-1.5 text-xs font-medium pb-2">
-                <span className="text-stone-400 text-[11px] font-mono mr-1">Filter:</span>
-                <button
-                  type="button"
-                  onClick={() => setSessionFilter("all")}
-                  className={`px-2.5 py-1 rounded-lg text-xs transition-colors cursor-pointer ${
-                    sessionFilter === "all"
-                      ? "bg-stone-900 text-white font-semibold"
-                      : "bg-stone-100 text-stone-600 hover:bg-stone-200"
-                  }`}
-                >
-                  All ({report.sessions.length})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setSessionFilter("completed")}
-                  className={`px-2.5 py-1 rounded-lg text-xs transition-colors cursor-pointer ${
-                    sessionFilter === "completed"
-                      ? "bg-emerald-700 text-white font-semibold"
-                      : "bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border border-emerald-200"
-                  }`}
-                >
-                  Completed ({report.completedSessions})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setSessionFilter("scheduled")}
-                  className={`px-2.5 py-1 rounded-lg text-xs transition-colors cursor-pointer ${
-                    sessionFilter === "scheduled"
-                      ? "bg-blue-600 text-white font-semibold"
-                      : "bg-blue-50 text-blue-700 hover:bg-blue-100 border border-blue-200"
-                  }`}
-                >
-                  Scheduled ({report.scheduledSessions})
-                </button>
+              <div className="flex items-center gap-1.5 flex-wrap">
+                {(
+                  [
+                    { id: "all", label: "All", count: report.sessions.length },
+                    { id: "completed", label: "Completed", count: report.completedSessions },
+                    { id: "scheduled", label: "Scheduled", count: report.scheduledSessions },
+                  ] as const
+                ).map((f) => {
+                  const active = sessionFilter === f.id;
+                  return (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() => setSessionFilter(f.id)}
+                      className={`px-3 py-1.5 rounded-full text-xs font-medium border transition-colors cursor-pointer tabular-nums ${
+                        active
+                          ? "bg-[#FAF4EC] border-primary-600 text-deep"
+                          : "bg-white border-[#E6DDD0] text-muted hover:text-deep"
+                      }`}
+                    >
+                      {f.label}
+                      {f.count > 0 ? ` · ${f.count}` : ""}
+                    </button>
+                  );
+                })}
               </div>
 
-              {/* Sessions List */}
               {filteredSessions.length > 0 ? (
-                <div className="space-y-3">
+                <div className="divide-y divide-[#EFE7DA]">
                   {filteredSessions.map((sess) => {
-                    const sessionDate = new Date(sess.date);
-                    const formattedDate = sessionDate.toLocaleDateString("en-US", {
+                    const formattedDate = new Date(sess.date).toLocaleDateString("en-US", {
                       weekday: "short",
                       month: "short",
                       day: "numeric",
-                      year: "numeric",
                     });
-                    const isCompleted = sess.status === "completed";
-                    const isScheduled = sess.status === "scheduled";
 
                     return (
-                      <div
-                        key={sess.id}
-                        className="p-4 rounded-2xl bg-stone-50 border border-stone-200/90 flex flex-col gap-3"
-                      >
-                        <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2.5">
-                          <div className="space-y-1 min-w-0">
-                            <div className="flex items-center gap-2 flex-wrap">
-                              <span
-                                className={`px-2 py-0.5 rounded-md text-[10px] font-mono font-semibold uppercase ${
-                                  sess.isCohort
-                                    ? "bg-purple-50 text-purple-700 border border-purple-200"
-                                    : "bg-blue-50 text-blue-700 border border-blue-200"
-                                }`}
-                              >
-                                {sess.isCohort ? "Cohort Workshop" : "1-on-1 Consultation"}
-                              </span>
-                              <span
-                                className={`px-2 py-0.5 rounded-md text-[10px] font-mono font-semibold uppercase ${
-                                  isCompleted
-                                    ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
-                                    : isScheduled
-                                    ? "bg-amber-50 text-amber-700 border border-amber-200"
-                                    : "bg-stone-200 text-stone-600"
-                                }`}
-                              >
-                                {sess.status}
-                              </span>
-                            </div>
-                            <h4 className="text-xs sm:text-sm font-bold text-stone-900 pt-0.5">
+                      <div key={sess.id} className="py-4 first:pt-1 last:pb-1 space-y-2">
+                        <div className="flex flex-col sm:flex-row sm:items-baseline justify-between gap-2">
+                          <div>
+                            <h4 className="text-base font-semibold font-serif text-deep">
                               {sess.title}
                             </h4>
+                            <p className="text-xs text-body mt-0.5 tabular-nums">
+                              {formattedDate} &middot; {sess.time} &middot; {sess.durationMinutes} min
+                              {sess.isCohort ? " · Cohort" : ""}
+                            </p>
                           </div>
-
-                          <div className="flex items-center gap-2 text-xs font-mono text-stone-600 bg-white px-3 py-1.5 rounded-xl border border-stone-200 self-start">
-                            <Calendar className="w-3 h-3 text-primary-600" />
-                            <span>{formattedDate}</span>
-                            <span className="text-stone-300">&bull;</span>
-                            <span>{sess.time}</span>
-                            <span className="text-stone-300">&bull;</span>
-                            <span className="text-stone-400 font-sans">{sess.durationMinutes}m</span>
-                          </div>
+                          <span
+                            className={`text-xs font-medium shrink-0 ${
+                              sess.status === "completed"
+                                ? "text-primary-700"
+                                : sess.status === "cancelled"
+                                ? "text-rose-700"
+                                : "text-muted"
+                            }`}
+                          >
+                            {sess.status === "completed"
+                              ? "Completed"
+                              : sess.status === "cancelled"
+                              ? "Cancelled"
+                              : "Scheduled"}
+                          </span>
                         </div>
 
-                        {/* Meeting Room Link */}
-                        {sess.location && (
-                          <div className="flex items-center gap-2 text-[11px] font-mono text-stone-500">
-                            <Video className="w-3.5 h-3.5 text-primary-600" />
-                            <span className="truncate max-w-sm">{sess.location}</span>
-                            <button
-                              type="button"
-                              onClick={() => handleCopyLink(sess.id, sess.location!)}
-                              className="p-1 hover:bg-stone-200/60 rounded text-stone-400 hover:text-stone-700 transition-colors"
-                              title="Copy room link"
-                            >
-                              {copiedSessionId === sess.id ? (
-                                <Check className="w-3 h-3 text-emerald-600" />
-                              ) : (
-                                <Copy className="w-3 h-3" />
-                              )}
-                            </button>
-                          </div>
-                        )}
+                        {(sess.location || sess.attachedNote) && (
+                          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
+                            {sess.location && (
+                              <button
+                                type="button"
+                                onClick={() => handleCopyLink(sess.id, sess.location!)}
+                                className="text-primary-700 hover:text-deep font-medium cursor-pointer"
+                              >
+                                {copiedSessionId === sess.id ? "Link copied" : "Copy room link"}
+                              </button>
+                            )}
 
-                        {/* Attached Preparation Notes / Materials */}
-                        {sess.attachedNote && (
-                          <div className="p-3 rounded-xl bg-white border border-stone-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 shadow-2xs">
-                            <div className="flex items-center gap-2.5 overflow-hidden min-w-0">
-                              {sess.attachedNote.fileUrl ? (() => {
-                                const fileInfo = getFileTypeInfo(
-                                  sess.attachedNote.fileName,
-                                  sess.attachedNote.fileType
-                                );
-                                return (
-                                  <div
-                                    className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 border text-[9px] font-black ${fileInfo.badgeBg} ${fileInfo.badgeText}`}
-                                  >
-                                    {fileInfo.badge}
-                                  </div>
-                                );
-                              })() : (
-                                <div className="w-7 h-7 rounded-lg bg-amber-50 text-amber-700 flex items-center justify-center shrink-0 border border-amber-200">
-                                  <FileText className="w-3.5 h-3.5" />
-                                </div>
-                              )}
-                              <div className="overflow-hidden min-w-0">
-                                <p className="text-xs font-bold text-stone-900 truncate">
-                                  {sess.attachedNote.title}
-                                </p>
-                                <p className="text-[10px] font-mono text-stone-400 truncate">
-                                  {sess.attachedNote.fileName
-                                    ? `${sess.attachedNote.fileName} • ${formatAttachmentBytes(sess.attachedNote.fileSize)}`
-                                    : "Preparation Notes"}
-                                </p>
-                              </div>
-                            </div>
-
-                            {sess.attachedNote.fileUrl && (
-                              <div className="flex items-center gap-2 shrink-0 self-start sm:self-center">
+                            {sess.attachedNote?.fileUrl ? (
+                              <div className="inline-flex items-center gap-2 text-body">
+                                <span className="text-muted">Attachment:</span>
                                 <a
                                   href={getAttachmentViewUrl(
                                     sess.attachedNote.fileUrl,
@@ -689,11 +460,15 @@ export function MenteeReportModal({
                                   )}
                                   target="_blank"
                                   rel="noopener noreferrer"
-                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-stone-100 hover:bg-stone-200 text-stone-700 text-[11px] font-semibold transition-colors border border-stone-200/80 cursor-pointer"
+                                  className="font-medium text-deep hover:text-primary-700 underline underline-offset-4 decoration-[#D8CEC0]"
                                 >
-                                  <ExternalLink className="w-3 h-3" />
-                                  <span>See</span>
+                                  {sess.attachedNote.fileName}
                                 </a>
+                                {sess.attachedNote.fileSize && (
+                                  <span className="text-muted">
+                                    ({formatAttachmentBytes(sess.attachedNote.fileSize)})
+                                  </span>
+                                )}
                                 <a
                                   href={getAttachmentDownloadUrl(
                                     sess.attachedNote.fileUrl,
@@ -702,13 +477,16 @@ export function MenteeReportModal({
                                   download={sess.attachedNote.fileName || "materials"}
                                   target="_blank"
                                   rel="noopener noreferrer"
-                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-primary-600 hover:bg-primary-700 text-white text-[11px] font-semibold transition-colors shadow-2xs cursor-pointer"
+                                  className="text-primary-700 hover:text-deep font-medium"
                                 >
-                                  <Download className="w-3 h-3" />
-                                  <span>Download</span>
+                                  Download
                                 </a>
                               </div>
-                            )}
+                            ) : sess.attachedNote ? (
+                              <span className="text-muted">
+                                Note: <span className="text-deep">{sess.attachedNote.title}</span>
+                              </span>
+                            ) : null}
                           </div>
                         )}
                       </div>
@@ -716,97 +494,92 @@ export function MenteeReportModal({
                   })}
                 </div>
               ) : (
-                <div className="py-10 text-center text-stone-400 space-y-2 bg-stone-50 rounded-2xl border border-stone-200/80 p-6">
-                  <Calendar className="w-8 h-8 mx-auto text-stone-300" />
-                  <p className="text-xs font-semibold text-stone-700">No sessions recorded yet</p>
-                  <p className="text-[11px] text-stone-500 max-w-sm mx-auto">
-                    You haven&apos;t conducted personal check-in sessions with {mentee.name} yet.
-                  </p>
-                </div>
+                <p className="py-8 text-center text-xs text-muted">
+                  No sessions recorded with {mentee.name} yet.
+                </p>
               )}
             </div>
           )}
 
-          {/* TAB 3: CAREER SNAPSHOT */}
           {activeTab === "snapshot" && (
-            <div className="space-y-4">
-              {/* Target Job Roles & Industries */}
-              <div className="p-4 rounded-2xl bg-stone-50 border border-stone-200/90 space-y-3">
-                <div className="flex items-center gap-2 text-stone-900 font-bold text-xs uppercase tracking-wider font-mono">
-                  <Target className="w-3.5 h-3.5 text-primary-600" />
-                  <span>Target Industries &amp; Goals</span>
-                </div>
-                <div className="flex flex-wrap gap-1.5">
-                  {mentee.careerProfile?.targetIndustries && mentee.careerProfile.targetIndustries.length > 0 ? (
-                    mentee.careerProfile.targetIndustries.map((ind, i) => (
+            <div className="divide-y divide-[#EFE7DA]">
+              <div className="pb-4 space-y-2">
+                <h3 className="text-sm font-semibold text-deep">Target industries</h3>
+                {mentee.careerProfile?.targetIndustries &&
+                mentee.careerProfile.targetIndustries.length > 0 ? (
+                  <div className="flex flex-wrap gap-2">
+                    {mentee.careerProfile.targetIndustries.map((ind, i) => (
                       <span
                         key={i}
-                        className="px-2.5 py-1 rounded-lg bg-white border border-stone-200 text-stone-700 text-xs font-medium"
+                        className="px-3 py-1 rounded-full bg-[#FAF6F0] border border-[#E6DDD0] text-deep text-xs font-medium"
                       >
                         {ind}
                       </span>
-                    ))
-                  ) : (
-                    <span className="text-xs text-stone-400 italic">No target industries declared</span>
-                  )}
-                </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-xs text-muted">No target industries declared.</p>
+                )}
               </div>
 
-              {/* Skills to Develop */}
-              <div className="p-4 rounded-2xl bg-stone-50 border border-stone-200/90 space-y-3">
-                <div className="flex items-center gap-2 text-stone-900 font-bold text-xs uppercase tracking-wider font-mono">
-                  <Briefcase className="w-3.5 h-3.5 text-primary-600" />
-                  <span>Skills Being Developed</span>
-                </div>
-                <div className="flex flex-wrap gap-1.5">
-                  {mentee.careerProfile?.skillsToDevelop && mentee.careerProfile.skillsToDevelop.length > 0 ? (
-                    mentee.careerProfile.skillsToDevelop.map((skill, i) => (
+              <div className="py-4 space-y-2">
+                <h3 className="text-sm font-semibold text-deep">Skills in progress</h3>
+                {mentee.careerProfile?.skillsToDevelop &&
+                mentee.careerProfile.skillsToDevelop.length > 0 ? (
+                  <div className="flex flex-wrap gap-2">
+                    {mentee.careerProfile.skillsToDevelop.map((skill, i) => (
                       <span
                         key={i}
-                        className="px-2.5 py-1 rounded-lg bg-primary-600/10 border border-primary-600/20 text-primary-600 text-xs font-medium"
+                        className="px-3 py-1 rounded-full bg-[#FAF4EC] border border-[#E6DDD0] text-primary-700 text-xs font-medium"
                       >
                         {skill}
                       </span>
-                    ))
-                  ) : (
-                    <span className="text-xs text-stone-400 italic">No specific skills listed</span>
-                  )}
-                </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-xs text-muted">No specific target skills listed.</p>
+                )}
               </div>
 
-              {/* Reputation & Engagement Score */}
-              <div className="p-4 rounded-2xl bg-stone-50 border border-stone-200/90 flex items-center justify-between">
-                <div className="space-y-0.5">
-                  <p className="text-xs font-bold text-stone-900 font-serif">
-                    Alma Program Reputation Points
-                  </p>
-                  <p className="text-[11px] text-stone-500">
-                    Earned via completing assigned tasks and verified milestones.
+              <div className="pt-4 flex items-center justify-between">
+                <div>
+                  <h3 className="text-sm font-semibold text-deep">Reputation points</h3>
+                  <p className="text-xs text-muted mt-0.5">
+                    Earned through completed milestones
                   </p>
                 </div>
-                <div className="text-right">
-                  <span className="text-xl font-black font-mono text-emerald-600">
-                    +{mentee.careerProfile?.totalPoints || 0} pts
-                  </span>
-                </div>
+                <span className="text-xl font-semibold font-serif text-deep tabular-nums">
+                  +{mentee.careerProfile?.totalPoints || 0} pts
+                </span>
               </div>
             </div>
           )}
         </div>
 
-        {/* ===================================================================
-            MODAL FOOTER
-        ==================================================================== */}
-        <div className="p-4 border-t border-stone-100 flex items-center justify-end bg-stone-50/50">
+        {/* Clean White Footer */}
+        <div className="px-6 sm:px-7 py-4 border-t border-[#EFE7DA] bg-white flex items-center justify-between gap-3 shrink-0">
           <button
             type="button"
             onClick={onClose}
-            className="px-5 py-2 rounded-xl bg-stone-900 hover:bg-stone-800 text-white text-xs font-semibold transition-colors cursor-pointer"
+            className="min-h-[40px] px-3 text-xs font-medium text-muted hover:text-deep transition-colors cursor-pointer"
           >
-            Close Report
+            Close
           </button>
+          {onOpenAddTask && (
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onOpenAddTask();
+              }}
+              className="min-h-[40px] px-5 py-2 rounded-full bg-primary-600 hover:bg-primary-700 text-white text-xs font-medium transition-colors cursor-pointer"
+            >
+              Assign milestone
+            </button>
+          )}
         </div>
       </div>
     </div>
+    </ModalPortal>
   );
 }

@@ -75,24 +75,24 @@ export function DocumentModal({
         </div>
 
         {/* Academic Details Strip */}
-        <div className="px-6 py-3.5 bg-stone-100/60 border-b border-stone-200/60 flex flex-wrap items-center gap-6 text-xs text-stone-600">
+        <div className="px-6 py-3.5 bg-[#FAF6F0]/70 border-b border-[#E6DDD0] flex flex-wrap items-center gap-6 text-xs text-body">
           <div>
-            <span className="text-stone-400 uppercase tracking-wider text-[10px] block">
-              Declared Role / Degree
+            <span className="text-muted text-xs block">
+              Declared role / degree
             </span>
-            <span className="font-semibold text-stone-900">{degree}</span>
+            <span className="font-semibold text-deep">{degree}</span>
           </div>
           <div>
-            <span className="text-stone-400 uppercase tracking-wider text-[10px] block">
-              Graduation Year
+            <span className="text-muted text-xs block">
+              Graduation year
             </span>
-            <span className="font-semibold text-stone-900">{graduationYear}</span>
+            <span className="font-semibold text-deep tabular-nums">{graduationYear}</span>
           </div>
           <div>
-            <span className="text-stone-400 uppercase tracking-wider text-[10px] block">
-              Student / Roll No.
+            <span className="text-muted text-xs block">
+              Institutional ID
             </span>
-            <span className="font-mono font-medium text-stone-800">
+            <span className="font-mono font-medium text-deep">
               {institutionalIdentifier}
             </span>
           </div>
@@ -100,8 +100,8 @@ export function DocumentModal({
 
         {/* Documents Content */}
         <div className="p-6 overflow-y-auto space-y-4">
-          <h4 className="text-xs font-semibold uppercase tracking-wider text-stone-500">
-            Uploaded Credentials &amp; Proofs ({documents.length})
+          <h4 className="text-xs font-medium text-muted">
+            Uploaded credentials &amp; proofs ({documents.length})
           </h4>
 
           {documents.length === 0 ? (

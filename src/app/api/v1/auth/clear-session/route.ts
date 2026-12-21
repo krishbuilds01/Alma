@@ -3,6 +3,9 @@ import { NextResponse } from "next/server";
 import { getAuth } from "@/lib/auth";
 import { revokeRefresh } from "@/lib/app-tokens";
 import { clearResponseAuthCookies, getEffectiveRequestOrigin } from "@/lib/token-verify";
+import { verifyAccessToken } from "@/lib/token-verify";
+import { recordAuthEvent } from "@/lib/auth-event-logger";
+import { getSafeRequestId } from "@/lib/api-error-logging";
 
 export const runtime = "nodejs";
 
@@ -19,13 +22,13 @@ function sanitizeCallbackPath(raw: string | null): string | null {
   return trimmed;
 }
 
-async function runBestEffort(task: Promise<unknown>): Promise<void> {
+async function runBestEffort(task: Promise<unknown>): Promise<boolean> {
   let timer: NodeJS.Timeout | undefined;
   try {
-    await Promise.race([
-      task.catch(() => undefined),
-      new Promise<void>((resolve) => {
-        timer = setTimeout(resolve, CLEAR_TIMEOUT_MS);
+    return await Promise.race([
+      task.then(() => true, () => false),
+      new Promise<boolean>((resolve) => {
+        timer = setTimeout(() => resolve(false), CLEAR_TIMEOUT_MS);
       }),
     ]);
   } finally {
@@ -34,6 +37,7 @@ async function runBestEffort(task: Promise<unknown>): Promise<void> {
 }
 
 export async function GET(request: Request) {
+  const requestId = getSafeRequestId(request.headers);
   let refreshToken: string | undefined;
   let hasBetterAuthCookie = false;
 
@@ -52,12 +56,27 @@ export async function GET(request: Request) {
       cookieHeader.includes("__Secure-better-auth.session_token=");
   }
 
+  const accessToken = request.headers.get("cookie")?.match(/(?:^|;\s*)access_token=([^;]+)/)?.[1];
+  const verified = await verifyAccessToken(accessToken);
+  if (accessToken && !verified) {
+    await recordAuthEvent({ kind: "session_access_rejected", requestId, method: "access_token" });
+  }
+  const actor = verified?.sub
+    ? { userId: verified.sub, role: verified.role, institutionId: verified.institutionId }
+    : undefined;
+
   if (refreshToken) {
-    await runBestEffort(revokeRefresh(refreshToken));
+    const revoked = await runBestEffort(revokeRefresh(refreshToken));
+    if (!revoked) {
+      await recordAuthEvent({ kind: "logout_failed", requestId, actor, method: "refresh_token", reason: "revocation_failed_or_timed_out" });
+    }
   }
 
   if (hasBetterAuthCookie) {
-    await runBestEffort(getAuth().api.signOut({ headers: request.headers }));
+    const signedOut = await runBestEffort(getAuth().api.signOut({ headers: request.headers }));
+    if (!signedOut) {
+      await recordAuthEvent({ kind: "logout_failed", requestId, actor, method: "better_auth", reason: "revocation_failed_or_timed_out" });
+    }
   }
 
   const baseOrigin = getEffectiveRequestOrigin(request);

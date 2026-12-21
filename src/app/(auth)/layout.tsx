@@ -4,6 +4,7 @@ import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
 import { verifySessionUser } from "@/lib/dal";
+import { StationeryBackdrop } from "@/components/marketing/stationery-backdrop";
 import {
   getRoleDashboard,
   isAdminRole,
@@ -47,60 +48,56 @@ export default async function AuthLayout({
   }
 
   return (
-    <div className="min-h-screen flex flex-col justify-between relative bg-background selection:bg-primary-100 selection:text-primary-900">
-      {/* Fixed Top Header */}
-      <header className="fixed top-0 left-0 right-0 z-50 flex items-center justify-between px-6 sm:px-12 py-5 bg-background/85 backdrop-blur-md border-b border-primary-600/10">
+    <div className="min-h-screen flex flex-col justify-between relative alma-light-canvas text-deep selection:bg-primary-200 selection:text-deep">
+      <StationeryBackdrop />
+
+      {/* Top Header */}
+      <header className="sticky top-0 z-40 flex items-center justify-between px-4 sm:px-10 py-4 bg-parchment/90 backdrop-blur-md border-b border-[#E6DDD0]">
         <Link
           href="/"
-          className="inline-flex items-center group focus:outline-none"
+          className="inline-flex items-center"
           title="Alma · Alumni Mentorship Network"
         >
           <Image
             src="/modern-alumni-logo.png"
             alt="Alma · Alumni Mentorship Network"
-            width={140}
-            height={46}
+            width={150}
+            height={48}
             priority
-            className="h-9 sm:h-10 w-auto object-contain transition-transform duration-150 group-hover:scale-[1.02]"
+            loading="eager"
+            className="h-9 w-auto object-contain mix-blend-multiply"
           />
         </Link>
 
         <Link
           href="/"
-          className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-semibold text-slate-600 hover:text-deep px-4 py-2 rounded-full border border-slate-200/80 bg-white/80 hover:bg-white shadow-2xs transition-all"
+          className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-medium text-body hover:text-deep px-4 py-2 rounded-full border border-[#DACFBE] bg-white/85 hover:bg-white"
         >
-          <ArrowLeft className="w-3.5 h-3.5 text-primary-600" />
+          <ArrowLeft className="w-3.5 h-3.5 text-primary-600" aria-hidden="true" />
           <span>Back to Home</span>
         </Link>
       </header>
 
       {/* Main Content Area */}
-      <main className="flex-1 flex items-center justify-center px-4 pt-24 pb-20 sm:pt-28 sm:pb-24">
+      <main className="relative z-10 flex-1 flex items-center justify-center px-4 py-10 sm:py-14">
         {children}
       </main>
 
-      {/* Fixed Bottom Footer */}
-      <footer className="fixed bottom-0 left-0 right-0 z-50 flex items-center justify-between px-6 sm:px-12 py-3 bg-background/90 backdrop-blur-md border-t border-primary-600/10 text-[11px]">
-        {/* Left Side */}
-        <div className="flex items-center gap-2">
+      {/* Bottom Footer */}
+      <footer className="relative z-10 flex items-center justify-between px-4 sm:px-10 py-4 bg-parchment-strong/75 border-t border-[#E6DDD0] text-xs text-body">
+        <div className="flex items-center gap-2.5">
           <Image
             src="/alma-emblem.png"
             alt="Alma Emblem"
-            width={20}
-            height={20}
-            className="w-5 h-5 rounded-md object-contain"
+            width={22}
+            height={22}
+            className="w-5.5 h-5.5 rounded-md object-contain"
           />
-          <span className="font-semibold tracking-wider text-deep">ALMA NETWORK</span>
+          <span className="font-medium text-deep">Alma Alumni Mentorship</span>
         </div>
 
-        {/* Middle */}
-        <div className="hidden md:block tracking-widest text-slate-400 font-medium text-[10px]">
-          STUDENT &bull; ALUMNI &bull; INSTITUTION
-        </div>
-
-        {/* Right Side */}
-        <div className="tracking-wide text-slate-500 font-medium text-[10px]">
-          VERIFIED MENTORSHIP PLATFORM
+        <div className="hidden sm:block text-body/75">
+          Verified Students · Alumni Mentors · Institutions
         </div>
       </footer>
     </div>

@@ -4,11 +4,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import {
-  Activity,
-  Cpu,
   KeyRound,
   RefreshCw,
-  Server,
   ShieldAlert,
   ShieldCheck,
   UserPlus,
@@ -26,12 +23,6 @@ interface AdminOverviewViewProps {
     active: number;
     suspended: number;
     pendingPasswordSetup: number;
-  };
-  adminSummary: {
-    total: number;
-    active: number;
-    twoFactorEnabled: number;
-    suspended: number;
   };
   services: ServiceProbeStatus[];
   runtime: {
@@ -108,7 +99,6 @@ function getLogLevelStyle(level: string): string {
 export function AdminOverviewView({
   admin,
   officerSummary,
-  adminSummary,
   services,
   runtime,
   recentLogs,
@@ -130,20 +120,16 @@ export function AdminOverviewView({
   return (
     <div className="space-y-6">
       {/* Operational Header */}
-      <section className="flex flex-col gap-4 rounded-2xl border border-[#eee7e0] bg-white p-6 sm:flex-row sm:items-center sm:justify-between">
-        <div className="space-y-1.5">
-          <div className="flex flex-wrap items-center gap-2 text-xs text-[#57505f]">
-            <span className="inline-flex items-center gap-1.5 rounded-md bg-[#fff7ed] px-2 py-0.5 font-medium text-[#d96b0b]">
-              Lovely Professional University
-            </span>
-            <span className="font-mono text-[#57505f]">INST-001</span>
-          </div>
-          <h1 className="font-heading text-2xl font-semibold tracking-tight text-[#2d2038] sm:text-3xl">
+      <section className="flex flex-col gap-4 border-b border-[#E6DDD0] pb-6 sm:flex-row sm:items-end sm:justify-between">
+        <div className="space-y-1">
+          <p className="text-xs font-medium text-primary-700">
+            Lovely Professional University · INST-001
+          </p>
+          <h1 className="font-serif text-3xl sm:text-4xl font-medium tracking-[-0.025em] text-deep">
             System Administration
           </h1>
-          <p className="max-w-2xl text-sm text-[#57505f]">
-            Monitor infrastructure connectivity, control institutional officer access, and review
-            platform security activity. Student and mentor analytics remain in the Officer portal.
+          <p className="max-w-2xl text-sm text-body">
+            Monitor infrastructure connectivity, control institutional officer access, and review platform security activity.
           </p>
         </div>
 
@@ -152,23 +138,22 @@ export function AdminOverviewView({
             type="button"
             onClick={handleRefresh}
             disabled={refreshing}
-            className="inline-flex items-center gap-2 rounded-xl border border-[#eee7e0] bg-[#fffcf8] px-3.5 py-2 text-sm font-medium text-[#2d2038] transition-colors hover:border-[#fed7aa] hover:bg-[#fff7ed] disabled:opacity-60"
+            className="inline-flex items-center gap-2 rounded-full border border-[#E6DDD0] bg-white px-4 py-2 text-xs font-medium text-deep transition-colors hover:border-deep/35 disabled:opacity-60 cursor-pointer"
           >
-            <RefreshCw className={`h-4 w-4 ${refreshing ? "animate-spin" : ""}`} />
+            <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} />
             <span>Refresh telemetry</span>
           </button>
           <Link
-            href="/admin/admins"
-            className="inline-flex items-center gap-2 rounded-xl border border-[#eee7e0] bg-[#fffcf8] px-3.5 py-2 text-sm font-medium text-[#2d2038] transition-colors hover:border-[#fed7aa] hover:bg-[#fff7ed]"
+            href="/admin/security"
+            className="inline-flex items-center gap-1.5 rounded-full border border-[#E6DDD0] bg-white px-4 py-2 text-xs font-medium text-deep transition-colors hover:border-deep/35"
           >
-            <ShieldCheck className="h-4 w-4 text-[#d96b0b]" />
-            <span>Create admin</span>
+            <span>Security</span>
           </Link>
           <Link
             href="/admin/officers"
-            className="inline-flex items-center gap-2 rounded-xl bg-[#2d2038] px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-[#4c2a54]"
+            className="inline-flex items-center gap-2 rounded-full bg-primary-600 px-5 py-2 text-xs font-medium text-white transition-colors hover:bg-primary-700"
           >
-            <UserPlus className="h-4 w-4 text-[#fb923c]" />
+            <UserPlus className="h-3.5 w-3.5" />
             <span>Provision officer</span>
           </Link>
         </div>
@@ -199,77 +184,67 @@ export function AdminOverviewView({
         </section>
       )}
 
-      {/* Officer, Admin & Infrastructure Summary Bar */}
-      <section className="grid grid-cols-2 divide-y divide-[#eee7e0] rounded-2xl border border-[#eee7e0] bg-white lg:grid-cols-5 lg:divide-x lg:divide-y-0">
-        <Link href="/admin/admins" className="p-5 transition-colors hover:bg-[#fffcf8]">
-          <p className="text-xs font-medium text-[#57505f]">Administrators</p>
-          <p className="mt-1 font-mono text-2xl font-semibold text-[#2d2038]">
-            {adminSummary.active}
-            <span className="ml-1 text-xs font-normal text-[#57505f]">
-              / {adminSummary.total}
-            </span>
-          </p>
-          <p className="mt-1 text-xs text-[#57505f]">
-            {adminSummary.twoFactorEnabled} with TOTP 2FA
-          </p>
-        </Link>
-        <div className="p-5">
-          <p className="text-xs font-medium text-[#57505f]">Total officers</p>
-          <p className="mt-1 font-mono text-2xl font-semibold text-[#2d2038]">
+      {/* Officer Access & Infrastructure Summary Bar */}
+      <section className="grid grid-cols-2 divide-y divide-[#E6DDD0] rounded-2xl border border-[#E6DDD0] bg-white lg:grid-cols-4 lg:divide-x lg:divide-y-0">
+        <Link href="/admin/officers" className="p-5 transition-colors hover:bg-[#FAF6F0]/60">
+          <p className="text-xs font-medium text-muted">Total officers</p>
+          <p className="mt-1 font-serif text-2xl sm:text-3xl font-medium text-deep tabular-nums">
             {officerSummary.total}
           </p>
-          <p className="mt-1 text-xs text-[#57505f]">Across all university portals</p>
-        </div>
-        <div className="p-5">
-          <p className="text-xs font-medium text-[#57505f]">Active officers</p>
-          <p className="mt-1 font-mono text-2xl font-semibold text-emerald-700">
+          <p className="mt-1 text-xs text-body">Across all university portals</p>
+        </Link>
+        <Link href="/admin/officers" className="p-5 transition-colors hover:bg-[#FAF6F0]/60">
+          <p className="text-xs font-medium text-muted">Active officers</p>
+          <p className="mt-1 font-serif text-2xl sm:text-3xl font-medium text-deep tabular-nums">
             {officerSummary.active}
           </p>
-          <p className="mt-1 text-xs text-[#57505f]">Cleared for portal access</p>
-        </div>
-        <div className="p-5">
-          <p className="text-xs font-medium text-[#57505f]">First-login password pending</p>
-          <p className="mt-1 font-mono text-2xl font-semibold text-[#d96b0b]">
+          <p className="mt-1 text-xs text-body">Cleared for portal access</p>
+        </Link>
+        <Link href="/admin/officers" className="p-5 transition-colors hover:bg-[#FAF6F0]/60">
+          <p className="text-xs font-medium text-muted">Password setup pending</p>
+          <p className="mt-1 font-serif text-2xl sm:text-3xl font-medium text-primary-700 tabular-nums">
             {officerSummary.pendingPasswordSetup}
           </p>
-          <p className="mt-1 text-xs text-[#57505f]">Awaiting initial password reset</p>
-        </div>
-        <div className="p-5">
-          <p className="text-xs font-medium text-[#57505f]">Suspended / Services OK</p>
+          <p className="mt-1 text-xs text-body">Awaiting initial password reset</p>
+        </Link>
+        <Link href="/admin/health" className="p-5 transition-colors hover:bg-[#FAF6F0]/60">
+          <p className="text-xs font-medium text-muted">Suspended / Services OK</p>
           <div className="mt-1 flex items-baseline gap-2">
-            <span className="font-mono text-2xl font-semibold text-rose-700">
+            <span className="font-serif text-2xl sm:text-3xl font-medium text-rose-700 tabular-nums">
               {officerSummary.suspended}
             </span>
-            <span className="text-xs text-[#57505f]">suspended</span>
-            <span className="text-stone-300">/</span>
-            <span className="font-mono text-base font-semibold text-[#2d2038]">
+            <span className="text-xs text-body">suspended</span>
+            <span className="text-[#E6DDD0]">/</span>
+            <span className="font-serif text-lg font-medium text-deep tabular-nums">
               {healthyCount}/{services.length}
             </span>
-            <span className="text-xs text-[#57505f]">services ok</span>
+            <span className="text-xs text-body">ok</span>
           </div>
-          <p className="mt-1 text-xs text-[#57505f]">
+          <p className="mt-1 text-xs text-body">
             {degradedOrDownCount > 0
               ? `${degradedOrDownCount} dependency attention needed`
               : "All core checks responsive"}
           </p>
-        </div>
+        </Link>
       </section>
 
       {/* Main Split: Live Service Probes + Runtime Snapshot */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
         {/* Service Probes */}
-        <section className="rounded-2xl border border-[#eee7e0] bg-white lg:col-span-2">
-          <div className="flex items-center justify-between border-b border-[#eee7e0] px-6 py-4">
-            <div className="flex items-center gap-2">
-              <Server className="h-4 w-4 text-[#d96b0b]" />
-              <h2 className="font-heading text-base font-semibold text-[#2d2038]">
-                Infrastructure dependencies
-              </h2>
-            </div>
-            <span className="text-xs text-[#57505f]">Live server-side probes</span>
+        <section className="rounded-2xl border border-[#E6DDD0] bg-white lg:col-span-2">
+          <div className="flex items-center justify-between border-b border-[#E6DDD0] px-6 py-4">
+            <h2 className="font-serif text-lg font-medium text-deep">
+              Infrastructure dependencies
+            </h2>
+            <Link
+              href="/admin/health"
+              className="text-xs font-medium text-primary-700 hover:text-deep"
+            >
+              Live diagnostics →
+            </Link>
           </div>
 
-          <div className="divide-y divide-[#eee7e0]">
+          <div className="divide-y divide-[#EEE6DA]">
             {services.map((service) => {
               const badge = getServiceBadge(service.status);
               return (
@@ -278,22 +253,17 @@ export function AdminOverviewView({
                   className="flex flex-col gap-2 px-6 py-4 sm:flex-row sm:items-center sm:justify-between"
                 >
                   <div className="min-w-0 space-y-0.5">
-                    <div className="flex items-center gap-2.5">
-                      <span className={`h-2 w-2 rounded-full ${badge.dot}`} />
-                      <p className="text-sm font-semibold text-[#2d2038]">{service.label}</p>
-                    </div>
-                    <p className="truncate text-xs text-[#57505f]">{service.detail}</p>
+                    <p className="text-sm font-medium text-deep">{service.label}</p>
+                    <p className="truncate text-xs text-body">{service.detail}</p>
                   </div>
 
                   <div className="flex shrink-0 items-center gap-3 self-start sm:self-center">
                     {typeof service.latencyMs === "number" && (
-                      <span className="font-mono text-xs text-[#57505f]">
+                      <span className="font-mono text-xs text-muted tabular-nums">
                         {service.latencyMs} ms
                       </span>
                     )}
-                    <span
-                      className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-medium ${badge.pill}`}
-                    >
+                    <span className="text-xs font-medium text-deep">
                       {badge.label}
                     </span>
                   </div>
@@ -305,77 +275,75 @@ export function AdminOverviewView({
 
         {/* Runtime & Admin Security Summary */}
         <section className="space-y-6">
-          <div className="rounded-2xl border border-[#eee7e0] bg-white p-6">
-            <div className="mb-4 flex items-center gap-2">
-              <Cpu className="h-4 w-4 text-[#d96b0b]" />
-              <h2 className="font-heading text-base font-semibold text-[#2d2038]">
-                Node.js process runtime
-              </h2>
-            </div>
+          <div className="rounded-2xl border border-[#E6DDD0] bg-white p-6">
+            <h2 className="mb-4 font-serif text-lg font-medium text-deep">
+              Node.js process runtime
+            </h2>
             <dl className="space-y-3 text-sm">
-              <div className="flex items-center justify-between border-b border-[#eee7e0] pb-2.5">
-                <dt className="text-[#57505f]">Runtime version</dt>
-                <dd className="font-mono font-medium text-[#2d2038]">{runtime.nodeVersion}</dd>
+              <div className="flex items-center justify-between border-b border-[#EEE6DA] pb-2.5">
+                <dt className="text-body">Runtime version</dt>
+                <dd className="font-mono text-xs font-medium text-deep">{runtime.nodeVersion}</dd>
               </div>
-              <div className="flex items-center justify-between border-b border-[#eee7e0] pb-2.5">
-                <dt className="text-[#57505f]">Process uptime</dt>
-                <dd className="font-mono font-medium text-[#2d2038]">
+              <div className="flex items-center justify-between border-b border-[#EEE6DA] pb-2.5">
+                <dt className="text-body">Process uptime</dt>
+                <dd className="font-mono text-xs font-medium text-deep tabular-nums">
                   {formatUptime(runtime.uptimeSeconds)}
                 </dd>
               </div>
-              <div className="flex items-center justify-between border-b border-[#eee7e0] pb-2.5">
-                <dt className="text-[#57505f]">Resident memory (RSS)</dt>
-                <dd className="font-mono font-medium text-[#2d2038]">{runtime.rssMb} MB</dd>
+              <div className="flex items-center justify-between border-b border-[#EEE6DA] pb-2.5">
+                <dt className="text-body">Resident memory (RSS)</dt>
+                <dd className="font-mono text-xs font-medium text-deep tabular-nums">{runtime.rssMb} MB</dd>
               </div>
               <div className="flex items-center justify-between">
-                <dt className="text-[#57505f]">V8 heap used</dt>
-                <dd className="font-mono font-medium text-[#2d2038]">{runtime.heapUsedMb} MB</dd>
+                <dt className="text-body">V8 heap used</dt>
+                <dd className="font-mono text-xs font-medium text-deep tabular-nums">{runtime.heapUsedMb} MB</dd>
               </div>
             </dl>
           </div>
 
-          <div className="rounded-2xl border border-[#eee7e0] bg-white p-6">
-            <div className="mb-3 flex items-center gap-2">
-              <ShieldCheck className="h-4 w-4 text-[#d96b0b]" />
-              <h2 className="font-heading text-base font-semibold text-[#2d2038]">
+          <div className="rounded-2xl border border-[#E6DDD0] bg-white p-6">
+            <div className="mb-2 flex items-center gap-2">
+              <ShieldCheck className="h-4 w-4 text-primary-700" />
+              <h2 className="font-serif text-lg font-medium text-deep">
                 Administrator posture
               </h2>
             </div>
-            <p className="text-xs text-[#57505f]">
-              Signed in as <span className="font-medium text-[#2d2038]">{admin.email}</span>.
+            <p className="text-xs text-body">
+              Signed in as <span className="font-medium text-deep">{admin.email}</span>.
             </p>
-            <div className="mt-4 flex items-center justify-between rounded-xl bg-[#fffcf8] px-3.5 py-2.5 border border-[#eee7e0]">
-              <span className="text-xs font-medium text-[#2d2038]">2FA Method</span>
-              <span
-                className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${
-                  admin.twoFactorEnabled
-                    ? "bg-emerald-50 text-emerald-700"
-                    : "bg-amber-50 text-amber-800"
-                }`}
-              >
+            <div className="mt-4 flex items-center justify-between rounded-xl bg-[#FCF9F4] px-3.5 py-2.5 border border-[#E6DDD0]">
+              <span className="text-xs font-medium text-deep">2FA Method</span>
+              <span className="text-xs font-medium text-primary-700">
                 {admin.twoFactorEnabled ? "Authenticator App (TOTP)" : "Resend Email OTP"}
               </span>
             </div>
             <Link
               href="/admin/security"
-              className="mt-4 inline-flex w-full items-center justify-center rounded-xl border border-[#eee7e0] bg-[#fffcf8] px-3.5 py-2 text-xs font-medium text-[#2d2038] hover:border-[#fed7aa] hover:bg-[#fff7ed]"
+              className="mt-4 inline-flex w-full items-center justify-center rounded-xl border border-[#E6DDD0] bg-[#FAF6F0]/60 px-3.5 py-2 text-xs font-medium text-deep hover:border-deep/35 transition-colors"
             >
-              Manage security & 2FA
+              Manage security &amp; 2FA
             </Link>
           </div>
         </section>
       </div>
 
       {/* Recent System Events */}
-      <section className="rounded-2xl border border-[#eee7e0] bg-white">
-        <div className="flex items-center justify-between border-b border-[#eee7e0] px-6 py-4">
-          <div className="flex items-center gap-2">
-            <Activity className="h-4 w-4 text-[#d96b0b]" />
-            <h2 className="font-heading text-base font-semibold text-[#2d2038]">
-              Recent system events
-            </h2>
+      <section className="rounded-2xl border border-[#E6DDD0] bg-white">
+        <div className="flex items-center justify-between border-b border-[#E6DDD0] px-6 py-4">
+          <h2 className="font-serif text-lg font-medium text-deep">
+            Recent system events
+          </h2>
+          <div className="flex items-center gap-3">
+            <span className="hidden text-xs text-muted sm:inline">
+              Latest {recentLogs.length} records
+            </span>
+            <Link
+              href="/admin/logs"
+              className="text-xs font-medium text-primary-700 hover:text-deep"
+            >
+              View all logs →
+            </Link>
           </div>
-          <span className="text-xs text-[#57505f]">Latest 12 operational records</span>
         </div>
 
         {recentLogs.length === 0 ? (

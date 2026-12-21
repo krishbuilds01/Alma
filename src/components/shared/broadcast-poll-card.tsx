@@ -2,8 +2,6 @@
 
 import React, { useState } from "react";
 import {
-  BarChart2,
-  CheckCircle2,
   Circle,
   Users,
   Lock,
@@ -111,26 +109,20 @@ export function BroadcastPollCard({
     <div className="bg-white rounded-2xl border border-stone-200/90 shadow-2xs overflow-hidden transition-all">
       {/* Poll Header */}
       <div className="p-4 sm:p-5 border-b border-stone-100 space-y-2">
-        <div className="flex items-start justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <span className="w-7 h-7 rounded-lg bg-amber-50 border border-amber-200/80 text-amber-700 flex items-center justify-center shrink-0">
-              <BarChart2 className="w-4 h-4" />
-            </span>
-            <span className="text-[11px] font-semibold text-amber-700 uppercase tracking-wider font-mono">
-              INTERACTIVE POLL
-            </span>
-          </div>
+        <div className="flex items-center justify-between gap-3">
+          <span className="text-xs font-medium text-primary-700">
+            Cohort poll
+          </span>
 
           <div className="flex items-center gap-2">
             {isClosed ? (
-              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-semibold bg-stone-100 text-stone-600 border border-stone-200">
+              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md text-[11px] font-medium bg-[#FAF6F0] text-muted border border-[#E6DDD0]">
                 <Lock className="w-3 h-3" />
-                <span>Voting Closed</span>
+                <span>Closed</span>
               </span>
             ) : (
-              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                <span>Active Poll</span>
+              <span className="px-2.5 py-0.5 rounded-md text-[11px] font-medium bg-[#FAF4EC] text-primary-700 border border-[#E6DDD0]">
+                Open
               </span>
             )}
           </div>
@@ -254,9 +246,9 @@ export function BroadcastPollCard({
           ) : (
             <span className="text-stone-500 text-[11px]">
               {poll.userVotedOptionIds.length > 0 ? (
-                <span className="inline-flex items-center gap-1 text-emerald-700 font-semibold">
-                  <CheckCircle2 className="w-3.5 h-3.5" />
-                  <span>Vote submitted</span>
+                <span className="inline-flex items-center gap-1 text-primary-700 font-medium">
+                  <Check className="w-3.5 h-3.5" />
+                  <span>Vote recorded</span>
                 </span>
               ) : (
                 <span>Tap any option to vote</span>

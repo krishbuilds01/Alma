@@ -118,7 +118,8 @@ export function AccountTerminationNoticeView({
               width={140}
               height={46}
               priority
-              className="h-9 w-auto object-contain"
+              loading="eager"
+              className="h-9 w-auto object-contain mix-blend-multiply"
             />
           </div>
           <button

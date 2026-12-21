@@ -2,10 +2,10 @@
 
 ## Project 11 — Alumni Mentorship and Career Network
 
-**Product:** Verified Alumni Mentorship Matching and Engagement Platform  
+**Product:** Verified Alumni Mentorship Matching and Engagement Platform (Alma)  
 **Project ID:** P11  
-**Version:** 1.0  
-**Status:** Foundation Draft
+**Version:** 1.1  
+**Status:** Implemented Product Baseline (`ayush` branch, `0ce264f`)
 
 ---
 
@@ -115,23 +115,23 @@ An alumnus willing to mentor students.
 
 **Needs:** maintain a professional profile, describe expertise and mentoring interests, control capacity and availability, review requests, accept/decline easily, conduct sessions, track progress, communicate, and provide feedback.
 
-### 6.3 Alumni Relations Officer
+### 6.3 Alumni Relations Officer (`/officer/*`)
 
-An institutional user responsible for alumni engagement and the mentoring programme.
+An institutional user responsible for alumni engagement, credential verification, and community governance.
 
-**Needs:** verify alumni, monitor engagement, review mentor effectiveness, identify programme issues, and produce programme reports.
+**Needs:** verify alumni (ID proofs + live webcam capture), pause/resume mentors, monitor engagement (`14+` days stalled), handle grievances & 7-day termination appeals (`/officer/governance`), send institution-wide `OfficerBroadcast` pop-ups, escalate platform issues via `/officer/support`, and produce programme reports.
 
-### 6.4 Placement Officer
+### 6.4 Placement Officer (`/officer/*`)
 
-An institutional user interested in mentoring participation and placement outcomes.
+An institutional user interested in mentoring participation, alumni job/referral activity, and placement outcomes within the shared Officer Portal.
 
-**Needs:** view relevant mentoring participation information and relate it to placement outcomes.
+**Needs:** view mentoring participation, governance visibility, and programme analytics without accessing mentor private contact info. *(Note: Officer accounts provisioned by System Administrators rotate temporary passwords on first login via `OfficerForcePasswordGate`.)*
 
-### 6.5 Administrator
+### 6.5 System Administrator (`/admin/*`)
 
-A platform/programme administrator.
+A platform operations and security administrator operating strictly inside the isolated `/admin/*` portal (enforced by `src/proxy.ts` and mandatory `otplib` TOTP / Resend Email 2FA).
 
-**Needs:** configure matching behaviour, request limits/expiry, and engagement settings.
+**Needs:** provision/suspend institutional officers (`/admin/officers`), monitor live 7-service health probes (`/admin/health`), audit 30-day structured logs & Grafana Cloud Loki ingestion (`/admin/logs`), track p50/p95/p99 API latency & run `loadtest.mjs` benchmarks (`/admin/security`), and resolve Officer-Admin support tickets, maintenance banners, & budget thresholds (`/admin/support`).
 
 ---
 
@@ -139,9 +139,9 @@ A platform/programme administrator.
 
 ### 7.1 Alumni Verification
 
-The product shall provide a workflow to verify alumni identity against institutional records before mentor status is granted.
+The product provides a workflow to verify alumni identity against institutional submissions before mentor status is granted, supporting institutional ID proof PDFs/images, supplementary documents, and live webcam selfie capture (`live_face_capture` `VerificationDocument` stored via Cloudinary).
 
-The product shall represent verification status and the outcome/history of verification.
+The product tracks verification status (`pending`, `verified`, `rejected`) and officer decision history.
 
 ### 7.2 Alumni Professional Profile
 
@@ -175,23 +175,20 @@ The discovery experience shall include useful filtering/facets and a clear indic
 
 ### 7.6 Mentor Matching
 
-The product shall recommend and rank mentors using the student's career needs and the mentor's relevant professional/mentoring information.
+The product recommends and ranks mentors using a 9-factor hybrid engine (`src/lib/recommendation/`) combining FastAPI `BAAI/bge-small-en-v1.5` semantic similarity (`0.45`) with skill coverage, career relevance, interest alignment, capability, seniority, availability, reliability, and ratings—with a transparent TypeScript fallback when the ML service is unavailable.
 
-Each recommendation shall provide an understandable explanation of relevance.
+Each recommendation returns human-readable explanations (`reasons[]`) and persists a `RecommendationSnapshot`.
 
 ### 7.7 Mentorship Requests
 
-Students shall be able to request mentorship from suitable mentors.
+Students can request mentorship from suitable verified mentors (`POST /api/v1/mentorships/request` and Server Actions).
 
-The product shall support:
+The product enforces:
 
-- request creation;
-- request status;
-- request throttling;
-- acceptance;
-- decline;
-- optional decline reason;
-- expiry of unanswered requests.
+- request creation & status (`pending`, `accepted`, `declined`);
+- student pending-request throttling (`MAX_PENDING_REQUESTS_PER_STUDENT = 3`);
+- atomic Redis-locked acceptance & single-click decline with optional rationale;
+- *(Note: automated background 14-day request expiry sweep is deferred without an active BullMQ/cron worker.)*
 
 ### 7.8 Mentorship Relationship
 
@@ -202,7 +199,7 @@ policy, while preserving its historical record and outcomes.
 
 ### 7.9 Scheduling and Sessions
 
-The product shall support proposing slots, booking sessions, calendar integration, reminders, and session records.
+The product supports 1-on-1 and cohort session creation (`Session`), high-concurrency slot-locked bookings (`MentorSession` + 5-minute unique `MentorSessionSlot` buckets), dynamic 15–240 minute durations, allow-listed video hosts (`POST /api/sessions`), and 15-minute pre-session meeting link redaction for students. *(External Google/Outlook Calendar OAuth sync is deferred.)*
 
 ### 7.10 Goals and Action Items (Daily Planner)
 
@@ -228,19 +225,28 @@ Students and mentors shall be able to communicate inside the platform without re
 
 ### 7.14 Programme Analytics & Officer Governance
 
-The product shall provide programme-level visibility and administrative command:
-- **Verification Review Queue:** Institutional officers review alumni credentials, requiring a **mandatory justification reason** for every approval or rejection decision.
-- **Immutable Audit Trail:** Append-only logging of privileged administrative mutations and bilateral relationship terminations.
-- **Capacity & Momentum Watchdogs:** Live department saturation tracking and 14+ day relationship inactivity detection.
+The product provides programme-level visibility and institutional governance inside `/officer`:
+- **Verification Review Queue:** Institutional officers review alumni credentials (including `live_face_capture` selfies), requiring a **mandatory justification reason** for every approval or rejection decision.
+- **Governance Hub (`/officer/governance`):** Officers can pause/resume mentors (`MentorCapacity.pauseSource: "officer"`), resolve formal `Grievance` tickets, publish targeted `OfficerBroadcast` pop-ups, and schedule **7-day account terminations** (students appeal at `/account-notice` before lazy permanent purge).
+- **Immutable Audit Trail:** Append-only logging (`AuditEntry` / `AuditLog`) of privileged administrative mutations and bilateral relationship terminations.
+- **Capacity & Momentum Watchdogs:** Live department saturation tracking and 14+ day relationship inactivity detection with on-demand officer nudges.
 - **Outcome Reporting:** Metrics on active mentorships, request outcomes, session frequency, goal completion, and student/mentor satisfaction.
 
 ### 7.15 Notifications
 
-The product shall notify relevant users about important events including verification status, new requests, request outcomes, scheduled sessions/reminders, action-item due dates, inactivity, and feedback requests.
+The product notifies users via transactional **Resend** emails (`email.ts` + `EmailDispatchLog`), in-app pop-up `OfficerBroadcast` alerts, and live Pusher updates (verification decisions, OTP/Admin 2FA codes, referral status, termination notices, and `SystemAlert` warnings). *(SMS notifications are deferred.)*
 
 ### 7.16 Mentor Broadcast Announcements & Community Polling
 
-Mentors shall be able to broadcast updates to all active mentees simultaneously and publish interactive single- or multi-choice polls with live vote tallying and voter rosters.
+Mentors can broadcast updates (`Broadcast` collection) to all active mentees simultaneously (`mentor-broadcast-${mentorId}`) and publish interactive single- or multi-choice polls (`poll.votes[]`, optional `showVotersToMentees`, manual close via `poll.isClosed`).
+
+### 7.17 Alumni Job & Referral Board
+
+Verified mentors publish targeted job & internship opportunities (`/mentor/jobs`, auto-expiring via `JobPost.expiresAt` TTL) with optional referral caps (`offersReferral`, `referralLimit`). Same-institution students browse roles on `/student/jobs` and submit single-per-posting `JobReferralRequest` applications without leaking mentor direct contact details prior to review.
+
+### 7.18 System Administration, Support & Observability
+
+Isolated System Administrators (`/admin/*`, mandatory 2FA) manage institutional officer accounts & suspensions (`/admin/officers`), probe 7 live infrastructure dependencies (`/admin/health` & `/api/admin/health`), export 30-day `SystemLog` events & inspect Grafana Cloud Loki forwarding (`/admin/logs`), benchmark route latency p50/p95/p99 (`api_latency_metrics` + `loadtest.mjs` at `/admin/security`), and triage real-time `SupportTicket` threads (`private-support-*`), maintenance notices, and cloud budgets (`/admin/support`).
 
 ---
 
@@ -412,18 +418,17 @@ Students must not receive alumni personal:
 
 ## 12. Product Integrations
 
-The product specification identifies the following integration needs:
-
-| Area                 | Product Need          |
-| -------------------- | --------------------- |
-| ERP / alumni records | Alumni verification   |
-| University SSO       | Institutional sign-in |
-| Google Calendar      | Calendar scheduling   |
-| Microsoft Outlook    | Calendar scheduling   |
-| Video conferencing   | Meeting/link support  |
-| Email                | Notifications         |
-| SMS                  | Notifications         |
-| LinkedIn (optional)  | Profile prefill       |
+| Area | Status | Live Service / Adapter |
+|---|---|---|
+| Email, OTPs, Admin 2FA & Alerts | **Live** | Resend (`src/lib/email.ts` + `EmailDispatchLog`) |
+| Realtime Chat, Polls & Support | **Live** | Pusher Channels (`src/lib/pusher-server.ts`) |
+| Document & Attachment Storage | **Live** | Cloudinary (`src/lib/cloudinary.ts`) |
+| Semantic Embeddings & Ranking | **Live** | Python FastAPI `BAAI/bge-small-en-v1.5` service (`backend/`, Render) |
+| Centralized Log Ingestion | **Live** | Grafana Cloud Loki (`src/lib/loki-logger.ts`) |
+| Cache, Rate Limits & Locks | **Live** | Upstash Redis (`src/lib/redis.ts` + in-memory fallback) |
+| Google & Microsoft Calendar Sync | **Deferred** | Planned external OAuth integration |
+| University SSO / ERP & SMS | **Deferred** | Replaced by Email/Password + Resend OTP |
+| LinkedIn Profile Prefill | **Deferred** | Optional manual/API enhancement |
 
 ---
 
@@ -492,29 +497,27 @@ The supplied P11 specification does not define numerical business targets for th
 
 ## 15. Proposed Scope Priorities
 
-### Core (Implemented)
+### Core (Implemented in `ayush` / `0ce264f`)
 
-- Alumni verification & degree status workflow
-- Alumni profile, expertise taxonomy, and work history
-- Dynamic capacity declaration & atomic concurrency guards
+- Strict **4-portal edge & layout isolation** (`src/proxy.ts` for Student, Mentor, Officer, Administrator) with cookie-safe logout & `/api/v1/auth/clear-session`
+- Mandatory Administrator **2FA** (`otplib` TOTP + Resend Email OTP) and Officer forced first-login password rotation
+- Alumni verification workflow (`institutional_id_proof`, `additional_document`, & **live webcam face capture** `live_face_capture`)
+- Alumni profile, expertise taxonomy, dynamic capacity declaration & atomic Redis/MongoDB concurrency guards
 - Rich student career profiles (projects with live/repo links, work experience, CGPA, Cloudinary avatar & banner)
-- Explainable mentor discovery & multi-attribute affinity matching
-- Mentorship requests with rate throttling and 14-day auto-expiry
-- Mentorship workspace lifecycle
-- Dynamic scheduling (custom minutes, 1-on-1 and cohort check-ins)
-- Concurrency-safe overlap guard (discrete 5-minute slot buckets)
-- 15-minute privacy meeting link gating
-- Bilateral real-time messaging via Pusher WebSockets with Cloudinary file attachments
-- Bilateral sub-task engine, mentor-scoped task isolation, and gamified reputation points (+20 pts)
-- Shared mentor notes and post-session feedback
-- Programme health analytics, capacity utilization, and immutable audit logs
-- Multi-tenant tenant scoping (`institutionId`) & CSRF double-submit protection
+- Explainable mentor discovery & **9-factor Hybrid + FastAPI `BAAI/bge-small-en-v1.5` semantic matching** (`backend/`)
+- Mentorship requests with `MAX_PENDING_REQUESTS_PER_STUDENT` throttling, accept/decline workflow, and `f75f250` Alma × LPU unified Student & Mentor workspace UX
+- Dual-layer scheduling (`Session` + 5-minute `MentorSessionSlot` overlap guard, allow-listed video hosts on `/api/sessions`, 15-minute privacy link gating)
+- Bilateral real-time messaging (`private-chat-*`, 15-min WhatsApp edit/delete window, Cloudinary 10MB attachments) + cohort `Broadcast` announcements & embedded polls
+- Bilateral 3-ledger task engine (`Ongoing` / `Completed` / `Missed`, `linkedMenteeId`, `+20` pts) & 24-hour post-session star ratings
+- Alumni **Job & Referral Board** (`/mentor/jobs`, `/student/jobs`, TTL postings & unique referral requests)
+- Institutional **Governance Hub** (`/officer/governance`: 7-day notice terminations + `/account-notice` appeals, `Grievance` tickets, `OfficerBroadcast` pop-ups, `14+` day stall watchdogs, immutable `AuditEntry` logs)
+- **System Administration & Observability Portal** (`/admin/*`: Officer provisioning/suspension, 7-service `/api/admin/health`, 30d `SystemLog` + Grafana Cloud Loki, `api_latency_metrics` + `scripts/loadtest.mjs`, Officer–Admin Pusher support)
 
-### Future Opportunities
+### Deferred / Future Opportunities
 
-- LinkedIn OAuth profile prefill
-- AI-driven semantic matching embeddings
-- Automated engagement nudges and at-risk lapse prediction via background cron workers
+- Automated unattended cron workers for 14-day `MentorshipRequest` expiry sweeps and scheduled weekly engagement nudges
+- Google Calendar & Microsoft Outlook OAuth two-way synchronization
+- University OIDC SSO, external alumni ERP sync, SMS alerts, and LinkedIn OAuth profile prefill
 
 ---
 

@@ -987,7 +987,7 @@ class MentorDatabase:
                     )
             for profile in profiles:
                 if profile["id"] in vec_by_id:
-                    vec, text_hash = vec_by_id[profile["id"]]
+                    vec, text_hash, _ = vec_by_id[profile["id"]]
                     profile["embedding"] = vec
                     profile["embedding_model"] = embedding_service.model_name
                     profile["embedding_dimension"] = embedding_service.dimension

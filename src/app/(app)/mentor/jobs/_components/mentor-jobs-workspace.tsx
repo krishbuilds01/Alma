@@ -2,37 +2,14 @@
 
 import React, { useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import {
-  Briefcase,
-  Plus,
-  MapPin,
-  Sparkles,
-  CheckCircle2,
-  XCircle,
-  Pencil,
-  Copy,
-  Trash2,
-  PauseCircle,
-  PlayCircle,
-  ExternalLink,
-  Users,
-  X,
-  Loader2,
-  Building2,
-  Clock,
-  FileText,
-  ChevronDown,
-  ChevronUp,
-  Calendar,
-} from "lucide-react";
+import Image from "next/image";
+import { Plus, X, ChevronDown, ExternalLink } from "lucide-react";
 import {
   JOB_DOMAINS,
   JOB_TYPES,
   WORK_MODES,
   EXPERIENCE_LEVELS,
   type JobDomain,
-  type JobType,
-  type WorkMode,
   type ExperienceLevel,
 } from "@/lib/job-constants";
 import {
@@ -44,6 +21,19 @@ import {
   type MentorJobPostItem,
   type CreateJobInput,
 } from "@/actions/jobs";
+import { MultiStepModal } from "@/components/shared/multi-step-modal";
+import { WorkspaceBookmarks } from "@/components/shared/workspace-bookmarks";
+
+const ACTION_LINK_CLASS =
+  "min-h-[40px] inline-flex items-center px-1 text-xs font-medium text-primary-700 hover:text-deep underline underline-offset-4 decoration-primary-700/35 hover:decoration-deep focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-700 rounded-md transition-colors cursor-pointer shrink-0";
+
+type MentorJobsTab = "all" | "active" | "pending" | "closed";
+
+const JOB_MODAL_STEPS = [
+  { id: "basics", label: "Role & Logistics", description: "Title, company, mode, and location" },
+  { id: "details", label: "Stack & Scope", description: "Tech stack and responsibilities" },
+  { id: "referrals", label: "Link & Referrals", description: "Application URL and referral slots" },
+];
 
 const QUICK_TECH_TAGS = [
   "React",
@@ -59,6 +49,18 @@ const QUICK_TECH_TAGS = [
   "MongoDB",
   "Go",
 ];
+
+function defaultJobExpiration(): string {
+  return new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
+}
+
+function toDateTimeLocal(value: string): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60_000)
+    .toISOString()
+    .slice(0, 16);
+}
 
 interface MentorJobsWorkspaceProps {
   initialJobs: MentorJobPostItem[];
@@ -81,6 +83,7 @@ const EMPTY_FORM: CreateJobInput = {
   offersReferral: true,
   referralNote: "",
   referralLimit: null,
+  expiresAt: defaultJobExpiration(),
 };
 
 export function MentorJobsWorkspace({
@@ -91,10 +94,12 @@ export function MentorJobsWorkspace({
   const [isPending, startTransition] = useTransition();
 
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [modalStep, setModalStep] = useState(0);
   const [editingJobId, setEditingJobId] = useState<string | null>(null);
   const [form, setForm] = useState<CreateJobInput>({
     ...EMPTY_FORM,
     company: defaultCompany,
+    expiresAt: defaultJobExpiration(),
   });
   const [techInput, setTechInput] = useState("");
   const [formError, setFormError] = useState<string | null>(null);
@@ -102,8 +107,7 @@ export function MentorJobsWorkspace({
     initialJobs.find((j) => j.referralRequests.some((r) => r.status === "pending"))?.id ?? null
   );
   const [responseNotes, setResponseNotes] = useState<Record<string, string>>({});
-  const [statusFilter, setStatusFilter] = useState<"all" | "active" | "closed">("all");
-  const [pendingOnly, setPendingOnly] = useState(false);
+  const [jobsTab, setJobsTab] = useState<MentorJobsTab>("all");
 
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
@@ -117,19 +121,39 @@ export function MentorJobsWorkspace({
 
   const activeCount = initialJobs.filter((j) => j.status === "active").length;
   const closedCount = initialJobs.filter((j) => j.status === "closed").length;
-  const totalReferrals = initialJobs.reduce((sum, j) => sum + j.referralRequests.length, 0);
+  const pendingJobsCount = initialJobs.filter((j) =>
+    j.referralRequests.some((r) => r.status === "pending")
+  ).length;
   const pendingReferrals = initialJobs.reduce(
     (sum, j) => sum + j.referralRequests.filter((r) => r.status === "pending").length,
     0
   );
 
   const visibleJobs = initialJobs.filter((job) => {
-    if (statusFilter !== "all" && job.status !== statusFilter) return false;
-    if (pendingOnly && !job.referralRequests.some((r) => r.status === "pending")) {
-      return false;
+    if (jobsTab === "active") return job.status === "active";
+    if (jobsTab === "closed") return job.status === "closed";
+    if (jobsTab === "pending") {
+      return job.referralRequests.some((r) => r.status === "pending");
     }
     return true;
   });
+
+  const jobBookmarks: Array<{
+    id: MentorJobsTab;
+    label: string;
+    count?: number;
+    highlight?: boolean;
+  }> = [
+    { id: "all", label: "All postings", count: initialJobs.length },
+    { id: "active", label: "Active", count: activeCount },
+    {
+      id: "pending",
+      label: "Pending review",
+      count: pendingJobsCount,
+      highlight: pendingReferrals > 0,
+    },
+    { id: "closed", label: "Closed", count: closedCount },
+  ];
 
   function formatRelativeTime(isoDate: string): string {
     const diffMs = Date.now() - new Date(isoDate).getTime();
@@ -148,7 +172,8 @@ export function MentorJobsWorkspace({
 
   function openCreateModal() {
     setEditingJobId(null);
-    setForm({ ...EMPTY_FORM, company: defaultCompany });
+    setModalStep(0);
+    setForm({ ...EMPTY_FORM, company: defaultCompany, expiresAt: defaultJobExpiration() });
     setTechInput("");
     setFormError(null);
     setIsModalOpen(true);
@@ -156,6 +181,7 @@ export function MentorJobsWorkspace({
 
   function openEditModal(job: MentorJobPostItem) {
     setEditingJobId(job.id);
+    setModalStep(0);
     setForm({
       title: job.title,
       company: job.company,
@@ -172,6 +198,7 @@ export function MentorJobsWorkspace({
       offersReferral: job.offersReferral,
       referralNote: job.referralNote || "",
       referralLimit: job.referralLimit ?? null,
+      expiresAt: job.expiresAt,
     });
     setTechInput("");
     setFormError(null);
@@ -180,6 +207,7 @@ export function MentorJobsWorkspace({
 
   function openDuplicateModal(job: MentorJobPostItem) {
     setEditingJobId(null);
+    setModalStep(0);
     setForm({
       title: `${job.title} (Copy)`,
       company: job.company,
@@ -196,6 +224,7 @@ export function MentorJobsWorkspace({
       offersReferral: job.offersReferral,
       referralNote: job.referralNote || "",
       referralLimit: job.referralLimit ?? null,
+      expiresAt: defaultJobExpiration(),
     });
     setTechInput("");
     setFormError(null);
@@ -224,8 +253,24 @@ export function MentorJobsWorkspace({
     }));
   }
 
-  function handleSubmit(e: React.FormEvent) {
-    e.preventDefault();
+  function handleModalStepChange(nextStep: number) {
+    setFormError(null);
+    if (nextStep > modalStep) {
+      if (modalStep === 0) {
+        if (!form.title.trim() || !form.company.trim() || !form.location.trim()) {
+          setFormError("Please enter role title, company, and location before continuing.");
+          return;
+        }
+      }
+      if (modalStep === 1 && !form.description.trim()) {
+        setFormError("Please provide a brief role overview before continuing.");
+        return;
+      }
+    }
+    setModalStep(nextStep);
+  }
+
+  function handleSubmit() {
     setFormError(null);
 
     startTransition(async () => {
@@ -270,728 +315,781 @@ export function MentorJobsWorkspace({
   }
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
+    <div className="max-w-[1440px] mx-auto space-y-6">
       {/* Header Banner */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 bg-white border border-slate-200/80 rounded-2xl p-6 shadow-2xs">
-        <div>
-          <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-full bg-amber-50 border border-amber-200/80 text-amber-800 text-xs font-semibold mb-2">
-            <Briefcase className="w-3.5 h-3.5" />
-            Alumni Opportunity Board
-          </div>
-          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-stone-900">
+      <header className="alma-enter flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4 pb-5 border-b border-[#E6DDD0]">
+        <div className="space-y-1">
+          <p className="text-xs font-medium text-primary-700 tabular-nums">
+            {activeCount} active &middot; {pendingReferrals} pending{" "}
+            {pendingReferrals === 1 ? "referral" : "referrals"}
+          </p>
+          <h1 className="text-3xl sm:text-4xl font-semibold font-serif tracking-tight text-deep">
             Job Postings &amp; Referrals
           </h1>
-          <p className="text-sm text-slate-600 mt-1 max-w-2xl">
-            Share verified roles from your team or network with all students at your institution,
-            and manage in-platform referral requests without exposing your personal contact details.
+          <p className="text-sm text-body max-w-2xl">
+            Share roles from your team or network with students across your institution without
+            exposing personal contact details.
           </p>
         </div>
         <button
           type="button"
           onClick={openCreateModal}
-          className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-stone-900 hover:bg-stone-800 text-white text-sm font-semibold shadow-xs transition-colors shrink-0 cursor-pointer"
+          className="min-h-[44px] inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-full bg-primary-600 hover:bg-primary-700 text-white text-sm font-medium transition-colors shrink-0 self-start sm:self-auto cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-700"
         >
           <Plus className="w-4 h-4" />
-          Post Opportunity
+          Post opportunity
         </button>
-      </div>
+      </header>
 
-      {/* Stats Row */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-2xs">
-          <p className="text-xs font-medium text-slate-500">Active Listings</p>
-          <p className="text-2xl font-bold text-stone-900 mt-1">{activeCount}</p>
-        </div>
-        <div className="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-2xs">
-          <p className="text-xs font-medium text-slate-500">Closed Listings</p>
-          <p className="text-2xl font-bold text-slate-700 mt-1">{closedCount}</p>
-        </div>
-        <div className="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-2xs">
-          <p className="text-xs font-medium text-slate-500">Pending Referrals</p>
-          <p className="text-2xl font-bold text-amber-700 mt-1">{pendingReferrals}</p>
-        </div>
-        <div className="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-2xs">
-          <p className="text-xs font-medium text-slate-500">Total Referral Requests</p>
-          <p className="text-2xl font-bold text-emerald-700 mt-1">{totalReferrals}</p>
-        </div>
-      </div>
+      {/* Vertical Bookmarks Rail + Digestible Job Cards */}
+      <div className="grid grid-cols-1 lg:grid-cols-[212px_minmax(0,1fr)] gap-6 items-start">
+        <aside aria-label="Job posting filters">
+          <WorkspaceBookmarks
+            items={jobBookmarks}
+            activeId={jobsTab}
+            onSelect={setJobsTab}
+            ariaLabel="Mentor Job Views"
+          />
+        </aside>
 
-      {/* Filter Tabs */}
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex items-center gap-1 p-1 bg-white border border-slate-200/80 rounded-xl">
-            {(["all", "active", "closed"] as const).map((tab) => (
-              <button
-                key={tab}
-                type="button"
-                onClick={() => setStatusFilter(tab)}
-                className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold capitalize transition-colors cursor-pointer ${
-                  statusFilter === tab
-                    ? "bg-stone-900 text-white"
-                    : "text-slate-600 hover:text-stone-900 hover:bg-slate-50"
-                }`}
-              >
-                {tab}
-              </button>
-            ))}
-          </div>
-          <button
-            type="button"
-            onClick={() => setPendingOnly((v) => !v)}
-            className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-semibold transition-colors cursor-pointer ${
-              pendingOnly
-                ? "bg-amber-500 border-amber-500 text-white"
-                : "bg-white border-slate-200/80 text-slate-700 hover:bg-amber-50/60"
-            }`}
-          >
-            <Sparkles className="w-3.5 h-3.5" />
-            Pending Referrals ({pendingReferrals})
-          </button>
-        </div>
-        <span className="text-xs text-slate-500 font-medium">
-          Showing {visibleJobs.length} {visibleJobs.length === 1 ? "posting" : "postings"}
-        </span>
-      </div>
+        <div className="min-w-0 space-y-4">
+          {visibleJobs.length === 0 ? (
+            <div className="bg-white border border-dashed border-[#D8CEC0] rounded-2xl p-10 text-center space-y-3">
+              <h2 className="text-lg font-semibold font-serif text-deep">
+                {jobsTab === "all"
+                  ? "No job postings yet"
+                  : jobsTab === "pending"
+                  ? "No referrals awaiting review"
+                  : `No ${jobsTab} postings`}
+              </h2>
+              <p className="text-sm text-body max-w-md mx-auto">
+                {jobsTab === "all"
+                  ? "Post an opening from your team or network to help students discover relevant roles and request referrals."
+                  : "Switch bookmarks on the left or publish a new opportunity."}
+              </p>
+              {jobsTab === "all" ? (
+                <button
+                  type="button"
+                  onClick={openCreateModal}
+                  className="min-h-[44px] inline-flex items-center gap-2 px-5 py-2 rounded-full bg-primary-600 hover:bg-primary-700 text-white text-xs sm:text-sm font-medium transition-colors cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" />
+                  Post your first opportunity
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setJobsTab("all")}
+                  className={ACTION_LINK_CLASS}
+                >
+                  View all postings
+                </button>
+              )}
+            </div>
+          ) : (
+            <div key={jobsTab} className="alma-step-enter space-y-4">
+              {visibleJobs.map((job) => {
+                const pendingCount = job.referralRequests.filter(
+                  (r) => r.status === "pending"
+                ).length;
+                const usedCount = job.referralRequests.filter(
+                  (r) => r.status !== "declined"
+                ).length;
+                const isExpanded = expandedJobId === job.id;
+                const visibleTechs = job.techStack.slice(0, 4);
+                const hiddenTechCount = Math.max(0, job.techStack.length - 4);
 
-      {/* Job Postings List */}
-      {visibleJobs.length === 0 ? (
-        <div className="bg-white border border-dashed border-slate-300 rounded-2xl p-12 text-center">
-          <div className="w-12 h-12 rounded-2xl bg-amber-50 border border-amber-200/70 flex items-center justify-center mx-auto mb-3 text-amber-700">
-            <Briefcase className="w-6 h-6" />
-          </div>
-          <h2 className="text-base font-semibold text-stone-900">No job postings yet</h2>
-          <p className="text-sm text-slate-500 mt-1 max-w-md mx-auto">
-            Post an opening from your company or network to help students discover relevant roles
-            and request referrals.
-          </p>
-          <button
-            type="button"
-            onClick={openCreateModal}
-            className="mt-4 inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-stone-900 text-white text-sm font-semibold hover:bg-stone-800 transition-colors cursor-pointer"
-          >
-            <Plus className="w-4 h-4" />
-            Create Your First Job Post
-          </button>
-        </div>
-      ) : (
-        <div className="space-y-4">
-          {visibleJobs.map((job) => {
-            const pendingCount = job.referralRequests.filter(
-              (r) => r.status === "pending"
-            ).length;
-            const isExpanded = expandedJobId === job.id;
-
-            return (
-              <div
-                key={job.id}
-                className="bg-white border border-slate-200/80 rounded-2xl p-5 sm:p-6 shadow-2xs space-y-4"
-              >
-                <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-4">
-                  <div className="space-y-2 min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span
-                        className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold ${
-                          job.status === "active"
-                            ? "bg-emerald-50 text-emerald-700 border border-emerald-200/80"
-                            : "bg-slate-100 text-slate-600 border border-slate-200"
-                        }`}
-                      >
-                        {job.status === "active" ? "Active" : "Closed"}
-                      </span>
-                      <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-stone-100 text-stone-700 border border-stone-200/80">
-                        {job.domain}
-                      </span>
-                      <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-slate-50 text-slate-700 border border-slate-200/80">
-                        {job.jobType}
-                      </span>
-                      {job.offersReferral ? (
-                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-50 text-amber-800 border border-amber-200/80">
-                          <Sparkles className="w-3 h-3" />
-                          Referral Available
-                          {job.referralLimit
-                            ? ` (${job.referralRequests.filter((r) => r.status !== "declined").length}/${job.referralLimit})`
-                            : ""}
+                return (
+                  <article
+                    key={job.id}
+                    className="bg-white border border-[#E6DDD0] rounded-2xl p-5 sm:p-6 shadow-[0_1px_2px_rgba(34,20,43,0.03)] space-y-4"
+                  >
+                    {/* 1. Eyebrow + Single Status */}
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="text-xs text-muted">
+                        {[job.domain, job.jobType, job.workMode].filter(Boolean).join(" · ")}
+                      </p>
+                      <div className="flex items-center gap-3 flex-wrap justify-end">
+                        <span className="text-xs text-muted tabular-nums">
+                          {formatRelativeTime(job.createdAt)}
                         </span>
-                      ) : (
-                        <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-slate-50 text-slate-500 border border-slate-200/80">
-                          No Referral
-                        </span>
-                      )}
-                      <span className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-400">
-                        <Calendar className="w-3 h-3" />
-                        {formatRelativeTime(job.createdAt)}
-                      </span>
-                    </div>
-
-                    <div>
-                      <h2 className="text-lg font-bold text-stone-900">{job.title}</h2>
-                      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-slate-600 mt-0.5">
-                        <span className="inline-flex items-center gap-1.5 font-medium text-stone-800">
-                          <Building2 className="w-3.5 h-3.5 text-slate-400" />
-                          {job.company}
-                        </span>
-                        <span className="inline-flex items-center gap-1.5">
-                          <MapPin className="w-3.5 h-3.5 text-slate-400" />
-                          {job.location} ({job.workMode})
-                        </span>
-                        <span className="inline-flex items-center gap-1.5">
-                          <Clock className="w-3.5 h-3.5 text-slate-400" />
-                          {job.experienceLevel}
-                        </span>
-                        {job.salaryRange && (
-                          <span className="text-emerald-700 font-medium">{job.salaryRange}</span>
+                        {job.offersReferral && (
+                          <span className="text-xs text-muted tabular-nums">
+                            {job.referralLimit
+                              ? `${usedCount}/${job.referralLimit} slots`
+                              : "Referrals open"}
+                          </span>
                         )}
+                        <span
+                          className={`text-xs font-medium px-2.5 py-0.5 rounded-md border ${
+                            job.status === "active"
+                              ? "bg-[#FAF4EC] text-deep border-[#E6DDD0]"
+                              : "bg-[#FAF6F0] text-muted border-[#E6DDD0]"
+                          }`}
+                        >
+                          {job.status === "active" ? "Active" : "Closed"}
+                        </span>
                       </div>
                     </div>
 
-                    {job.techStack.length > 0 && (
-                      <div className="flex flex-wrap gap-1.5 pt-1">
-                        {job.techStack.map((tech) => (
+                    {/* 2. Title & Digestible Subline */}
+                    <div className="space-y-1">
+                      <h2 className="text-xl font-semibold font-serif text-deep leading-snug">
+                        {job.title}
+                      </h2>
+                      <p className="text-sm text-body tabular-nums">
+                        <span className="font-medium text-deep">{job.company}</span>
+                        {" · "}
+                        {job.location}
+                        {" · "}
+                        {job.experienceLevel}
+                        {job.salaryRange ? ` · ${job.salaryRange}` : ""}
+                        {" · "}
+                        <span className="text-muted">
+                          Expires{" "}
+                          {new Date(job.expiresAt).toLocaleDateString("en-US", {
+                            month: "short",
+                            day: "numeric",
+                          })}
+                        </span>
+                      </p>
+                    </div>
+
+                    {/* 3. Compact Tech Stack */}
+                    {visibleTechs.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {visibleTechs.map((tech) => (
                           <span
                             key={tech}
-                            className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 text-xs font-medium"
+                            className="px-2.5 py-0.5 rounded-full bg-[#FAF6F0] border border-[#EFE7DA] text-body text-xs font-medium"
                           >
                             {tech}
                           </span>
                         ))}
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Action Buttons */}
-                  <div className="flex flex-wrap items-center gap-2 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => openEditModal(job)}
-                      disabled={isPending}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 transition-colors cursor-pointer"
-                    >
-                      <Pencil className="w-3.5 h-3.5" />
-                      Edit
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => openDuplicateModal(job)}
-                      disabled={isPending}
-                      title="Duplicate this posting"
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 transition-colors cursor-pointer"
-                    >
-                      <Copy className="w-3.5 h-3.5" />
-                      Duplicate
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleToggleStatus(job)}
-                      disabled={isPending}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 transition-colors cursor-pointer"
-                    >
-                      {job.status === "active" ? (
-                        <>
-                          <PauseCircle className="w-3.5 h-3.5 text-amber-600" />
-                          Close
-                        </>
-                      ) : (
-                        <>
-                          <PlayCircle className="w-3.5 h-3.5 text-emerald-600" />
-                          Reopen
-                        </>
-                      )}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleDelete(job.id)}
-                      disabled={isPending}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-rose-200 bg-rose-50/60 hover:bg-rose-100/70 text-xs font-semibold text-rose-700 transition-colors cursor-pointer"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                      Delete
-                    </button>
-                  </div>
-                </div>
-
-                {/* Referral Requests Toggle */}
-                {job.offersReferral && (
-                  <div className="pt-3 border-t border-slate-100">
-                    <button
-                      type="button"
-                      onClick={() => setExpandedJobId(isExpanded ? null : job.id)}
-                      className="w-full flex items-center justify-between text-left py-1.5 px-3 rounded-xl bg-slate-50 hover:bg-slate-100/80 transition-colors cursor-pointer"
-                    >
-                      <span className="inline-flex items-center gap-2 text-xs font-semibold text-stone-800">
-                        <Users className="w-4 h-4 text-amber-600" />
-                        Referral Requests ({job.referralRequests.length})
-                        {pendingCount > 0 && (
-                          <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[11px] font-bold">
-                            {pendingCount} pending
+                        {hiddenTechCount > 0 && (
+                          <span className="text-xs text-muted pl-1">
+                            +{hiddenTechCount} more
                           </span>
                         )}
-                      </span>
-                      {isExpanded ? (
-                        <ChevronUp className="w-4 h-4 text-slate-500" />
-                      ) : (
-                        <ChevronDown className="w-4 h-4 text-slate-500" />
-                      )}
-                    </button>
+                      </div>
+                    )}
 
-                    {isExpanded && (
-                      <div className="mt-3 space-y-3">
-                        {job.referralRequests.length === 0 ? (
-                          <p className="text-xs text-slate-500 px-3 py-2">
-                            No referral requests received for this listing yet.
-                          </p>
+                    {/* 4. Clean Action & Referral Bar */}
+                    <div className="pt-3.5 border-t border-[#EFE7DA] flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex items-center gap-3">
+                        {job.offersReferral ? (
+                          <button
+                            type="button"
+                            aria-expanded={isExpanded}
+                            onClick={() => setExpandedJobId(isExpanded ? null : job.id)}
+                            className="min-h-[40px] inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full border border-[#E6DDD0] bg-[#FAF6F0] hover:bg-[#FAF4EC] text-xs font-medium text-deep transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-700"
+                          >
+                            <span>
+                              Referral requests ({job.referralRequests.length})
+                            </span>
+                            {pendingCount > 0 && (
+                              <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-primary-600 text-white text-[10px] font-semibold inline-flex items-center justify-center tabular-nums">
+                                {pendingCount}
+                              </span>
+                            )}
+                            <ChevronDown
+                              className={`w-3.5 h-3.5 text-muted transition-transform duration-150 ${
+                                isExpanded ? "rotate-180 text-deep" : ""
+                              }`}
+                            />
+                          </button>
                         ) : (
-                          job.referralRequests.map((req) => (
-                            <div
-                              key={req.id}
-                              className="border border-slate-200/80 rounded-xl p-4 bg-stone-50/50 space-y-3"
-                            >
-                              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
-                                <div>
-                                  <p className="text-sm font-semibold text-stone-900">
-                                    {req.studentName}
-                                  </p>
-                                  <p className="text-xs text-slate-500">
-                                    {[
-                                      req.studentMajor,
-                                      req.studentGraduationYear
-                                        ? `Class of ${req.studentGraduationYear}`
-                                        : null,
-                                    ]
-                                      .filter(Boolean)
-                                      .join(" · ") || "Student"}
-                                  </p>
-                                </div>
-                                <span
-                                  className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold self-start ${
-                                    req.status === "referred"
-                                      ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
-                                      : req.status === "declined"
-                                      ? "bg-rose-50 text-rose-700 border border-rose-200"
-                                      : "bg-amber-50 text-amber-800 border border-amber-200"
-                                  }`}
-                                >
-                                  {req.status === "referred"
-                                    ? "Referred"
-                                    : req.status === "declined"
-                                    ? "Declined"
-                                    : "Pending Review"}
+                          <span className="text-xs text-muted">Direct application only</span>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-4">
+                        <button
+                          type="button"
+                          onClick={() => openEditModal(job)}
+                          disabled={isPending}
+                          className={ACTION_LINK_CLASS}
+                        >
+                          Edit
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openDuplicateModal(job)}
+                          disabled={isPending}
+                          className={ACTION_LINK_CLASS}
+                        >
+                          Duplicate
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleToggleStatus(job)}
+                          disabled={isPending}
+                          className={ACTION_LINK_CLASS}
+                        >
+                          {job.status === "active" ? "Close" : "Reopen"}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDelete(job.id)}
+                          disabled={isPending}
+                          className="min-h-[40px] inline-flex items-center px-1 text-xs font-medium text-rose-700 hover:text-rose-900 underline underline-offset-4 decoration-rose-700/30 hover:decoration-rose-900 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-700 rounded-md transition-colors"
+                        >
+                          Delete
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Expanded Referral Review Panel */}
+                    {job.offersReferral && isExpanded && (
+                      <div className="alma-step-enter pt-3 border-t border-[#EFE7DA] space-y-3">
+                        {job.referralRequests.length === 0 ? (
+                          <div className="rounded-xl bg-[#FAF6F0]/80 border border-dashed border-[#D8CEC0] px-4 py-5 text-center space-y-1">
+                            <p className="text-sm font-medium font-serif text-deep">
+                              No referral requests yet
+                            </p>
+                            <p className="text-xs text-muted">
+                              Interested students will submit their fit note, resume, and portfolio here.
+                            </p>
+                          </div>
+                        ) : (
+                          <>
+                            <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-xs text-muted tabular-nums">
+                              <span>
+                                Referral pipeline &middot;{" "}
+                                <strong className="font-medium text-deep">
+                                  {pendingCount} pending
+                                </strong>{" "}
+                                &middot;{" "}
+                                {job.referralRequests.filter((r) => r.status === "referred").length} referred
+                              </span>
+                              {job.referralLimit && (
+                                <span>
+                                  {usedCount} of {job.referralLimit} slots reserved
                                 </span>
-                              </div>
-
-                              <p className="text-sm text-slate-700 whitespace-pre-line">{req.note}</p>
-
-                              {(req.resumeUrl || req.portfolioUrl) && (
-                                <div className="flex flex-wrap gap-3 text-xs">
-                                  {req.resumeUrl && (
-                                    <a
-                                      href={req.resumeUrl}
-                                      target="_blank"
-                                      rel="noopener noreferrer"
-                                      className="inline-flex items-center gap-1 font-semibold text-stone-800 hover:text-amber-700 underline underline-offset-2"
-                                    >
-                                      <FileText className="w-3.5 h-3.5" />
-                                      Resume
-                                      <ExternalLink className="w-3 h-3" />
-                                    </a>
-                                  )}
-                                  {req.portfolioUrl && (
-                                    <a
-                                      href={req.portfolioUrl}
-                                      target="_blank"
-                                      rel="noopener noreferrer"
-                                      className="inline-flex items-center gap-1 font-semibold text-stone-800 hover:text-amber-700 underline underline-offset-2"
-                                    >
-                                      Portfolio / LinkedIn
-                                      <ExternalLink className="w-3 h-3" />
-                                    </a>
-                                  )}
-                                </div>
-                              )}
-
-                              {req.status === "pending" && (
-                                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 pt-1">
-                                  <input
-                                    type="text"
-                                    placeholder="Optional note for student (e.g. Submitted referral!)"
-                                    value={responseNotes[req.id] || ""}
-                                    onChange={(e) =>
-                                      setResponseNotes((prev) => ({
-                                        ...prev,
-                                        [req.id]: e.target.value,
-                                      }))
-                                    }
-                                    className="flex-1 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs text-stone-900 focus:outline-none focus:ring-2 focus:ring-amber-500/30"
-                                  />
-                                  <div className="flex items-center gap-2">
-                                    <button
-                                      type="button"
-                                      disabled={isPending}
-                                      onClick={() => handleReferralDecision(req.id, "referred")}
-                                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition-colors cursor-pointer"
-                                    >
-                                      <CheckCircle2 className="w-3.5 h-3.5" />
-                                      Mark Referred
-                                    </button>
-                                    <button
-                                      type="button"
-                                      disabled={isPending}
-                                      onClick={() => handleReferralDecision(req.id, "declined")}
-                                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-rose-50 text-rose-700 text-xs font-semibold transition-colors cursor-pointer"
-                                    >
-                                      <XCircle className="w-3.5 h-3.5" />
-                                      Decline
-                                    </button>
-                                  </div>
-                                </div>
                               )}
                             </div>
-                          ))
+
+                            <div className="space-y-3">
+                              {job.referralRequests.map((req) => {
+                                const applicantInitials = (req.studentName || "Student")
+                                  .split(/\s+/)
+                                  .map((p) => p[0])
+                                  .join("")
+                                  .slice(0, 2)
+                                  .toUpperCase();
+
+                                return (
+                                  <div
+                                    key={req.id}
+                                    className="rounded-2xl border border-[#E6DDD0] bg-[#FAF6F0]/70 p-4 sm:p-5 space-y-3.5"
+                                  >
+                                    {/* Applicant Header */}
+                                    <div className="flex flex-wrap items-center justify-between gap-3">
+                                      <div className="flex items-center gap-3 min-w-0">
+                                        {req.studentAvatarUrl ? (
+                                          <div className="relative w-10 h-10 rounded-xl overflow-hidden border border-[#E6DDD0] shrink-0">
+                                            <Image
+                                              src={req.studentAvatarUrl}
+                                              alt={req.studentName}
+                                              fill
+                                              sizes="40px"
+                                              className="object-cover"
+                                            />
+                                          </div>
+                                        ) : (
+                                          <div className="w-10 h-10 rounded-xl bg-white border border-[#E6DDD0] text-deep font-serif font-semibold text-xs flex items-center justify-center shrink-0">
+                                            {applicantInitials}
+                                          </div>
+                                        )}
+                                        <div className="min-w-0">
+                                          <p className="text-base font-semibold font-serif text-deep truncate leading-snug">
+                                            {req.studentName}
+                                          </p>
+                                          <p className="text-xs text-muted truncate tabular-nums">
+                                            {[
+                                              req.studentMajor || "Student",
+                                              req.studentGraduationYear
+                                                ? `Class of ${req.studentGraduationYear}`
+                                                : null,
+                                              req.createdAt
+                                                ? `Requested ${formatRelativeTime(req.createdAt)}`
+                                                : null,
+                                            ]
+                                              .filter(Boolean)
+                                              .join(" · ")}
+                                          </p>
+                                        </div>
+                                      </div>
+
+                                      <span
+                                        className={`px-2.5 py-0.5 rounded-md text-[11px] font-medium border shrink-0 ${
+                                          req.status === "referred"
+                                            ? "bg-white text-deep border-[#E6DDD0]"
+                                            : req.status === "declined"
+                                            ? "bg-rose-50 text-rose-700 border-rose-200"
+                                            : "bg-[#FAF4EC] text-primary-700 border-[#E6DDD0]"
+                                        }`}
+                                      >
+                                        {req.status === "referred"
+                                          ? "Referred"
+                                          : req.status === "declined"
+                                          ? "Declined"
+                                          : "Pending review"}
+                                      </span>
+                                    </div>
+
+                                    {/* Inset Candidate Pitch */}
+                                    <div className="rounded-xl bg-white border border-[#EFE7DA] p-3.5 space-y-1">
+                                      <p className="text-[11px] font-medium text-muted">
+                                        Candidate pitch
+                                      </p>
+                                      <p className="text-sm text-body whitespace-pre-line leading-relaxed">
+                                        {req.note}
+                                      </p>
+                                    </div>
+
+                                    {/* Attachments & Decision Bar */}
+                                    {(req.resumeUrl || req.portfolioUrl) && (
+                                      <div className="flex flex-wrap items-center gap-2">
+                                        {req.resumeUrl && (
+                                          <a
+                                            href={req.resumeUrl}
+                                            target="_blank"
+                                            rel="noopener noreferrer"
+                                            className="min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white border border-[#E6DDD0] hover:border-primary-600/50 hover:bg-[#FAF4EC] text-xs font-medium text-deep transition-colors"
+                                          >
+                                            <span>Resume</span>
+                                            <ExternalLink className="w-3 h-3 text-muted" />
+                                          </a>
+                                        )}
+                                        {req.portfolioUrl && (
+                                          <a
+                                            href={req.portfolioUrl}
+                                            target="_blank"
+                                            rel="noopener noreferrer"
+                                            className="min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white border border-[#E6DDD0] hover:border-primary-600/50 hover:bg-[#FAF4EC] text-xs font-medium text-deep transition-colors"
+                                          >
+                                            <span>Portfolio</span>
+                                            <ExternalLink className="w-3 h-3 text-muted" />
+                                          </a>
+                                        )}
+                                      </div>
+                                    )}
+
+                                    {req.status === "pending" ? (
+                                      <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 pt-3 border-t border-[#EFE7DA]">
+                                        <input
+                                          type="text"
+                                          placeholder="Optional response note (e.g. Submitted your referral link)"
+                                          value={responseNotes[req.id] || ""}
+                                          onChange={(e) =>
+                                            setResponseNotes((prev) => ({
+                                              ...prev,
+                                              [req.id]: e.target.value,
+                                            }))
+                                          }
+                                          className="flex-1 min-h-[40px] rounded-xl border border-[#E6DDD0] bg-white px-3.5 py-1.5 text-xs text-deep placeholder:text-muted focus:outline-none focus:border-primary-600"
+                                        />
+                                        <div className="flex items-center gap-2 shrink-0">
+                                          <button
+                                            type="button"
+                                            disabled={isPending}
+                                            onClick={() => handleReferralDecision(req.id, "referred")}
+                                            className="min-h-[40px] px-4 py-1.5 rounded-full bg-deep hover:bg-plum text-white text-xs font-medium transition-colors cursor-pointer disabled:opacity-50"
+                                          >
+                                            Approve &amp; refer
+                                          </button>
+                                          <button
+                                            type="button"
+                                            disabled={isPending}
+                                            onClick={() => handleReferralDecision(req.id, "declined")}
+                                            className="min-h-[40px] px-3.5 py-1.5 rounded-full border border-[#E6DDD0] bg-white hover:bg-rose-50 text-rose-700 text-xs font-medium transition-colors cursor-pointer disabled:opacity-50"
+                                          >
+                                            Decline
+                                          </button>
+                                        </div>
+                                      </div>
+                                    ) : (
+                                      req.mentorResponseNote && (
+                                        <p className="text-xs text-muted pt-2 border-t border-[#EFE7DA]">
+                                          <span className="font-medium text-deep">Your note:</span>{" "}
+                                          {req.mentorResponseNote}
+                                        </p>
+                                      )
+                                    )}
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          </>
                         )}
                       </div>
                     )}
-                  </div>
-                )}
-              </div>
-            );
-          })}
-        </div>
-      )}
-
-      {/* Create / Edit Modal */}
-      {isModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-stone-950/50 backdrop-blur-xs p-4 overflow-y-auto">
-          <div className="bg-white border border-slate-200 rounded-2xl shadow-xl w-full max-w-2xl my-8 overflow-hidden">
-            <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200/80">
-              <div>
-                <h2 className="text-lg font-bold text-stone-900">
-                  {editingJobId ? "Edit Job Opportunity" : "Post a New Job Opportunity"}
-                </h2>
-                <p className="text-xs text-slate-500">
-                  Visible to all students in your institution. Your personal email and phone remain private.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setIsModalOpen(false)}
-                className="p-1.5 rounded-lg text-slate-400 hover:text-stone-900 hover:bg-slate-100 cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
+                  </article>
+                );
+              })}
             </div>
+          )}
+        </div>
+      </div>
 
-            <form onSubmit={handleSubmit} className="p-6 space-y-5 max-h-[78vh] overflow-y-auto">
-              {formError && (
-                <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-medium">
-                  {formError}
-                </div>
-              )}
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs font-semibold text-stone-800 mb-1">
-                    Job Title *
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    placeholder="e.g. Software Engineer II (Full Stack)"
-                    value={form.title}
-                    onChange={(e) => setForm({ ...form, title: e.target.value })}
-                    className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-stone-900 focus:outline-none focus:ring-2 focus:ring-amber-500/30"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-stone-800 mb-1">
-                    Company *
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    placeholder="e.g. Stripe"
-                    value={form.company}
-                    onChange={(e) => setForm({ ...form, company: e.target.value })}
-                    className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-stone-900 focus:outline-none focus:ring-2 focus:ring-amber-500/30"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                <div>
-                  <label className="block text-xs font-semibold text-stone-800 mb-1">
-                    Domain / Track *
-                  </label>
-                  <select
-                    value={form.domain}
-                    onChange={(e) => setForm({ ...form, domain: e.target.value as JobDomain })}
-                    className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-stone-900 bg-white focus:outline-none focus:ring-2 focus:ring-amber-500/30"
-                  >
-                    {JOB_DOMAINS.map((d) => (
-                      <option key={d} value={d}>
-                        {d}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-stone-800 mb-1">
-                    Job Type *
-                  </label>
-                  <select
-                    value={form.jobType}
-                    onChange={(e) => setForm({ ...form, jobType: e.target.value as JobType })}
-                    className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-stone-900 bg-white focus:outline-none focus:ring-2 focus:ring-amber-500/30"
-                  >
-                    {JOB_TYPES.map((t) => (
-                      <option key={t} value={t}>
-                        {t}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-stone-800 mb-1">
-                    Work Mode *
-                  </label>
-                  <select
-                    value={form.workMode}
-                    onChange={(e) => setForm({ ...form, workMode: e.target.value as WorkMode })}
-                    className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-stone-900 bg-white focus:outline-none focus:ring-2 focus:ring-amber-500/30"
-                  >
-                    {WORK_MODES.map((m) => (
-                      <option key={m} value={m}>
-                        {m}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                <div>
-                  <label className="block text-xs font-semibold text-stone-800 mb-1">
-                    Location *
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    placeholder="e.g. Bengaluru / Remote"
-                    value={form.location}
-                    onChange={(e) => setForm({ ...form, location: e.target.value })}
-                    className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-stone-900 focus:outline-none focus:ring-2 focus:ring-amber-500/30"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-stone-800 mb-1">
-                    Experience Level
-                  </label>
-                  <select
-                    value={form.experienceLevel}
-                    onChange={(e) =>
-                      setForm({ ...form, experienceLevel: e.target.value as ExperienceLevel })
-                    }
-                    className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-stone-900 bg-white focus:outline-none focus:ring-2 focus:ring-amber-500/30"
-                  >
-                    {EXPERIENCE_LEVELS.map((lvl) => (
-                      <option key={lvl} value={lvl}>
-                        {lvl}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-stone-800 mb-1">
-                    Compensation (Optional)
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="e.g. ₹18–24 LPA or $130k+"
-                    value={form.salaryRange || ""}
-                    onChange={(e) => setForm({ ...form, salaryRange: e.target.value })}
-                    className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-stone-900 focus:outline-none focus:ring-2 focus:ring-amber-500/30"
-                  />
-                </div>
-              </div>
-
-              {/* Tech Stack */}
+      {/* Create / Edit Multi-Step Modal */}
+      <MultiStepModal
+        isOpen={isModalOpen}
+        onClose={() => !isPending && setIsModalOpen(false)}
+        title={editingJobId ? "Edit job opportunity" : "Post a job opportunity"}
+        subtitle="Visible to all students in your institution. Your personal email and phone remain private."
+        steps={JOB_MODAL_STEPS}
+        currentStep={modalStep}
+        onStepChange={handleModalStepChange}
+        isSubmitting={isPending}
+        submitLabel={editingJobId ? "Save changes" : "Publish job post"}
+        onSubmit={handleSubmit}
+        error={formError}
+        maxWidthClass="max-w-2xl"
+      >
+        {modalStep === 0 && (
+          <div className="space-y-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
-                <label className="block text-xs font-semibold text-stone-800 mb-1">
-                  Tech Stack (Press Enter or click quick tags)
-                </label>
-                <div className="flex gap-2">
-                  <input
-                    type="text"
-                    placeholder="Add a technology (e.g. Next.js, Kafka, Terraform)"
-                    value={techInput}
-                    onChange={(e) => setTechInput(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" || e.key === ",") {
-                        e.preventDefault();
-                        addTechTag(techInput);
-                      }
-                    }}
-                    className="flex-1 rounded-xl border border-slate-200 px-3 py-2 text-sm text-stone-900 focus:outline-none focus:ring-2 focus:ring-amber-500/30"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => addTechTag(techInput)}
-                    className="px-3.5 py-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-stone-800 cursor-pointer"
-                  >
-                    Add
-                  </button>
-                </div>
-                {form.techStack.length > 0 && (
-                  <div className="flex flex-wrap gap-1.5 mt-2">
-                    {form.techStack.map((tag) => (
-                      <span
-                        key={tag}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-stone-900 text-white text-xs font-medium"
-                      >
-                        {tag}
-                        <button
-                          type="button"
-                          onClick={() => removeTechTag(tag)}
-                          className="hover:text-amber-300 cursor-pointer"
-                        >
-                          <X className="w-3 h-3" />
-                        </button>
-                      </span>
-                    ))}
-                  </div>
-                )}
-                <div className="flex flex-wrap gap-1.5 mt-2">
-                  {QUICK_TECH_TAGS.filter(
-                    (t) => !form.techStack.some((x) => x.toLowerCase() === t.toLowerCase())
-                  ).map((tag) => (
-                    <button
-                      key={tag}
-                      type="button"
-                      onClick={() => addTechTag(tag)}
-                      className="px-2 py-0.5 rounded-md border border-slate-200 bg-white hover:bg-amber-50 hover:border-amber-200 text-[11px] font-medium text-slate-600 cursor-pointer"
-                    >
-                      + {tag}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-stone-800 mb-1">
-                  Role Overview &amp; Responsibilities *
-                </label>
-                <textarea
-                  required
-                  rows={4}
-                  placeholder="Describe the team, key projects, and what makes this role exciting..."
-                  value={form.description}
-                  onChange={(e) => setForm({ ...form, description: e.target.value })}
-                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-stone-900 focus:outline-none focus:ring-2 focus:ring-amber-500/30"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-stone-800 mb-1">
-                  Requirements / Preferred Qualifications (Optional)
-                </label>
-                <textarea
-                  rows={2}
-                  placeholder="Key skills, degree background, or portfolio expectations..."
-                  value={form.requirements || ""}
-                  onChange={(e) => setForm({ ...form, requirements: e.target.value })}
-                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-stone-900 focus:outline-none focus:ring-2 focus:ring-amber-500/30"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-stone-800 mb-1">
-                  Official Application URL (Optional)
+                <label className="block text-xs font-semibold text-deep mb-1">
+                  Job Title *
                 </label>
                 <input
-                  type="url"
-                  placeholder="https://careers.company.com/jobs/123"
-                  value={form.applyUrl || ""}
-                  onChange={(e) => setForm({ ...form, applyUrl: e.target.value })}
-                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-stone-900 focus:outline-none focus:ring-2 focus:ring-amber-500/30"
+                  type="text"
+                  required
+                  placeholder="e.g. Software Engineer II (Full Stack)"
+                  value={form.title}
+                  onChange={(e) => setForm({ ...form, title: e.target.value })}
+                  className="w-full rounded-xl border border-[#E6DDD0] bg-[#FAF6F0] px-3.5 py-2.5 text-sm text-deep focus:bg-white focus:outline-none focus:border-primary-600"
                 />
               </div>
-
-              {/* Referral Section */}
-              <div className="rounded-2xl border border-amber-200/80 bg-amber-50/50 p-4 space-y-3">
-                <label className="flex items-start gap-3 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={form.offersReferral}
-                    onChange={(e) => setForm({ ...form, offersReferral: e.target.checked })}
-                    className="mt-0.5 h-4 w-4 rounded border-amber-300 text-stone-900 focus:ring-amber-500"
-                  />
-                  <div>
-                    <span className="text-sm font-semibold text-stone-900 flex items-center gap-1.5">
-                      <Sparkles className="w-4 h-4 text-amber-600" />
-                      I am offering referrals for this role
-                    </span>
-                    <p className="text-xs text-slate-600 mt-0.5">
-                      Students can submit an in-platform referral request with their resume and pitch.
-                    </p>
-                  </div>
+              <div>
+                <label className="block text-xs font-semibold text-deep mb-1">
+                  Company *
                 </label>
-
-                {form.offersReferral && (
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
-                    <div className="sm:col-span-2">
-                      <label className="block text-xs font-semibold text-stone-800 mb-1">
-                        Referral Criteria / Note (Optional)
-                      </label>
-                      <input
-                        type="text"
-                        placeholder="e.g. Share GitHub + resume; happy to refer strong fits"
-                        value={form.referralNote || ""}
-                        onChange={(e) => setForm({ ...form, referralNote: e.target.value })}
-                        className="w-full rounded-xl border border-amber-200 bg-white px-3 py-2 text-xs text-stone-900 focus:outline-none focus:ring-2 focus:ring-amber-500/30"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-stone-800 mb-1">
-                        Max Referral Slots
-                      </label>
-                      <input
-                        type="number"
-                        min={1}
-                        max={50}
-                        placeholder="e.g. 5"
-                        value={form.referralLimit ?? ""}
-                        onChange={(e) =>
-                          setForm({
-                            ...form,
-                            referralLimit: e.target.value ? Number(e.target.value) : null,
-                          })
-                        }
-                        className="w-full rounded-xl border border-amber-200 bg-white px-3 py-2 text-xs text-stone-900 focus:outline-none focus:ring-2 focus:ring-amber-500/30"
-                      />
-                    </div>
-                  </div>
-                )}
+                <input
+                  type="text"
+                  required
+                  placeholder="e.g. Stripe"
+                  value={form.company}
+                  onChange={(e) => setForm({ ...form, company: e.target.value })}
+                  className="w-full rounded-xl border border-[#E6DDD0] bg-[#FAF6F0] px-3.5 py-2.5 text-sm text-deep focus:bg-white focus:outline-none focus:border-primary-600"
+                />
               </div>
+            </div>
 
-              <div className="flex items-center justify-end gap-3 pt-2 border-t border-slate-100">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-semibold text-deep mb-1.5">
+                  Work Mode *
+                </label>
+                <div className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-[#FAF6F0] border border-[#E6DDD0]">
+                  {WORK_MODES.map((m) => {
+                    const active = form.workMode === m;
+                    return (
+                      <button
+                        key={m}
+                        type="button"
+                        onClick={() => setForm({ ...form, workMode: m })}
+                        className={`py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                          active
+                            ? "bg-white text-deep shadow-2xs border border-[#E6DDD0]"
+                            : "text-body hover:text-deep"
+                        }`}
+                      >
+                        {m}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-deep mb-1.5">
+                  Job Type *
+                </label>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 p-1 rounded-xl bg-[#FAF6F0] border border-[#E6DDD0]">
+                  {JOB_TYPES.map((t) => {
+                    const active = form.jobType === t;
+                    return (
+                      <button
+                        key={t}
+                        type="button"
+                        onClick={() => setForm({ ...form, jobType: t })}
+                        className={`py-1.5 px-1 rounded-lg text-[11px] font-medium transition-colors cursor-pointer truncate ${
+                          active
+                            ? "bg-white text-deep shadow-2xs border border-[#E6DDD0]"
+                            : "text-body hover:text-deep"
+                        }`}
+                      >
+                        {t}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-semibold text-deep mb-1">
+                  Domain / Track *
+                </label>
+                <select
+                  value={form.domain}
+                  onChange={(e) => setForm({ ...form, domain: e.target.value as JobDomain })}
+                  className="w-full rounded-xl border border-[#E6DDD0] px-3 py-2.5 text-sm text-deep bg-[#FAF6F0] focus:bg-white focus:outline-none focus:border-primary-600"
+                >
+                  {JOB_DOMAINS.map((d) => (
+                    <option key={d} value={d}>
+                      {d}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-deep mb-1">
+                  Experience Level
+                </label>
+                <select
+                  value={form.experienceLevel}
+                  onChange={(e) =>
+                    setForm({ ...form, experienceLevel: e.target.value as ExperienceLevel })
+                  }
+                  className="w-full rounded-xl border border-[#E6DDD0] px-3 py-2.5 text-sm text-deep bg-[#FAF6F0] focus:bg-white focus:outline-none focus:border-primary-600"
+                >
+                  {EXPERIENCE_LEVELS.map((lvl) => (
+                    <option key={lvl} value={lvl}>
+                      {lvl}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-semibold text-deep mb-1">
+                  Location *
+                </label>
+                <input
+                  type="text"
+                  required
+                  placeholder="e.g. Bengaluru / Remote"
+                  value={form.location}
+                  onChange={(e) => setForm({ ...form, location: e.target.value })}
+                  className="w-full rounded-xl border border-[#E6DDD0] bg-[#FAF6F0] px-3.5 py-2.5 text-sm text-deep focus:bg-white focus:outline-none focus:border-primary-600"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-deep mb-1">
+                  Compensation (Optional)
+                </label>
+                <input
+                  type="text"
+                  placeholder="e.g. ₹18–24 LPA or $130k+"
+                  value={form.salaryRange || ""}
+                  onChange={(e) => setForm({ ...form, salaryRange: e.target.value })}
+                  className="w-full rounded-xl border border-[#E6DDD0] bg-[#FAF6F0] px-3.5 py-2.5 text-sm text-deep focus:bg-white focus:outline-none focus:border-primary-600"
+                />
+              </div>
+            </div>
+          </div>
+        )}
+
+        {modalStep === 1 && (
+          <div className="space-y-4">
+            <div>
+              <label className="block text-xs font-semibold text-deep mb-1.5">
+                Tech stack
+              </label>
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  placeholder="Type a skill and press Enter (e.g. TypeScript, PyTorch)"
+                  value={techInput}
+                  onChange={(e) => setTechInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === ",") {
+                      e.preventDefault();
+                      addTechTag(techInput);
+                    }
+                  }}
+                  className="flex-1 rounded-xl border border-[#E6DDD0] bg-[#FAF6F0] px-3.5 py-2 text-sm text-deep focus:bg-white focus:outline-none focus:border-primary-600"
+                />
                 <button
                   type="button"
-                  onClick={() => setIsModalOpen(false)}
-                  className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                  onClick={() => addTechTag(techInput)}
+                  className="px-4 py-2 rounded-full border border-[#E6DDD0] bg-white hover:bg-[#FAF4EC] text-xs font-medium text-deep cursor-pointer"
                 >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={isPending}
-                  className="inline-flex items-center gap-2 px-5 py-2 rounded-xl bg-stone-900 hover:bg-stone-800 text-white text-xs font-semibold shadow-xs disabled:opacity-60 cursor-pointer"
-                >
-                  {isPending && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                  {editingJobId ? "Save Changes" : "Publish Job Post"}
+                  Add
                 </button>
               </div>
-            </form>
+              {form.techStack.length > 0 && (
+                <div className="flex flex-wrap gap-1.5 mt-2.5">
+                  {form.techStack.map((tag) => (
+                    <span
+                      key={tag}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-deep text-parchment text-xs font-medium"
+                    >
+                      {tag}
+                      <button
+                        type="button"
+                        onClick={() => removeTechTag(tag)}
+                        className="hover:text-primary-300 cursor-pointer"
+                        aria-label={`Remove ${tag}`}
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              )}
+              {techInput.trim().length > 0 && (
+                <div className="flex flex-wrap gap-1.5 mt-2">
+                  {QUICK_TECH_TAGS.filter(
+                    (t) =>
+                      t.toLowerCase().includes(techInput.trim().toLowerCase()) &&
+                      !form.techStack.some((x) => x.toLowerCase() === t.toLowerCase())
+                  )
+                    .slice(0, 5)
+                    .map((tag) => (
+                      <button
+                        key={tag}
+                        type="button"
+                        onClick={() => addTechTag(tag)}
+                        className="px-2.5 py-0.5 rounded-full border border-[#E6DDD0] bg-white hover:bg-[#FAF4EC] text-[11px] font-medium text-body hover:text-deep cursor-pointer"
+                      >
+                        + {tag}
+                      </button>
+                    ))}
+                </div>
+              )}
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-deep mb-1">
+                Role Overview &amp; Responsibilities *
+              </label>
+              <textarea
+                required
+                rows={4}
+                placeholder="Describe the team, key projects, and what makes this role exciting..."
+                value={form.description}
+                onChange={(e) => setForm({ ...form, description: e.target.value })}
+                className="w-full rounded-xl border border-[#E6DDD0] bg-[#FAF6F0] px-3.5 py-2.5 text-sm text-deep focus:bg-white focus:outline-none focus:border-primary-600"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-deep mb-1">
+                Requirements / Preferred Qualifications (Optional)
+              </label>
+              <textarea
+                rows={2}
+                placeholder="Key skills, degree background, or portfolio expectations..."
+                value={form.requirements || ""}
+                onChange={(e) => setForm({ ...form, requirements: e.target.value })}
+                className="w-full rounded-xl border border-[#E6DDD0] bg-[#FAF6F0] px-3.5 py-2.5 text-sm text-deep focus:bg-white focus:outline-none focus:border-primary-600"
+              />
+            </div>
           </div>
-        </div>
-      )}
+        )}
+
+        {modalStep === 2 && (
+          <div className="space-y-4">
+            <div>
+              <label className="block text-xs font-semibold text-deep mb-1">
+                Official Application URL (Optional)
+              </label>
+              <input
+                type="url"
+                placeholder="https://careers.company.com/jobs/123"
+                value={form.applyUrl || ""}
+                onChange={(e) => setForm({ ...form, applyUrl: e.target.value })}
+                className="w-full rounded-xl border border-[#E6DDD0] bg-[#FAF6F0] px-3.5 py-2.5 text-sm text-deep font-mono focus:bg-white focus:outline-none focus:border-primary-600"
+              />
+            </div>
+
+            <div className="max-w-sm">
+              <label className="block text-xs font-semibold text-deep mb-1">
+                Listing deadline
+              </label>
+              <input
+                type="datetime-local"
+                required
+                min={toDateTimeLocal(new Date().toISOString())}
+                value={toDateTimeLocal(form.expiresAt)}
+                onChange={(e) =>
+                  setForm({
+                    ...form,
+                    expiresAt: e.target.value ? new Date(e.target.value).toISOString() : "",
+                  })
+                }
+                className="w-full rounded-xl border border-[#E6DDD0] px-3.5 py-2.5 text-xs font-mono text-deep bg-[#FAF6F0] focus:bg-white focus:outline-none focus:border-primary-600"
+              />
+              <p className="mt-1 text-[11px] text-muted">
+                Defaults to 30 days from posting. The listing closes automatically after this time.
+              </p>
+            </div>
+
+            <div className="rounded-xl border border-[#E6DDD0] bg-[#FAF4EC] p-4 space-y-3">
+              <label className="flex items-start gap-3 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={form.offersReferral}
+                  onChange={(e) => setForm({ ...form, offersReferral: e.target.checked })}
+                  className="mt-0.5 h-4 w-4 rounded border-[#D8CEC0] text-primary-600 focus:ring-primary-500"
+                />
+                <div>
+                  <span className="text-sm font-semibold text-deep">
+                    I am offering referrals for this role
+                  </span>
+                  <p className="text-xs text-body mt-0.5">
+                    Students can submit an in-platform referral request with their resume and pitch.
+                  </p>
+                </div>
+              </label>
+
+              {form.offersReferral && (
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
+                  <div className="sm:col-span-2">
+                    <label className="block text-xs font-semibold text-deep mb-1">
+                      Referral Criteria / Note (Optional)
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="e.g. Share GitHub + resume; happy to refer strong fits"
+                      value={form.referralNote || ""}
+                      onChange={(e) => setForm({ ...form, referralNote: e.target.value })}
+                      className="w-full rounded-xl border border-[#E6DDD0] bg-white px-3 py-2 text-xs text-deep focus:outline-none focus:border-primary-600"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-deep mb-1">
+                      Max Referral Slots
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={50}
+                      placeholder="e.g. 5"
+                      value={form.referralLimit ?? ""}
+                      onChange={(e) =>
+                        setForm({
+                          ...form,
+                          referralLimit: e.target.value ? Number(e.target.value) : null,
+                        })
+                      }
+                      className="w-full rounded-xl border border-[#E6DDD0] bg-white px-3 py-2 text-xs text-deep focus:outline-none focus:border-primary-600"
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+      </MultiStepModal>
     </div>
   );
 }

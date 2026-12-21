@@ -22,6 +22,7 @@ import { checkOriginIfPresent, rateLimit } from "@/lib/auth-security";
 import { MAX_MENTEES_PER_MENTOR } from "@/lib/config";
 import { getCached } from "@/lib/redis";
 import { Institution } from "@/lib/models/Institution";
+import { getSafeRequestId, logApiException } from "@/lib/api-error-logging";
 
 export const runtime = "nodejs";
 
@@ -61,6 +62,7 @@ const registerSchema = z.object({
 });
 
 export async function POST(request: Request) {
+  const requestId = getSafeRequestId(request.headers);
   try {
     if (!checkOriginIfPresent(request)) {
       return NextResponse.json({ error: "Untrusted request origin" }, { status: 403 });
@@ -145,7 +147,7 @@ export async function POST(request: Request) {
       }
     }
 
-    if (role === "alumni" && contentType.includes("multipart/form-data")) {
+    if (role === "alumni") {
       if (!faceCaptureFile || faceCaptureFile.size === 0) {
         return NextResponse.json(
           { error: "Live camera face capture is required for alumni registration." },
@@ -517,7 +519,7 @@ export async function POST(request: Request) {
 
     return response;
   } catch (error) {
-    console.error("Registration error:", error);
+    await logApiException(error, { route: "/api/v1/auth/register", method: "POST", requestId, statusCode: isDatabaseUnavailableError(error) ? 503 : 500 });
     if (isDatabaseUnavailableError(error)) {
       return NextResponse.json(
         { error: "Service temporarily unavailable due to a database connection issue. Please try again shortly." },

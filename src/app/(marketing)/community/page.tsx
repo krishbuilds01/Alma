@@ -1,207 +1,189 @@
 import React from "react";
 import Link from "next/link";
-import {
-  Heart,
-  Award,
-  ShieldCheck,
-  Star,
-  Quote,
-  Building2,
-  GraduationCap,
-} from "lucide-react";
-import { CurvedBackground } from "@/components/marketing/curved-background";
+import { ArrowRight } from "lucide-react";
 
 export const metadata = {
   title: "Community & Impact · Alma Mentorship",
-  description: "Discover our vibrant alumni community, core values, and verified mentorship success stories.",
+  description:
+    "How students, alumni mentors, and university staff build steady, privacy-respecting cohorts on Alma.",
 };
 
+const PRINCIPLES = [
+  {
+    number: "01",
+    title: "Protected bandwidth",
+    body: "Mentorship endures when volunteers control their workload. Declared seat limits keep alumni engaged for every student they admit.",
+  },
+  {
+    number: "02",
+    title: "Server privacy boundary",
+    body: "Personal email addresses and phone numbers stay off-limits. Conversations and scheduling stay scoped inside Alma.",
+  },
+  {
+    number: "03",
+    title: "Shared accountability",
+    body: "Each relationship runs around mutual goals, pre-session preparation items, and concrete follow-ups between calls.",
+  },
+];
+
+const COHORT_NOTES = [
+  {
+    studentName: "Rahul G.",
+    studentRole: "B.Tech CSE · Final Year",
+    mentorName: "Priya N.",
+    mentorRole: "Staff Software Engineer",
+    quote:
+      "Having an alumnus from my own department reshaped how I approached system design loops. Six focused sessions gave me clear benchmarks every fortnight.",
+  },
+  {
+    studentName: "Ananya R.",
+    studentRole: "Product & Design Cohort",
+    mentorName: "Arjun M.",
+    mentorRole: "Principal Product Designer",
+    quote:
+      "Direct critiques on portfolio case studies gave me honest signal. Because mentor seats are capped, calls felt unhurried and deeply prepared.",
+  },
+  {
+    studentName: "Simran K.",
+    studentRole: "Data Science Track",
+    mentorName: "Ananya S.",
+    mentorRole: "Senior Applied Scientist",
+    quote:
+      "Connecting with a graduate from the same program meant no awkward cold pitch. Shared action checklists kept us moving between meetings.",
+  },
+];
+
 export default function CommunityPage() {
-  const stories = [
-    {
-      studentName: "Rahul Gupta",
-      studentRole: "Computer Science Finalist",
-      mentorName: "Priya Nair",
-      mentorRole: "Senior Software Engineer @ Stripe",
-      quote: "Having an alumni mentor from Stripe completely changed how I approached system design interviews. Within 6 sessions, I landed an engineering offer.",
-      stars: 5,
-    },
-    {
-      studentName: "Ananya Roy",
-      studentRole: "Pre-MBA & Product Scholar",
-      mentorName: "Rohan Kapoor",
-      mentorRole: "Principal Product Manager @ Microsoft",
-      quote: "Rohan's feedback on my product teardowns gave me real Silicon Valley caliber confidence. The throttled scheduling made sure our calls were always high signal.",
-      stars: 5,
-    },
-    {
-      studentName: "Simran Kaur",
-      studentRole: "Hardware & Microelectronics Fellow",
-      mentorName: "Dr. Marcus Vance",
-      mentorRole: "Silicon Architecture Director @ Apple",
-      quote: "Connecting with an alumnus who graduated from my exact department 10 years ago was invaluable. The private notes and shared action checklist kept us aligned.",
-      stars: 5,
-    },
-  ];
-
   return (
-    <div className="relative overflow-hidden">
-      <main className="flex-1 relative overflow-hidden">
-        <CurvedBackground />
-
-        {/* Hero */}
-        <section className="pt-8 sm:pt-12 pb-10 sm:pb-12 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto text-center relative z-10 flex flex-col items-center">
-          <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-primary-100 text-deep text-xs font-semibold mb-4">
-            <span className="w-2 h-2 rounded-full bg-primary-600" />
-            <span>Alumni Network &amp; Community</span>
+    <main className="flex-1">
+      {/* Header strip */}
+      <section className="pt-8 sm:pt-10 pb-8 px-4 sm:px-6 max-w-[1380px] mx-auto">
+        <div className="alma-enter grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-10 items-end">
+          <div className="lg:col-span-7">
+            <h1 className="font-serif text-[34px] sm:text-[42px] lg:text-[46px] font-medium text-deep tracking-[-0.025em] leading-[1.08]">
+              Reciprocal trust anchored in shared campus roots.
+            </h1>
           </div>
-
-          <h1 className="text-4xl sm:text-6xl font-bold font-heading text-deep tracking-tight max-w-3xl w-full mx-auto text-center mb-4">
-            Built on reciprocal trust, powered by{" "}
-            <span className="font-serif-accent font-normal italic text-primary-600">
-              shared pride.
-            </span>
-          </h1>
-
-          <p className="text-base sm:text-lg text-slate-600 max-w-2xl w-full mx-auto text-center mb-6 leading-relaxed font-normal">
-            Where university alumni pay their experience forward and emerging graduates find confident footings in competitive global industries.
-          </p>
-        </section>
-
-        {/* Community Values */}
-        <section id="values" className="pb-24 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto relative z-10">
-          <div className="text-center max-w-xl mx-auto mb-14 space-y-2">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-primary-600 block">
-              OUR GUIDING ETHOS
-            </span>
-            <h2 className="text-3xl font-bold font-heading text-deep">
-              Values that anchor every pairing
-            </h2>
+          <div className="lg:col-span-5 lg:pb-1">
+            <p className="text-sm sm:text-base text-body leading-relaxed">
+              Verified alumni contribute sustainable hours while students gain clear, honest direction across engineering, product, research, and finance.
+            </p>
           </div>
+        </div>
+      </section>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
-            <div className="bg-white rounded-3xl border border-slate-200/90 p-8 shadow-xs space-y-3">
-              <span className="w-10 h-10 rounded-2xl bg-primary-50 border border-primary-200 text-primary-600 flex items-center justify-center font-bold">
-                <Heart className="w-5 h-5" />
+      {/* Editorial 3-pillar ledger (no icon boxes) */}
+      <section className="pb-14 px-4 sm:px-6 max-w-[1380px] mx-auto">
+        <div className="rounded-2xl border border-[#E6DDD0] bg-white/90 grid grid-cols-1 md:grid-cols-3 divide-y md:divide-y-0 md:divide-x divide-[#E6DDD0]">
+          {PRINCIPLES.map((item) => (
+            <div key={item.number} className="p-7 sm:p-8 space-y-3">
+              <span className="font-serif text-2xl font-normal text-deep/25 tabular-nums block">
+                {item.number}
               </span>
-              <h3 className="text-lg font-bold font-heading text-deep">Respect for Time</h3>
-              <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
-                Mentorship succeeds when volunteers are protected from fatigue. Capacity ceilings ensure alumni stay energized for every mentee they admit.
-              </p>
-            </div>
-
-            <div className="bg-white rounded-3xl border border-slate-200/90 p-8 shadow-xs space-y-3">
-              <span className="w-10 h-10 rounded-2xl bg-primary-50 border border-primary-200 text-primary-600 flex items-center justify-center font-bold">
-                <ShieldCheck className="w-5 h-5" />
-              </span>
-              <h3 className="text-lg font-bold font-heading text-deep">Psychological Safety</h3>
-              <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
-                Contact information remains shielded behind platform channels. Communication stays professional, structured, and free from unsolicited pressure.
-              </p>
-            </div>
-
-            <div className="bg-white rounded-3xl border border-slate-200/90 p-8 shadow-xs space-y-3">
-              <span className="w-10 h-10 rounded-2xl bg-primary-50 border border-primary-200 text-primary-600 flex items-center justify-center font-bold">
-                <Award className="w-5 h-5" />
-              </span>
-              <h3 className="text-lg font-bold font-heading text-deep">Actionable Momentum</h3>
-              <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
-                Every meeting centers on bilateral action items, milestones, and constructive feedback loops. Mentorship translates into tangible career growth.
-              </p>
-            </div>
-          </div>
-        </section>
-
-        {/* Success Stories */}
-        <section id="stories" className="py-20 bg-white border-y border-primary-600/15 relative z-10">
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-14">
-            <div className="text-center max-w-xl mx-auto space-y-2">
-              <span className="text-[11px] font-bold uppercase tracking-wider text-primary-600 block">
-                STORIES OF MOMENTUM
-              </span>
-              <h2 className="text-3xl font-bold font-heading text-deep">
-                Verified outcomes from active pairings
+              <h2 className="font-serif text-2xl font-medium text-deep">
+                {item.title}
               </h2>
+              <p className="text-sm text-body leading-relaxed">{item.body}</p>
             </div>
+          ))}
+        </div>
+      </section>
 
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
-              {stories.map((s, idx) => (
-                <div
-                  key={idx}
-                  className="bg-background rounded-3xl border border-slate-200/90 p-8 shadow-xs flex flex-col justify-between space-y-6"
-                >
-                  <div className="space-y-4">
-                    <div className="flex items-center gap-1 text-amber-500">
-                      {[...Array(s.stars)].map((_, i) => (
-                        <Star key={i} className="w-4 h-4 fill-amber-400 text-amber-400" />
-                      ))}
-                    </div>
-                    <Quote className="w-8 h-8 text-primary-300" />
-                    <p className="text-sm text-slate-700 italic leading-relaxed">
-                      &ldquo;{s.quote}&rdquo;
-                    </p>
-                  </div>
+      {/* Cohort notes — quiet serif quotes without artificial star ratings */}
+      <section className="py-14 border-t border-[#E6DDD0] px-4 sm:px-6 max-w-[1380px] mx-auto space-y-8">
+        <div className="flex flex-wrap items-baseline justify-between gap-3">
+          <h2 className="font-serif text-3xl font-medium text-deep tracking-[-0.02em]">
+            Notes from campus cohorts
+          </h2>
+          <Link
+            href="/how-it-works"
+            className="inline-flex items-center gap-1.5 text-xs font-medium text-primary-700 hover:text-primary-800"
+          >
+            <span>See how pairings run</span>
+            <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+          </Link>
+        </div>
 
-                  <div className="pt-4 border-t border-slate-200/80 space-y-1">
-                    <p className="text-sm font-bold font-heading text-deep">{s.studentName}</p>
-                    <p className="text-xs text-slate-500">{s.studentRole}</p>
-                    <p className="text-xs font-semibold text-primary-600 pt-1">
-                      Mentored by {s.mentorName} ({s.mentorRole.split("@")[1]?.trim() || "Alumni"})
-                    </p>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        </section>
-
-        {/* Ways to Get Involved */}
-        <section className="py-20 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 relative z-10">
-          <div className="text-center max-w-xl mx-auto mb-14 space-y-2">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-primary-600 block">
-              PARTICIPATION TRACKS
-            </span>
-            <h2 className="text-3xl font-bold font-heading text-deep">
-              Three ways to join our community
-            </h2>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
-            <div className="bg-white rounded-3xl border border-slate-200 p-8 space-y-4 shadow-xs">
-              <GraduationCap className="w-8 h-8 text-primary-600" />
-              <h3 className="text-xl font-bold font-heading text-deep">Students</h3>
-              <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
-                Connect with alumni who walked the same campus corridors and now work in top tier roles across technology, finance, product, and research.
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+          {COHORT_NOTES.map((s) => (
+            <blockquote
+              key={s.studentName}
+              className="rounded-2xl bg-white/95 text-deep p-7 border border-[#E6DDD0] flex flex-col justify-between gap-6"
+            >
+              <p className="font-serif text-lg text-deep leading-relaxed">
+                &ldquo;{s.quote}&rdquo;
               </p>
-              <Link href="/register" className="inline-flex items-center gap-1.5 text-xs font-semibold text-primary-600 hover:underline">
-                <span>Register as Student &rarr;</span>
-              </Link>
-            </div>
 
-            <div className="bg-white rounded-3xl border border-slate-200 p-8 space-y-4 shadow-xs">
-              <Award className="w-8 h-8 text-primary-600" />
-              <h3 className="text-xl font-bold font-heading text-deep">Alumni Mentors</h3>
-              <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
-                Give back with total peace of mind. Choose your mentee limit, approve requests with a click, and watch the next generation flourish.
-              </p>
-              <Link href="/register" className="inline-flex items-center gap-1.5 text-xs font-semibold text-primary-600 hover:underline">
-                <span>Apply as Verified Mentor &rarr;</span>
-              </Link>
-            </div>
+              <footer className="pt-4 border-t border-[#EEE6DA] space-y-0.5">
+                <p className="text-sm font-medium text-deep">{s.studentName}</p>
+                <p className="text-xs text-body">{s.studentRole}</p>
+                <p className="text-xs font-medium text-primary-700 pt-1">
+                  Paired with {s.mentorName} · {s.mentorRole}
+                </p>
+              </footer>
+            </blockquote>
+          ))}
+        </div>
+      </section>
 
-            <div className="bg-white rounded-3xl border border-slate-200 p-8 space-y-4 shadow-xs">
-              <Building2 className="w-8 h-8 text-primary-600" />
-              <h3 className="text-xl font-bold font-heading text-deep">Universities</h3>
-              <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
-                Equip your Alumni Relations &amp; Career Services office with an automated command center, credential reviews, and momentum watchdogs.
+      {/* Role entry band — clean horizontal hairline grid */}
+      <section className="pb-16 pt-2 px-4 sm:px-6 max-w-[1380px] mx-auto">
+        <div className="rounded-2xl border border-[#E6DDD0] bg-[#FCF9F4] grid grid-cols-1 md:grid-cols-3 divide-y md:divide-y-0 md:divide-x divide-[#E6DDD0]">
+          <div className="p-7 sm:p-8 flex flex-col justify-between gap-5">
+            <div className="space-y-2">
+              <h3 className="font-serif text-xl font-medium text-deep">
+                For Students
+              </h3>
+              <p className="text-sm text-body leading-relaxed">
+                Browse verified graduates from your own campus with open mentoring bandwidth.
               </p>
-              <Link href="/officer" className="inline-flex items-center gap-1.5 text-xs font-semibold text-primary-600 hover:underline">
-                <span>Explore Officer Portal &rarr;</span>
-              </Link>
             </div>
+            <Link
+              href="/register"
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-primary-700 hover:text-primary-800"
+            >
+              <span>Create student account</span>
+              <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+            </Link>
           </div>
-        </section>
-      </main>
-    </div>
+
+          <div className="p-7 sm:p-8 flex flex-col justify-between gap-5">
+            <div className="space-y-2">
+              <h3 className="font-serif text-xl font-medium text-deep">
+                For Alumni Mentors
+              </h3>
+              <p className="text-sm text-body leading-relaxed">
+                Set a hard active mentee cap, approve requests cleanly, and keep contact info shielded.
+              </p>
+            </div>
+            <Link
+              href="/register"
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-primary-700 hover:text-primary-800"
+            >
+              <span>Apply as mentor</span>
+              <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+            </Link>
+          </div>
+
+          <div className="p-7 sm:p-8 flex flex-col justify-between gap-5">
+            <div className="space-y-2">
+              <h3 className="font-serif text-xl font-medium text-deep">
+                For Institutions
+              </h3>
+              <p className="text-sm text-body leading-relaxed">
+                Verify alumni degrees, watch pairing momentum, and export accredited program metrics.
+              </p>
+            </div>
+            <Link
+              href="/officer"
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-primary-700 hover:text-primary-800"
+            >
+              <span>Open officer portal</span>
+              <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+            </Link>
+          </div>
+        </div>
+      </section>
+    </main>
   );
 }

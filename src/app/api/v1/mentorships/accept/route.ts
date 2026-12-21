@@ -10,6 +10,7 @@ import { MAX_MENTEES_PER_MENTOR, MAX_MENTORS_PER_STUDENT } from "@/lib/config";
 import { invalidateMentorDirectoryCache } from "@/lib/dal";
 import { acquireMentorLock, releaseMentorLock } from "@/lib/redis";
 import { syncMentorProfileToMlService } from "@/lib/recommendation/sync";
+import { logApiRequestException } from "@/lib/api-error-logging";
 
 export const runtime = "nodejs";
 
@@ -310,6 +311,7 @@ export async function POST(request: Request) {
       await releaseMentorLock(mentorId, lockToken);
     }
   } catch (error) {
+    await logApiRequestException(error, request, "/api/v1/mentorships/accept", "POST", isDatabaseUnavailableError(error) ? 503 : 500);
     if (session) {
       try {
         await session.abortTransaction();
@@ -324,7 +326,6 @@ export async function POST(request: Request) {
         { status: 503 }
       );
     }
-    console.error("Mentorship accept error:", error);
     return NextResponse.json(
       { error: "Internal server error accepting mentorship request" },
       { status: 500 }

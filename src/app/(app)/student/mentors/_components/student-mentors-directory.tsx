@@ -6,7 +6,6 @@ import {
   Search,
   X,
   RotateCcw,
-  Sparkles,
   Clock,
 } from "lucide-react";
 import { MentorCard, type Mentor } from "./mentor-card";
@@ -306,21 +305,21 @@ export function StudentMentorsDirectory({
     <div className="space-y-6">
       {/* Recently Viewed Mentors Carousel */}
       {recentlyViewedMentors.length > 0 && (
-        <div className="bg-white/85 backdrop-blur-xs rounded-2xl border border-stone-200/80 p-4 sm:p-5 shadow-2xs space-y-3 transition-all animate-in fade-in duration-300">
+        <div className="alma-enter bg-white rounded-2xl border border-[#E6DDD0] p-4 sm:p-5 shadow-[0_1px_2px_rgba(34,20,43,0.04)] space-y-3">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
               <Clock className="w-4 h-4 text-primary-600" />
-              <h3 className="text-xs font-semibold uppercase tracking-wider text-stone-700">
+              <h3 className="text-sm font-semibold font-serif text-deep">
                 Recently Viewed Mentors
               </h3>
-              <span className="text-[11px] font-medium text-stone-400">
+              <span className="text-xs text-muted tabular-nums">
                 ({recentlyViewedMentors.length})
               </span>
             </div>
             <button
               type="button"
               onClick={handleClearRecentlyViewed}
-              className="text-[11px] font-medium text-stone-400 hover:text-stone-700 transition-colors cursor-pointer"
+              className="text-xs font-medium text-muted hover:text-deep transition-colors cursor-pointer"
             >
               Clear history
             </button>
@@ -340,9 +339,9 @@ export function StudentMentorsDirectory({
                   key={m.id || m.mentorId}
                   type="button"
                   onClick={() => handleOpenMentorModal(m)}
-                  className="group flex shrink-0 cursor-pointer items-center gap-2.5 rounded-xl border border-stone-200/80 bg-stone-50 px-3 py-2 text-left shadow-2xs transition-all hover:border-primary-200 hover:bg-primary-50/70"
+                  className="group flex shrink-0 cursor-pointer items-center gap-2.5 rounded-xl border border-[#E6DDD0] bg-[#FAF6F0] px-3 py-2 text-left transition-colors hover:border-primary-500 hover:bg-[#FAF4EC]"
                 >
-                  <div className="relative flex h-7 w-7 shrink-0 items-center justify-center overflow-hidden rounded-full border border-primary-200 bg-primary-100 text-[10px] font-bold text-primary-700">
+                  <div className="relative flex h-7 w-7 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-[#E6DDD0] bg-[#EFE7DA] text-[10px] font-serif font-semibold text-deep">
                     {m.avatarUrl ? (
                       <Image src={m.avatarUrl} alt={m.name} fill sizes="28px" className="object-cover" />
                     ) : (
@@ -350,15 +349,15 @@ export function StudentMentorsDirectory({
                     )}
                   </div>
                   <div className="min-w-0">
-                    <div className="max-w-[130px] truncate text-xs font-semibold text-stone-800 transition-colors group-hover:text-primary-700">
+                    <div className="max-w-[130px] truncate text-xs font-semibold text-deep transition-colors group-hover:text-primary-600">
                       {m.name}
                     </div>
-                    <div className="text-[10px] text-stone-500 truncate max-w-[130px]">
+                    <div className="text-[11px] text-muted truncate max-w-[130px]">
                       {m.jobTitle ? `${m.jobTitle} • ${m.company}` : m.company}
                     </div>
                   </div>
                   {m.matchScore !== undefined && (
-                    <span className="ml-1 shrink-0 rounded-md bg-primary-100/70 px-1.5 py-0.5 text-[10px] font-bold text-primary-600">
+                    <span className="ml-1 shrink-0 rounded-md bg-white border border-[#E6DDD0] px-1.5 py-0.5 text-[10px] font-semibold text-deep tabular-nums">
                       {Math.round(m.matchScore <= 1 ? m.matchScore * 100 : m.matchScore)}%
                     </span>
                   )}
@@ -370,24 +369,24 @@ export function StudentMentorsDirectory({
       )}
 
       {/* Search & Filter Command Center Card */}
-      <div className="bg-white rounded-3xl border border-stone-200/90 p-5 sm:p-6 shadow-xs space-y-4">
+      <div className="alma-enter bg-white rounded-2xl border border-[#E6DDD0] p-5 sm:p-6 shadow-[0_1px_2px_rgba(34,20,43,0.04)] space-y-4">
         {/* Row 1: Search Input & Quick Controls */}
         <div className="grid grid-cols-1 md:grid-cols-12 gap-3.5">
           {/* Main Keyword Search Bar */}
           <div className="md:col-span-6 relative">
-            <Search className="w-4 h-4 text-stone-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+            <Search className="w-4 h-4 text-muted absolute left-3.5 top-1/2 -translate-y-1/2" />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search by mentor name, company (e.g. Stripe, Uber), job title, or skill..."
-              className="w-full rounded-xl border border-stone-200/80 bg-stone-50 py-2.5 pl-10 pr-9 text-xs text-stone-900 placeholder:text-stone-400 transition-all hover:bg-stone-100/70 focus:border-primary-600 focus:bg-white focus:outline-none focus:ring-2 focus:ring-primary-600/20"
+              className="w-full rounded-xl border border-[#E6DDD0] bg-[#FAF6F0] py-2.5 pl-10 pr-9 text-xs text-deep placeholder:text-muted transition-colors focus:border-primary-600 focus:bg-white focus:outline-none"
             />
             {searchQuery && (
               <button
                 type="button"
                 onClick={() => setSearchQuery("")}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-stone-400 hover:text-stone-600 p-0.5 cursor-pointer"
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-muted hover:text-deep p-0.5 cursor-pointer"
                 title="Clear search"
               >
                 <X className="w-3.5 h-3.5" />
@@ -419,10 +418,10 @@ export function StudentMentorsDirectory({
         </div>
 
         {/* Row 2: Secondary Quick Filter Toggles & Sorting */}
-        <div className="pt-3 border-t border-stone-100 flex flex-wrap items-center justify-between gap-3 text-xs">
+        <div className="pt-3 border-t border-[#EFE7DA] flex flex-wrap items-center justify-between gap-3 text-xs">
           {/* Left: Score Pills & Availability Toggle */}
           <div className="flex flex-wrap items-center gap-2">
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-stone-500 mr-1">
+            <span className="text-[11px] font-semibold text-muted mr-1">
               Affinity:
             </span>
 
@@ -439,33 +438,32 @@ export function StudentMentorsDirectory({
                   key={scoreOpt.value}
                   type="button"
                   onClick={() => setMinMatchScore(scoreOpt.value)}
-                  className={`px-3 py-1.5 rounded-lg font-medium transition-all cursor-pointer flex items-center gap-1 ${
+                  className={`px-3 py-1.5 rounded-lg font-medium transition-colors cursor-pointer ${
                     active
-                      ? "border border-primary-200 bg-primary-50 font-semibold text-primary-600"
-                      : "bg-stone-50 text-stone-600 hover:bg-stone-100 border border-stone-200/70"
+                      ? "bg-deep text-parchment font-semibold"
+                      : "bg-[#FAF6F0] text-body hover:bg-[#FAF4EC] hover:text-deep border border-[#E6DDD0]"
                   }`}
                 >
-                  {scoreOpt.value > 0 && <Sparkles className="w-3 h-3 text-primary-600" />}
                   <span>{scoreOpt.label}</span>
                 </button>
               );
             })}
 
-            <span className="w-px h-4 bg-stone-200 mx-1 hidden sm:inline-block" />
+            <span className="w-px h-4 bg-[#E6DDD0] mx-1 hidden sm:inline-block" />
 
             {/* Available Spots Toggle */}
             <button
               type="button"
               onClick={() => setAvailableOnly(!availableOnly)}
-              className={`px-3 py-1.5 rounded-lg font-medium transition-all cursor-pointer flex items-center gap-1.5 ${
+              className={`px-3 py-1.5 rounded-lg font-medium transition-colors cursor-pointer flex items-center gap-1.5 ${
                 availableOnly
-                  ? "bg-emerald-50 text-emerald-700 border border-emerald-200 font-semibold"
-                  : "bg-stone-50 text-stone-600 hover:bg-stone-100 border border-stone-200/70"
+                  ? "bg-[#FAF4EC] text-deep border border-primary-500 font-semibold"
+                  : "bg-[#FAF6F0] text-body hover:bg-[#FAF4EC] border border-[#E6DDD0]"
               }`}
             >
               <span
-                className={`w-2 h-2 rounded-full ${
-                  availableOnly ? "bg-emerald-500" : "bg-stone-300"
+                className={`w-2 h-2 rounded-[2px] ${
+                  availableOnly ? "bg-primary-600" : "bg-[#C6BCAE]"
                 }`}
               />
               <span>Open Spots Only</span>
@@ -474,7 +472,7 @@ export function StudentMentorsDirectory({
 
           {/* Right: Sort By Selection */}
           <div className="flex items-center gap-2 ml-auto">
-            <span className="text-stone-500 text-xs shrink-0">Sort by:</span>
+            <span className="text-muted text-xs shrink-0">Sort by:</span>
             <AlmaDropdown
               value={sortBy}
               onChange={(val) => setSortBy(val as "matchScore" | "remainingSpots" | "name")}
@@ -489,8 +487,8 @@ export function StudentMentorsDirectory({
         {/* Row 3: Active Filter Chips & Clear Action */}
         <div className="flex flex-wrap items-center justify-between gap-2 pt-2 text-xs">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="text-stone-500 font-medium">
-              Showing <strong className="text-stone-900">{filteredMentors.length}</strong> of{" "}
+            <span className="text-muted font-medium tabular-nums">
+              Showing <strong className="text-deep">{filteredMentors.length}</strong> of{" "}
               {initialMentors.length} verified mentors
             </span>
 
@@ -499,7 +497,7 @@ export function StudentMentorsDirectory({
               <button
                 type="button"
                 onClick={() => setSelectedIndustry(studentFocusIndustry)}
-                className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-primary-200/60 bg-primary-50/70 px-2.5 py-1 text-[11px] font-medium text-primary-600 transition-colors hover:bg-primary-100/70"
+                className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-[#E6DDD0] bg-[#FAF4EC] px-2.5 py-1 text-[11px] font-semibold text-primary-700 transition-colors hover:border-primary-500"
                 title="Filter by your declared target industry"
               >
                 <span>Target: {studentFocusIndustry}</span>
@@ -512,7 +510,7 @@ export function StudentMentorsDirectory({
                 key={sk}
                 type="button"
                 onClick={() => setSelectedSkill(sk)}
-                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-stone-100 hover:bg-stone-200/70 text-stone-600 text-[11px] font-medium transition-colors cursor-pointer"
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#FAF6F0] hover:bg-[#FAF4EC] border border-[#E6DDD0] text-body text-[11px] font-medium transition-colors cursor-pointer"
                 title={`Filter mentors by your skill ${sk}`}
               >
                 <span>#{sk}</span>
@@ -521,12 +519,12 @@ export function StudentMentorsDirectory({
 
             {/* Active Filters List */}
             {selectedIndustry !== "all" && (
-              <span className="inline-flex items-center gap-1 rounded-full border border-primary-200 bg-primary-50 px-2.5 py-1 text-[11px] font-medium text-primary-600">
+              <span className="inline-flex items-center gap-1 rounded-lg border border-[#E6DDD0] bg-[#FAF4EC] px-2.5 py-1 text-[11px] font-semibold text-deep">
                 <span>Industry: {selectedIndustry}</span>
                 <button
                   type="button"
                   onClick={() => setSelectedIndustry("all")}
-                  className="cursor-pointer hover:text-primary-800"
+                  className="cursor-pointer hover:text-primary-600"
                 >
                   <X className="w-3 h-3" />
                 </button>
@@ -534,12 +532,12 @@ export function StudentMentorsDirectory({
             )}
 
             {selectedSkill !== "all" && (
-              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-stone-100 text-stone-700 border border-stone-200 text-[11px] font-medium">
+              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#FAF4EC] text-deep border border-[#E6DDD0] text-[11px] font-semibold">
                 <span>Skill: {selectedSkill}</span>
                 <button
                   type="button"
                   onClick={() => setSelectedSkill("all")}
-                  className="hover:text-stone-900 cursor-pointer"
+                  className="hover:text-primary-600 cursor-pointer"
                 >
                   <X className="w-3 h-3" />
                 </button>
@@ -547,12 +545,12 @@ export function StudentMentorsDirectory({
             )}
 
             {minMatchScore > 0 && (
-              <span className="inline-flex items-center gap-1 rounded-full border border-primary-200 bg-primary-50 px-2.5 py-1 text-[11px] font-medium text-primary-600">
+              <span className="inline-flex items-center gap-1 rounded-lg border border-[#E6DDD0] bg-[#FAF4EC] px-2.5 py-1 text-[11px] font-semibold text-deep">
                 <span>Min: {Math.round(minMatchScore <= 1 ? minMatchScore * 100 : minMatchScore)}%+ Score</span>
                 <button
                   type="button"
                   onClick={() => setMinMatchScore(0)}
-                  className="cursor-pointer hover:text-primary-800"
+                  className="cursor-pointer hover:text-primary-600"
                 >
                   <X className="w-3 h-3" />
                 </button>
@@ -560,12 +558,12 @@ export function StudentMentorsDirectory({
             )}
 
             {availableOnly && (
-              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] font-medium">
-                <span>Available Spots Only</span>
+              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#FAF4EC] text-deep border border-[#E6DDD0] text-[11px] font-semibold">
+                <span>Open Spots Only</span>
                 <button
                   type="button"
                   onClick={() => setAvailableOnly(false)}
-                  className="hover:text-emerald-900 cursor-pointer"
+                  className="hover:text-primary-600 cursor-pointer"
                 >
                   <X className="w-3 h-3" />
                 </button>
@@ -578,7 +576,7 @@ export function StudentMentorsDirectory({
             <button
               type="button"
               onClick={handleResetFilters}
-              className="inline-flex cursor-pointer items-center gap-1 text-xs font-semibold text-primary-600 transition-colors hover:text-primary-800"
+              className="inline-flex cursor-pointer items-center gap-1 text-xs font-semibold text-primary-600 transition-colors hover:text-primary-700"
             >
               <RotateCcw className="w-3 h-3" />
               <span>Reset filters</span>
@@ -605,7 +603,7 @@ export function StudentMentorsDirectory({
             <Search className="w-6 h-6" />
           </div>
           <div>
-            <h3 className="text-base font-bold font-heading text-stone-900">
+            <h3 className="text-lg font-semibold font-serif text-deep">
               No mentors match your search criteria
             </h3>
             <p className="text-xs text-stone-500 max-w-md mx-auto mt-1 leading-relaxed">

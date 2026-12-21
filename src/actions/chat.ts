@@ -5,6 +5,11 @@ import { connectDB } from "@/lib/db";
 import { verifySessionUser } from "@/lib/dal";
 import { Message, SharedNote, IMessage } from "@/lib/models/Communication";
 import { Mentorship } from "@/lib/models/Mentorship";
+import { StudentProfile, MentorProfile } from "@/lib/models/User";
+import {
+  getOfficerBroadcastsForRecipient,
+  type OfficerBroadcastItem,
+} from "@/actions/governance";
 import { isMentorRole, isStudentRole } from "@/lib/token-verify";
 import { broadcastMessage } from "@/lib/pusher-server";
 import { uploadChatAttachmentToCloudinary } from "@/lib/cloudinary";
@@ -680,5 +685,248 @@ export async function createSharedNoteAction(
   } catch (error) {
     console.error("createSharedNoteAction error:", error);
     return { success: false, error: "Failed to create note." };
+  }
+}
+
+export interface DrawerMentorMenteeItem {
+  mentorshipId: string;
+  studentId: string;
+  name: string;
+  major: string;
+  avatarUrl?: string;
+  lastMessage?: string;
+  lastMessageTime?: string;
+}
+
+export interface DrawerStudentMentorshipItem {
+  mentorshipId: string;
+  mentor: {
+    id: string;
+    name: string;
+    company: string;
+    role: string;
+    avatarUrl?: string;
+  };
+  initialMessages: ChatMessageItem[];
+}
+
+export type ChatDrawerDataResponse =
+  | {
+      success: true;
+      role: "mentor";
+      currentUserId: string;
+      mentees: DrawerMentorMenteeItem[];
+      officerBroadcasts: OfficerBroadcastItem[];
+    }
+  | {
+      success: true;
+      role: "student";
+      currentUserId: string;
+      mentorships: DrawerStudentMentorshipItem[];
+      officerBroadcasts: OfficerBroadcastItem[];
+    }
+  | {
+      success: false;
+      error: string;
+    };
+
+/**
+ * Loads live conversations & officer announcements for the right-side half-screen Chat Drawer.
+ * Enforces Invariant 2: student payloads strictly omit alumni email/phone/address.
+ */
+export async function loadChatDrawerDataAction(options?: {
+  mentorId?: string;
+  mentorshipId?: string;
+}): Promise<ChatDrawerDataResponse> {
+  try {
+    await connectDB();
+    const session = await verifySessionUser();
+    if (!session) {
+      return { success: false, error: "Authentication required." };
+    }
+
+    const userId = session.userId;
+    const broadcastsRes = await getOfficerBroadcastsForRecipient();
+    const officerBroadcasts = broadcastsRes.broadcasts || [];
+
+    if (isMentorRole(session.role)) {
+      const activeMentorships = await Mentorship.find({
+        mentorId: userId,
+        status: "active",
+        isDeleted: { $ne: true },
+      })
+        .populate("studentId", "name studentProfile")
+        .lean();
+
+      const studentUserIds = activeMentorships
+        .map((m) => {
+          const studentUser = (m.studentId as unknown as Record<string, unknown>) || {};
+          return studentUser._id ? String(studentUser._id) : null;
+        })
+        .filter(Boolean) as string[];
+
+      const studentProfiles =
+        studentUserIds.length > 0
+          ? await StudentProfile.find({ userId: { $in: studentUserIds } })
+              .select("userId avatarUrl major")
+              .lean()
+          : [];
+      const profileMap = new Map(studentProfiles.map((p) => [String(p.userId), p]));
+
+      const mentees: DrawerMentorMenteeItem[] = await Promise.all(
+        activeMentorships.map(async (m) => {
+          const studentUser = (m.studentId as unknown as Record<string, unknown>) || {};
+          const studentUserId = studentUser._id ? String(studentUser._id) : "";
+
+          let avatarUrl: string | undefined;
+          let major = "Undergraduate Student";
+
+          if (studentUserId) {
+            const sp = profileMap.get(studentUserId);
+            if (sp) {
+              avatarUrl = sp.avatarUrl;
+              major = sp.major || major;
+            } else {
+              const embeddedSp = (studentUser.studentProfile || {}) as Record<string, unknown>;
+              avatarUrl = embeddedSp.avatarUrl as string | undefined;
+              major = (embeddedSp.major as string) || major;
+            }
+          }
+
+          const lastMsg = await Message.findOne({ mentorshipId: m._id })
+            .sort({ createdAt: -1 })
+            .lean();
+
+          return {
+            mentorshipId: String(m._id),
+            studentId: studentUserId,
+            name: (studentUser.name as string) || "Student Mentee",
+            major,
+            avatarUrl,
+            lastMessage: lastMsg?.isDeleted
+              ? "This message was deleted"
+              : lastMsg?.content
+              ? lastMsg.content
+              : lastMsg?.fileUrl
+              ? "Sent an attachment"
+              : "Conversation active",
+            lastMessageTime: lastMsg
+              ? new Date(lastMsg.createdAt).toLocaleDateString("en-US", {
+                  month: "short",
+                  day: "numeric",
+                })
+              : undefined,
+          };
+        })
+      );
+
+      return {
+        success: true,
+        role: "mentor",
+        currentUserId: userId,
+        mentees,
+        officerBroadcasts,
+      };
+    }
+
+    if (isStudentRole(session.role)) {
+      const activeMentorships = await Mentorship.find({
+        studentId: userId,
+        status: "active",
+        isDeleted: { $ne: true },
+      })
+        .populate("mentorId", "name mentorProfile")
+        .sort({ startDate: -1 })
+        .lean();
+
+      const mentorIds = activeMentorships
+        .map((m) => {
+          const mentorUser = (m.mentorId as unknown as Record<string, unknown>) || {};
+          return mentorUser._id ? String(mentorUser._id) : null;
+        })
+        .filter(Boolean) as string[];
+
+      const standaloneProfiles =
+        mentorIds.length > 0
+          ? await MentorProfile.find({ userId: { $in: mentorIds } })
+              .select("userId company jobTitle avatarUrl")
+              .lean()
+          : [];
+      const profileMap = new Map(standaloneProfiles.map((p) => [String(p.userId), p]));
+
+      const mentorships: DrawerStudentMentorshipItem[] = await Promise.all(
+        activeMentorships.map(async (m, idx) => {
+          const mentorUser = (m.mentorId as unknown as Record<string, unknown>) || {};
+          const mentorIdStr = mentorUser._id ? String(mentorUser._id) : "";
+          const standalone = mentorIdStr ? profileMap.get(mentorIdStr) : undefined;
+          const embedded = (mentorUser.mentorProfile || {}) as Record<string, unknown>;
+
+          const isInitialTarget =
+            (options?.mentorshipId && String(m._id) === options.mentorshipId) ||
+            (options?.mentorId && mentorIdStr === options.mentorId) ||
+            (!options?.mentorshipId && !options?.mentorId && idx === 0);
+
+          let initialMessages: ChatMessageItem[] = [];
+          if (isInitialTarget) {
+            const rawMsgs = await Message.find({ mentorshipId: m._id })
+              .sort({ createdAt: 1 })
+              .limit(100)
+              .lean();
+
+            initialMessages = rawMsgs.map((msg) => ({
+              id: String(msg._id),
+              mentorshipId: String(msg.mentorshipId),
+              senderId: String(msg.senderId),
+              senderRole: msg.senderRole as "student" | "mentor",
+              content: msg.isDeleted ? "" : msg.content,
+              fileUrl: msg.isDeleted ? undefined : msg.fileUrl || undefined,
+              fileName: msg.isDeleted ? undefined : msg.fileName || undefined,
+              fileType: msg.isDeleted ? undefined : msg.fileType || undefined,
+              fileSize: msg.isDeleted ? undefined : msg.fileSize || undefined,
+              createdAt: msg.createdAt
+                ? new Date(msg.createdAt).toISOString()
+                : new Date().toISOString(),
+              isEdited: Boolean(msg.isEdited),
+              editedAt: msg.editedAt ? new Date(msg.editedAt).toISOString() : undefined,
+              isDeleted: Boolean(msg.isDeleted),
+              deletedAt: msg.deletedAt ? new Date(msg.deletedAt).toISOString() : undefined,
+            }));
+          }
+
+          return {
+            mentorshipId: String(m._id),
+            mentor: {
+              id: mentorIdStr,
+              name: (mentorUser.name as string) || "Alumni Mentor",
+              company:
+                standalone?.company ||
+                (embedded.company as string) ||
+                "Partner Organization",
+              role:
+                standalone?.jobTitle ||
+                (embedded.jobTitle as string) ||
+                "Alumni Mentor",
+              avatarUrl:
+                standalone?.avatarUrl ||
+                (embedded.avatarUrl as string | undefined),
+            },
+            initialMessages,
+          };
+        })
+      );
+
+      return {
+        success: true,
+        role: "student",
+        currentUserId: userId,
+        mentorships,
+        officerBroadcasts,
+      };
+    }
+
+    return { success: false, error: "Chat is restricted to active mentors and students." };
+  } catch (err) {
+    console.error("loadChatDrawerDataAction error:", err);
+    return { success: false, error: "Unable to load messages right now." };
   }
 }

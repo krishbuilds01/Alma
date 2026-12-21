@@ -4,10 +4,13 @@ import { rotateRefreshToken, signAccessToken } from "@/lib/app-tokens";
 import { clearResponseAuthCookies, shouldUseSecureCookies } from "@/lib/token-verify";
 import { checkOriginIfPresent, rateLimit } from "@/lib/auth-security";
 import { isDatabaseUnavailableError } from "@/lib/db";
+import { recordAuthEvent } from "@/lib/auth-event-logger";
+import { getSafeRequestId, logApiException } from "@/lib/api-error-logging";
 
 export const runtime = "nodejs";
 
 export async function POST(request?: Request) {
+  const requestId = getSafeRequestId(request?.headers);
   try {
     if (request) {
       if (!checkOriginIfPresent(request)) {
@@ -30,6 +33,7 @@ export async function POST(request?: Request) {
     }
 
     if (!refreshToken) {
+      await recordAuthEvent({ kind: "session_refresh_rejected", requestId, method: "refresh_token", reason: "missing_token" });
       const response = NextResponse.json({ error: "Refresh token is missing" }, { status: 401 });
       clearResponseAuthCookies(response, request);
       return response;
@@ -38,6 +42,7 @@ export async function POST(request?: Request) {
     const rotated = await rotateRefreshToken(refreshToken);
 
     if (!rotated) {
+      await recordAuthEvent({ kind: "session_refresh_rejected", requestId, method: "refresh_token", reason: "invalid_or_expired_token" });
       const response = NextResponse.json(
         { error: "Refresh token is expired, revoked, or invalid" },
         { status: 401 }
@@ -78,7 +83,7 @@ export async function POST(request?: Request) {
 
     return response;
   } catch (error) {
-    console.error("Refresh error:", error);
+    await logApiException(error, { route: "/api/v1/auth/refresh", method: "POST", requestId, statusCode: isDatabaseUnavailableError(error) ? 503 : 500 });
     if (isDatabaseUnavailableError(error)) {
       return NextResponse.json(
         { error: "Service temporarily unavailable due to a database connection issue. Please try again shortly." },

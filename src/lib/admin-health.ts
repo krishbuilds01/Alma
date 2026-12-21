@@ -2,9 +2,13 @@ import os from "node:os";
 import mongoose from "mongoose";
 import { cloudinary } from "@/lib/cloudinary";
 import { connectDB } from "@/lib/db";
-import { checkMlServiceHealth } from "@/lib/recommendation/embedding";
+import {
+  getConfiguredMlServiceUrl,
+  probeMlServiceHealth,
+} from "@/lib/recommendation/embedding";
 import { redis, isRedisAvailable } from "@/lib/redis";
 import { getPusherServer } from "@/lib/pusher-server";
+import { probeGrafanaLoki } from "@/lib/loki-logger";
 
 export type HealthProbeState = "healthy" | "degraded" | "down" | "unconfigured";
 
@@ -158,27 +162,28 @@ async function probeRedisService(): Promise<HealthServiceProbe> {
 }
 
 async function probeMlService(): Promise<HealthServiceProbe> {
-  const mlUrl = (process.env.ALMA_ML_SERVICE_URL || process.env.ML_SERVICE_URL)?.trim();
+  const mlUrl = getConfiguredMlServiceUrl();
   if (!mlUrl) {
     return {
       key: "ml_service",
       label: "ML Recommendation Engine",
       status: "unconfigured",
-      detail: "ALMA_ML_SERVICE_URL not set; deterministic multi-attribute ranking active.",
+      detail:
+        "Neither ALMA_ML_SERVICE_URL nor ML_SERVICE_URL is set. The ML client falls back to localhost; deployed searches need a reachable service URL.",
     };
   }
   const start = Date.now();
   try {
-    const healthy = await checkMlServiceHealth();
+    const result = await probeMlServiceHealth();
     const latencyMs = Date.now() - start;
     return {
       key: "ml_service",
       label: "ML Recommendation Engine",
-      status: healthy ? "healthy" : "down",
+      status: result.healthy ? "healthy" : "down",
       latencyMs,
-      detail: healthy
+      detail: result.healthy
         ? `FastAPI embedding service reachable at ${mlUrl}.`
-        : `FastAPI service did not pass /health at ${mlUrl}.`,
+        : `${result.detail} Target: ${mlUrl}.`,
     };
   } catch (err) {
     return {
@@ -273,12 +278,24 @@ async function probeCloudinaryService(): Promise<HealthServiceProbe> {
   }
 }
 
+async function probeLokiService(): Promise<HealthServiceProbe> {
+  const res = await probeGrafanaLoki();
+  return {
+    key: "grafana_loki",
+    label: "Grafana Cloud Loki",
+    status: res.status,
+    latencyMs: res.latencyMs,
+    detail: res.detail,
+  };
+}
+
 export async function collectAdminHealthSnapshot(): Promise<AdminHealthSnapshot> {
-  const [mongoResult, redisProbe, mlProbe, cloudinaryProbe] = await Promise.all([
+  const [mongoResult, redisProbe, mlProbe, cloudinaryProbe, lokiProbe] = await Promise.all([
     probeMongoAndStats(),
     probeRedisService(),
     probeMlService(),
     probeCloudinaryService(),
+    probeLokiService(),
   ]);
 
   const services: HealthServiceProbe[] = [
@@ -288,6 +305,7 @@ export async function collectAdminHealthSnapshot(): Promise<AdminHealthSnapshot>
     probeResendService(),
     cloudinaryProbe,
     probePusherService(),
+    lokiProbe,
   ];
 
   const hasMongoDown = mongoResult.probe.status === "down";

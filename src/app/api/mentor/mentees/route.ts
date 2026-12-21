@@ -3,6 +3,7 @@ import { connectDB, isDatabaseUnavailableError } from "@/lib/db";
 import { Mentorship } from "@/lib/models/Mentorship";
 import { requireAuthenticatedDbUser } from "@/lib/app-tokens";
 import { isMentorRole } from "@/lib/token-verify";
+import { logApiRequestException } from "@/lib/api-error-logging";
 
 export const dynamic = "force-dynamic";
 
@@ -81,14 +82,13 @@ export async function GET(request: NextRequest) {
     const mentees = Array.from(menteesMap.values());
     return NextResponse.json({ mentees });
   } catch (err: unknown) {
+    await logApiRequestException(err, request, "/api/mentor/mentees", "GET", isDatabaseUnavailableError(err) ? 503 : 500);
     if (isDatabaseUnavailableError(err)) {
       return NextResponse.json(
         { error: "Database temporarily unavailable. Please retry in a moment." },
         { status: 503 }
       );
     }
-    const message = err instanceof Error ? err.message : "Internal server error";
-    console.error("[GET /api/mentor/mentees] Error:", message);
     return NextResponse.json({ error: "Failed to retrieve mentees" }, { status: 500 });
   }
 }

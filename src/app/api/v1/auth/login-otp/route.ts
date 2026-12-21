@@ -7,6 +7,8 @@ import { isAdminRole, shouldUseSecureCookies } from "@/lib/token-verify";
 import { checkOriginIfPresent, checkRateLimit, rateLimit, resetRateLimit } from "@/lib/auth-security";
 import { verifyRedisOtp } from "@/lib/redis";
 import { evaluateUserTerminationOnLogin } from "@/lib/utils/account-termination";
+import { recordAuthEvent } from "@/lib/auth-event-logger";
+import { getSafeRequestId, logApiException } from "@/lib/api-error-logging";
 
 export const runtime = "nodejs";
 
@@ -18,12 +20,15 @@ const loginOtpSchema = z
   .strict();
 
 export async function POST(request: Request) {
+  const requestId = getSafeRequestId(request.headers);
   try {
     if (!checkOriginIfPresent(request)) {
+      await recordAuthEvent({ kind: "login_access_denied", requestId, method: "email_otp", reason: "origin_rejected" });
       return NextResponse.json({ error: "Untrusted request origin" }, { status: 403 });
     }
     const ipAllowed = await rateLimit(request, 20, 60);
     if (!ipAllowed) {
+      await recordAuthEvent({ kind: "login_rate_limited", requestId, method: "email_otp", reason: "network_limit" });
       return NextResponse.json(
         { error: "Too many sign-in attempts. Please try again shortly." },
         { status: 429 }
@@ -44,6 +49,7 @@ export async function POST(request: Request) {
     // Rate limit login attempts
     const allowed = await checkRateLimit(`login-otp:${normalizedEmail}`);
     if (!allowed) {
+      await recordAuthEvent({ kind: "login_rate_limited", requestId, method: "email_otp", reason: "account_limit" });
       return NextResponse.json(
         { error: "Too many sign-in attempts. Please try again after 2 minutes." },
         { status: 429 }
@@ -55,6 +61,7 @@ export async function POST(request: Request) {
     // Verify user account exists
     const user = await User.findOne({ email: normalizedEmail });
     if (!user) {
+      await recordAuthEvent({ kind: "login_invalid_credentials", requestId, method: "email_otp" });
       return NextResponse.json(
         { error: "Invalid verification code or account." },
         { status: 401 }
@@ -62,6 +69,13 @@ export async function POST(request: Request) {
     }
 
     if (user.isSuspended) {
+      await recordAuthEvent({
+        kind: "login_access_denied",
+        requestId,
+        method: "email_otp",
+        reason: "account_suspended",
+        actor: { userId: String(user._id), role: user.role, institutionId: user.institutionId },
+      });
       return NextResponse.json(
         {
           error:
@@ -72,6 +86,13 @@ export async function POST(request: Request) {
     }
 
     if (isAdminRole(user.role)) {
+      await recordAuthEvent({
+        kind: "login_access_denied",
+        requestId,
+        method: "email_otp",
+        reason: "administrator_passwordless_login_disabled",
+        actor: { userId: String(user._id), role: user.role, institutionId: user.institutionId },
+      });
       return NextResponse.json(
         {
           error:
@@ -86,6 +107,7 @@ export async function POST(request: Request) {
 
     if (!redisCheck.valid) {
       if (redisCheck.reason === "too_many_attempts") {
+        await recordAuthEvent({ kind: "login_rate_limited", requestId, method: "email_otp", reason: "otp_attempt_limit" });
         return NextResponse.json(
           { error: "Too many failed attempts. Please request a new code." },
           { status: 400 }
@@ -93,6 +115,7 @@ export async function POST(request: Request) {
       }
 
       if (redisCheck.reason === "invalid") {
+        await recordAuthEvent({ kind: "login_invalid_credentials", requestId, method: "email_otp", reason: "invalid_otp" });
         return NextResponse.json(
           { error: "Invalid verification code. Please check and try again." },
           { status: 400 }
@@ -102,6 +125,7 @@ export async function POST(request: Request) {
       // 2. Fall back to MongoDB scoped to login purpose if not in Redis
       const otpRecord = await AuthEmailOtp.findOne({ email: normalizedEmail, purpose: "login" });
       if (!otpRecord) {
+        await recordAuthEvent({ kind: "login_invalid_credentials", requestId, method: "email_otp", reason: "otp_missing" });
         return NextResponse.json(
           { error: "No active verification code found. Please request a new code." },
           { status: 400 }
@@ -110,6 +134,7 @@ export async function POST(request: Request) {
 
       if (new Date() > otpRecord.expiresAt) {
         await AuthEmailOtp.deleteOne({ _id: otpRecord._id });
+        await recordAuthEvent({ kind: "login_invalid_credentials", requestId, method: "email_otp", reason: "otp_expired" });
         return NextResponse.json(
           { error: "Verification code has expired. Please request a new code." },
           { status: 400 }
@@ -118,6 +143,7 @@ export async function POST(request: Request) {
 
       if (otpRecord.attempts >= 5) {
         await AuthEmailOtp.deleteOne({ _id: otpRecord._id });
+        await recordAuthEvent({ kind: "login_rate_limited", requestId, method: "email_otp", reason: "otp_attempt_limit" });
         return NextResponse.json(
           { error: "Too many failed attempts. Please request a new code." },
           { status: 400 }
@@ -127,6 +153,7 @@ export async function POST(request: Request) {
       if (otpRecord.otp !== otp) {
         otpRecord.attempts += 1;
         await otpRecord.save();
+        await recordAuthEvent({ kind: "login_invalid_credentials", requestId, method: "email_otp", reason: "invalid_otp" });
         return NextResponse.json(
           { error: "Invalid verification code. Please check and try again." },
           { status: 400 }
@@ -142,6 +169,13 @@ export async function POST(request: Request) {
 
     const terminationCheck = await evaluateUserTerminationOnLogin(user);
     if (terminationCheck.expiredAndPurged) {
+      await recordAuthEvent({
+        kind: "login_access_denied",
+        requestId,
+        method: "email_otp",
+        reason: "account_termination",
+        actor: { userId: String(user._id), role: user.role, institutionId: user.institutionId },
+      });
       return NextResponse.json(
         {
           error:
@@ -161,6 +195,13 @@ export async function POST(request: Request) {
       institutionId: user.institutionId,
     });
     const refreshToken = await generateRefreshToken(userId);
+
+    await recordAuthEvent({
+      kind: "login_succeeded",
+      requestId,
+      method: "email_otp",
+      actor: { userId, role: user.role, institutionId: user.institutionId },
+    });
 
     const response = NextResponse.json({
       success: true,
@@ -196,7 +237,7 @@ export async function POST(request: Request) {
 
     return response;
   } catch (error) {
-    console.error("Login OTP error:", error);
+    await logApiException(error, { route: "/api/v1/auth/login-otp", method: "POST", requestId, statusCode: isDatabaseUnavailableError(error) ? 503 : 500 });
     if (isDatabaseUnavailableError(error)) {
       return NextResponse.json(
         { error: "Service temporarily unavailable due to a database connection issue. Please try again shortly." },

@@ -1,5 +1,7 @@
 # EduRev Project Source — P11
 
+> **Implementation Alignment Note (`ayush` / `0ce264f`):** This file preserves the original EduRev P11 source specification text unchanged for historical provenance. For the live implemented codebase (`Next.js 16.3.4` + `FastAPI BGE ML`), note the key production evolutions: strict **4-portal isolation** (`src/proxy.ts` for Student, Mentor, Officer, and Admin with mandatory Admin 2FA); **Pusher Channels** replacing Socket.IO; **FastAPI `BAAI/bge-small-en-v1.5` semantic matching** + 9-factor hybrid scoring (`backend/`); **MongoDB TTL indexes** & lazy termination purges replacing BullMQ/Cron; **Alumni Job & Referral Board**, **Governance/Appeals**, and **Grafana Cloud Loki / `/admin/*` observability**; and deferred Google/Outlook Calendar OAuth, University OIDC SSO, LinkedIn prefill, and SMS adapters. See [`docs/System_Architecture.md`](./System_Architecture.md) and [`docs/README.md`](./README.md).
+
 ## Alumni Mentorship and Career Network
 
 This file is the P11-only source extract from the EduRev Project List.

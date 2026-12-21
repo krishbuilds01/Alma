@@ -19,6 +19,30 @@ import {
   type ExperienceLevel,
 } from "@/lib/models/JobPost";
 import { User, AlumniProfile, StudentProfile } from "@/lib/models/User";
+import { buildAlmaEmailHtml, escapeHtml, sendAlmaEmail } from "@/lib/email";
+
+const LEGACY_JOB_LIFETIME_MS = 30 * 24 * 60 * 60 * 1000;
+let jobExpiryIndexPromise: Promise<string> | undefined;
+
+async function backfillLegacyJobExpiry() {
+  jobExpiryIndexPromise ??= JobPost.collection.createIndex(
+    { expiresAt: 1 },
+    { expireAfterSeconds: 0 }
+  );
+  await jobExpiryIndexPromise;
+  await JobPost.collection.updateMany(
+    { expiresAt: { $exists: false } },
+    [
+      {
+        $set: {
+          expiresAt: {
+            $add: [{ $ifNull: ["$createdAt", new Date()] }, LEGACY_JOB_LIFETIME_MS],
+          },
+        },
+      },
+    ]
+  );
+}
 
 const optionalUrlSchema = z
   .string()
@@ -55,6 +79,10 @@ const createJobSchema = z
     offersReferral: z.boolean().default(false),
     referralNote: z.string().trim().max(600).optional().default(""),
     referralLimit: z.number().int().min(1).max(50).optional().nullable(),
+    expiresAt: z
+      .string()
+      .datetime()
+      .refine((value) => new Date(value).getTime() > Date.now(), "Listing deadline must be in the future."),
   })
   .strict();
 
@@ -113,6 +141,7 @@ export interface StudentJobFeedItem {
   myReferralNote?: string;
   postedBy: SanitizedAlumniPoster;
   createdAt: string;
+  expiresAt: string;
 }
 
 export interface MentorReferralRequestItem {
@@ -150,6 +179,7 @@ export interface MentorJobPostItem {
   referralLimit?: number;
   status: "active" | "closed";
   createdAt: string;
+  expiresAt: string;
   referralRequests: MentorReferralRequestItem[];
 }
 
@@ -168,9 +198,20 @@ function normalizeTechStack(tags: string[]): string[] {
   return result;
 }
 
+function isVerifiedMentorSession(
+  session: Awaited<ReturnType<typeof verifySessionUser>>
+): session is NonNullable<Awaited<ReturnType<typeof verifySessionUser>>> {
+  return Boolean(
+    session &&
+      isMentorRole(session.role) &&
+      session.isVerified === true &&
+      session.verificationStatus === "verified"
+  );
+}
+
 export async function createJobPost(rawInput: CreateJobInput) {
   const session = await verifySessionUser();
-  if (!session || !isMentorRole(session.role)) {
+  if (!isVerifiedMentorSession(session)) {
     return { error: "Only verified alumni mentors can post jobs." };
   }
 
@@ -183,6 +224,7 @@ export async function createJobPost(rawInput: CreateJobInput) {
   const institutionId = session.institutionId || "INST-001";
 
   await connectDB();
+  await backfillLegacyJobExpiry();
 
   const created = await JobPost.create({
     institutionId,
@@ -203,6 +245,7 @@ export async function createJobPost(rawInput: CreateJobInput) {
     referralNote: data.offersReferral && data.referralNote ? data.referralNote : undefined,
     referralLimit: data.offersReferral && data.referralLimit ? data.referralLimit : undefined,
     status: "active",
+    expiresAt: new Date(data.expiresAt),
   });
 
   revalidatePath("/mentor/jobs");
@@ -213,7 +256,7 @@ export async function createJobPost(rawInput: CreateJobInput) {
 
 export async function updateJobPost(jobId: string, rawInput: CreateJobInput) {
   const session = await verifySessionUser();
-  if (!session || !isMentorRole(session.role)) {
+  if (!isVerifiedMentorSession(session)) {
     return { error: "Unauthorized." };
   }
   if (!mongoose.isValidObjectId(jobId)) {
@@ -229,6 +272,7 @@ export async function updateJobPost(jobId: string, rawInput: CreateJobInput) {
   const institutionId = session.institutionId || "INST-001";
 
   await connectDB();
+  await backfillLegacyJobExpiry();
 
   const updated = await JobPost.findOneAndUpdate(
     {
@@ -253,6 +297,7 @@ export async function updateJobPost(jobId: string, rawInput: CreateJobInput) {
         offersReferral: data.offersReferral,
         referralNote: data.offersReferral && data.referralNote ? data.referralNote : undefined,
         referralLimit: data.offersReferral && data.referralLimit ? data.referralLimit : undefined,
+        expiresAt: new Date(data.expiresAt),
       },
     },
     { new: true }
@@ -269,7 +314,7 @@ export async function updateJobPost(jobId: string, rawInput: CreateJobInput) {
 
 export async function toggleJobPostStatus(jobId: string, status: "active" | "closed") {
   const session = await verifySessionUser();
-  if (!session || !isMentorRole(session.role)) {
+  if (!isVerifiedMentorSession(session)) {
     return { error: "Unauthorized." };
   }
   if (!mongoose.isValidObjectId(jobId)) {
@@ -299,7 +344,7 @@ export async function toggleJobPostStatus(jobId: string, status: "active" | "clo
 
 export async function deleteJobPost(jobId: string) {
   const session = await verifySessionUser();
-  if (!session || !isMentorRole(session.role)) {
+  if (!isVerifiedMentorSession(session)) {
     return { error: "Unauthorized." };
   }
   if (!mongoose.isValidObjectId(jobId)) {
@@ -348,11 +393,13 @@ export async function requestJobReferral(rawInput: {
 
   const institutionId = session.institutionId || "INST-001";
   await connectDB();
+  await backfillLegacyJobExpiry();
 
   const job = await JobPost.findOne({
     _id: new mongoose.Types.ObjectId(jobPostId),
     institutionId,
     status: "active",
+    expiresAt: { $gt: new Date() },
   }).lean();
 
   if (!job) {
@@ -404,7 +451,7 @@ export async function respondToReferralRequest(rawInput: {
   mentorResponseNote?: string;
 }) {
   const session = await verifySessionUser();
-  if (!session || !isMentorRole(session.role)) {
+  if (!isVerifiedMentorSession(session)) {
     return { error: "Unauthorized." };
   }
 
@@ -419,12 +466,14 @@ export async function respondToReferralRequest(rawInput: {
   }
 
   await connectDB();
+  await backfillLegacyJobExpiry();
 
   const updated = await JobReferralRequest.findOneAndUpdate(
     {
       _id: new mongoose.Types.ObjectId(requestId),
       mentorId: new mongoose.Types.ObjectId(session.userId),
       institutionId: session.institutionId || "INST-001",
+      status: "pending",
     },
     {
       $set: {
@@ -439,6 +488,46 @@ export async function respondToReferralRequest(rawInput: {
     return { error: "Referral request not found." };
   }
 
+  // Email failures are non-fatal: the in-app status update remains authoritative.
+  try {
+    const [student, mentor, job] = await Promise.all([
+      User.findById(updated.studentId).select("name email").lean(),
+      User.findById(session.userId).select("name").lean(),
+      JobPost.findOne({ _id: updated.jobPostId, institutionId: updated.institutionId })
+        .select("title company")
+        .lean(),
+    ]);
+    if (student?.email && job) {
+      const studentName = student.name || "there";
+      const mentorName = mentor?.name || "Your alumni mentor";
+      const decision = status === "referred" ? "will refer you for" : "declined your referral request for";
+      const noteHtml = mentorResponseNote
+        ? `<p><strong>Mentor's note:</strong> ${escapeHtml(mentorResponseNote)}</p>`
+        : "";
+      const title = escapeHtml(job.title);
+      const company = escapeHtml(job.company);
+      const subject = status === "referred"
+        ? `Referral update: ${job.title}`
+        : `Referral request update: ${job.title}`;
+      const emailResult = await sendAlmaEmail({
+        to: student.email,
+        subject,
+        text: `Hi ${studentName}, ${mentorName} ${decision} ${job.title} at ${job.company}.${mentorResponseNote ? ` Mentor's note: ${mentorResponseNote}` : ""} Sign in to Alma to view your referral update.`,
+        html: buildAlmaEmailHtml({
+          previewText: `Your referral request for ${job.title} has been ${status === "referred" ? "approved" : "declined"}.`,
+          bodyHtml: `<p>Hi ${escapeHtml(studentName)},</p><p>${escapeHtml(mentorName)} ${decision} <strong>${title}</strong> at <strong>${company}</strong>.</p>${noteHtml}<p>Sign in to Alma to view your referral update.</p>`,
+          ctaLabel: "View job referrals",
+          ctaPath: "/student/jobs",
+        }),
+      });
+      if (emailResult.error) {
+        console.warn("Job referral status email provider rejected the message.", emailResult.error);
+      }
+    }
+  } catch (emailError) {
+    console.warn("Job referral status email could not be sent.", emailError);
+  }
+
   revalidatePath("/mentor/jobs");
   revalidatePath("/student/jobs");
   return { success: true };
@@ -451,10 +540,24 @@ export async function getStudentJobFeedData(
   jobs: StudentJobFeedItem[];
   studentDefaults: { resumeUrl?: string; portfolioUrl?: string };
 }> {
+  const session = await verifySessionUser();
+  const sessionInstitution = session?.institutionId || "INST-001";
+  const requestedInstitution = institutionId || "INST-001";
+  if (
+    !session ||
+    !isStudentRole(session.role) ||
+    !mongoose.isValidObjectId(studentId) ||
+    session.userId !== studentId ||
+    sessionInstitution !== requestedInstitution
+  ) {
+    return { jobs: [], studentDefaults: {} };
+  }
+
   await connectDB();
+  await backfillLegacyJobExpiry();
 
   const [jobDocs, studentProfileDoc, myRequests, referralCounts] = await Promise.all([
-    JobPost.find({ institutionId, status: "active" })
+    JobPost.find({ institutionId, status: "active", expiresAt: { $gt: new Date() } })
       .sort({ createdAt: -1 })
       .limit(150)
       .lean(),
@@ -546,6 +649,7 @@ export async function getStudentJobFeedData(
         isVerified: Boolean(u?.isVerified),
       },
       createdAt: job.createdAt ? new Date(job.createdAt).toISOString() : new Date().toISOString(),
+      expiresAt: new Date(job.expiresAt).toISOString(),
     };
   });
 
@@ -566,12 +670,25 @@ export async function getMentorJobsData(
   mentorId: string,
   institutionId: string
 ): Promise<MentorJobPostItem[]> {
+  const session = await verifySessionUser();
+  const sessionInstitution = session?.institutionId || "INST-001";
+  const requestedInstitution = institutionId || "INST-001";
+  if (
+    !isVerifiedMentorSession(session) ||
+    !mongoose.isValidObjectId(mentorId) ||
+    session.userId !== mentorId ||
+    sessionInstitution !== requestedInstitution
+  ) {
+    return [];
+  }
+
   await connectDB();
+  await backfillLegacyJobExpiry();
 
   const mentorObjectId = new mongoose.Types.ObjectId(mentorId);
 
   const [jobDocs, referralDocs] = await Promise.all([
-    JobPost.find({ postedById: mentorObjectId, institutionId })
+    JobPost.find({ postedById: mentorObjectId, institutionId, expiresAt: { $gt: new Date() } })
       .sort({ createdAt: -1 })
       .lean(),
     JobReferralRequest.find({ mentorId: mentorObjectId, institutionId })
@@ -648,6 +765,7 @@ export async function getMentorJobsData(
     referralLimit: job.referralLimit,
     status: job.status,
     createdAt: job.createdAt ? new Date(job.createdAt).toISOString() : new Date().toISOString(),
+    expiresAt: new Date(job.expiresAt).toISOString(),
     referralRequests: requestsByJob.get(String(job._id)) || [],
   }));
 }

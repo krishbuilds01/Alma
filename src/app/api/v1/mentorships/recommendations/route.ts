@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { logApiRequestException } from "@/lib/api-error-logging";
 import mongoose from "mongoose";
 import { connectDB, isDatabaseUnavailableError } from "@/lib/db";
 import {
@@ -279,10 +280,10 @@ export async function POST(request: Request) {
       metrics,
     });
   } catch (error) {
+    await logApiRequestException(error, request, "/api/v1/mentorships/recommendations", "POST", isDatabaseUnavailableError(error) ? 503 : 500);
     if (isDatabaseUnavailableError(error)) {
       return NextResponse.json({ error: "Database service temporarily unavailable" }, { status: 503 });
     }
-    console.error("POST /api/v1/mentorships/recommendations error:", error);
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });
   }
 }
@@ -382,10 +383,10 @@ export async function GET(request: Request) {
       metrics,
     });
   } catch (error) {
+    await logApiRequestException(error, request, "/api/v1/mentorships/recommendations", "GET", isDatabaseUnavailableError(error) ? 503 : 500);
     if (isDatabaseUnavailableError(error)) {
       return NextResponse.json({ error: "Database service temporarily unavailable" }, { status: 503 });
     }
-    console.error("GET /api/v1/mentorships/recommendations error:", error);
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });
   }
 }

@@ -253,8 +253,9 @@ export async function matchMentors(
       mentorId: m.mentorId,
       name: m.name,
       institutionId: m.institutionId,
-      isVerified: m.isVerified ?? false,
-      verificationStatus: m.verificationStatus || "verified",
+      isVerified: m.isVerified === true,
+      verificationStatus:
+        m.verificationStatus || (m.isVerified === true ? "verified" : "pending"),
       avatarUrl: m.avatarUrl,
       headline: m.headline,
       bio: m.bio,
@@ -290,56 +291,31 @@ export async function matchMentors(
     applyDiversity: true,
   });
 
-  const recommendationMap = new Map(recommendations.map((r) => [r.mentorId, r]));
+  const availableMentorMap = new Map(availableMentors.map((m) => [m.mentorId, m]));
 
-  const scoredMatches: ScoredMentorMatch[] = availableMentors.map((m) => {
+  // Only surface mentors that passed Stage 1 eligibility filters inside recommendMentors()
+  // (never re-add unverified, cross-institution, self-matched, or paused mentors via fallback).
+  const scoredMatches: ScoredMentorMatch[] = [];
+  for (const rec of recommendations) {
+    const m = availableMentorMap.get(rec.mentorId);
+    if (!m) continue;
+
     const declaredMax = m.maxMentees !== undefined ? m.maxMentees : effectiveMaxThreshold;
     const capacityLimit = Math.min(declaredMax, effectiveMaxThreshold);
     const pendingRes = Math.max(0, m.pendingReservations ?? 0);
     const remainingSpots = Math.max(0, capacityLimit - m.activeMentees - pendingRes);
 
-    const rec = recommendationMap.get(m.mentorId);
-    if (rec) {
-      const studentIndustries = normalizeList(studentProfile.targetIndustries);
-      const mentorInd = (m.industry || "").toLowerCase();
-      const mentorRole = (m.jobTitle || "").toLowerCase();
-      const hasIndustryFit = Boolean(
-        mentorInd && studentIndustries.some((ind) => mentorInd.includes(ind) || ind.includes(mentorInd))
-      );
-      const hasRoleFit = Boolean(
-        mentorRole && (mentorRole.includes("engineer") || mentorRole.includes("developer"))
-      );
+    const studentIndustries = normalizeList(studentProfile.targetIndustries);
+    const mentorInd = (m.industry || "").toLowerCase();
+    const mentorRole = (m.jobTitle || "").toLowerCase();
+    const hasIndustryFit = Boolean(
+      mentorInd && studentIndustries.some((ind) => mentorInd.includes(ind) || ind.includes(mentorInd))
+    );
+    const hasRoleFit = Boolean(
+      mentorRole && (mentorRole.includes("engineer") || mentorRole.includes("developer"))
+    );
 
-      return {
-        mentorId: m.mentorId,
-        name: m.name,
-        avatarUrl: m.avatarUrl,
-        headline: m.headline,
-        company: m.company || "Independent",
-        jobTitle: m.jobTitle || "Mentor",
-        industry: m.industry || "Technology",
-        expertiseTags: m.expertiseTags || [],
-        activeMentees: m.activeMentees,
-        maxMentees: capacityLimit,
-        remainingSpots,
-        score: rec.finalScore,
-        rationale: rec.reasons[0] || "Aligned with your career goals and skills",
-        sharedSkills: rec.sharedSkills,
-        hasIndustryFit,
-        hasRoleFit,
-        isAtCapacity: remainingSpots <= 0,
-        scoreBreakdown: rec.scoreBreakdown,
-        reasons: rec.reasons,
-        canTeachSkills: rec.canTeachSkills,
-        compatibleTimes: rec.compatibleTimes,
-        yearsOfExperience: rec.yearsOfExperience,
-      };
-    }
-
-    const { score, rationale, sharedSkills, hasIndustryFit, hasRoleFit, reasons } =
-      calculateMatchScore(studentProfile, m);
-
-    return {
+    scoredMatches.push({
       mentorId: m.mentorId,
       name: m.name,
       avatarUrl: m.avatarUrl,
@@ -351,15 +327,19 @@ export async function matchMentors(
       activeMentees: m.activeMentees,
       maxMentees: capacityLimit,
       remainingSpots,
-      score,
-      rationale,
-      sharedSkills,
+      score: rec.finalScore,
+      rationale: rec.reasons[0] || "Aligned with your career goals and skills",
+      sharedSkills: rec.sharedSkills,
       hasIndustryFit,
       hasRoleFit,
       isAtCapacity: remainingSpots <= 0,
-      reasons,
-    };
-  });
+      scoreBreakdown: rec.scoreBreakdown,
+      reasons: rec.reasons,
+      canTeachSkills: rec.canTeachSkills,
+      compatibleTimes: rec.compatibleTimes,
+      yearsOfExperience: rec.yearsOfExperience,
+    });
+  }
 
   return scoredMatches.sort((a, b) => {
     if (b.score !== a.score) {

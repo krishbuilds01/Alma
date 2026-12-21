@@ -2,7 +2,6 @@ import React from "react";
 import { redirect } from "next/navigation";
 import { getAuditReportsData } from "@/actions/officer";
 import { AuditReports } from "../_components/audit-reports";
-import { FileText } from "lucide-react";
 
 
 export const metadata = {
@@ -26,16 +25,12 @@ export default async function ReportsPage() {
   const logs = res.auditLogs || [];
 
   return (
-    <div className="max-w-7xl mx-auto space-y-6">
-      <div className="space-y-1">
-        <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-stone-100 text-stone-800 border border-stone-200/80 text-xs font-semibold">
-          <FileText className="w-3.5 h-3.5" />
-          <span>Institutional Governance</span>
-        </div>
-        <h1 className="text-2xl font-bold font-serif text-stone-900 tracking-tight">
-          Program Accreditation Reports & Audit Logs
+    <div className="max-w-[1440px] mx-auto space-y-6">
+      <div className="alma-enter pb-5 border-b border-[#E6DDD0]">
+        <h1 className="text-3xl sm:text-4xl font-semibold font-serif text-deep tracking-tight">
+          Program Accreditation Reports &amp; Audit Logs
         </h1>
-        <p className="text-xs text-stone-500 max-w-2xl">
+        <p className="text-sm text-body mt-1.5 max-w-2xl">
           Review institutional KPIs, track accreditation milestones, and export privacy-preserving compliance audit logs (Invariant 2).
         </p>
       </div>

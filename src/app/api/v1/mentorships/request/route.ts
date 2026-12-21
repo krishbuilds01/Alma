@@ -5,6 +5,7 @@ import { connectDB, isDatabaseUnavailableError } from "@/lib/db";
 import { MentorshipRequest, MentorCapacity, Mentorship, User, MentorProfile } from "@/lib/models";
 import { requireAuthenticatedDbUser } from "@/lib/app-tokens";
 import { isStudentRole } from "@/lib/token-verify";
+import { logApiRequestException } from "@/lib/api-error-logging";
 import { checkOriginIfPresent, rateLimit } from "@/lib/auth-security";
 import { MAX_MENTEES_PER_MENTOR, MAX_MENTORS_PER_STUDENT, MAX_PENDING_REQUESTS_PER_STUDENT } from "@/lib/config";
 import { acquireMentorLock, releaseMentorLock } from "@/lib/redis";
@@ -200,13 +201,13 @@ export async function POST(request: Request) {
       await releaseMentorLock(mentorId, lockToken);
     }
   } catch (error) {
+    await logApiRequestException(error, request, "/api/v1/mentorships/request", "POST", isDatabaseUnavailableError(error) ? 503 : 500);
     if (isDatabaseUnavailableError(error)) {
       return NextResponse.json(
         { error: "Database service temporarily unavailable" },
         { status: 503 }
       );
     }
-    console.error("Mentorship request creation error:", error);
     return NextResponse.json(
       { error: "Internal server error creating mentorship request" },
       { status: 500 }

@@ -1,9 +1,10 @@
 "use client";
 
 import { useState } from "react";
-import { Database, FileText, RefreshCw, Search, Terminal } from "lucide-react";
+import { Activity, Database, Download, FileSpreadsheet, FileText, RefreshCw, RotateCcw, Search, Terminal } from "lucide-react";
 import {
   getAdminLogsData,
+  testGrafanaLokiAction,
   type CollectionMetricRow,
   type SerializedDbAuditRow,
   type SerializedSystemLogRow,
@@ -20,6 +21,7 @@ interface AdminLogsViewProps {
   };
   initialAuditLogs: SerializedDbAuditRow[];
   initialCollections: CollectionMetricRow[];
+  lokiConfigured?: boolean;
 }
 
 function formatDateTime(iso: string): string {
@@ -49,6 +51,7 @@ export function AdminLogsView({
   initialStats24h,
   initialAuditLogs,
   initialCollections,
+  lokiConfigured = false,
 }: AdminLogsViewProps) {
   const [activeTab, setActiveTab] = useState<"system" | "database">("system");
   const [systemLogs, setSystemLogs] = useState<SerializedSystemLogRow[]>(initialSystemLogs);
@@ -61,6 +64,8 @@ export function AdminLogsView({
   const [searchQuery, setSearchQuery] = useState("");
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [testingLoki, setTestingLoki] = useState(false);
+  const [lokiNotice, setLokiNotice] = useState<{ ok: boolean; text: string } | null>(null);
 
   async function applyFilters(nextLevel = levelFilter, nextCat = categoryFilter, nextSearch = searchQuery) {
     setLoading(true);
@@ -84,10 +89,81 @@ export function AdminLogsView({
     }
   }
 
+  async function handleTestLoki() {
+    if (testingLoki) return;
+    setTestingLoki(true);
+    setLokiNotice(null);
+    try {
+      const res = await testGrafanaLokiAction();
+      setLokiNotice({ ok: res.success, text: res.message });
+      if (res.success) {
+        await applyFilters();
+      }
+    } finally {
+      setTestingLoki(false);
+    }
+  }
+
+  function exportCsv() {
+    const escapeCell = (val: unknown) => {
+      const str = String(val ?? "").replace(/"/g, '""');
+      return `"${str}"`;
+    };
+    let csv = "";
+    if (activeTab === "system") {
+      csv = [
+        ["Timestamp", "Level", "Category", "Action", "Message", "ActorEmail", "ActorRole"].join(","),
+        ...systemLogs.map((l) =>
+          [l.createdAt, l.level, l.category, l.action, l.message, l.actorEmail || "", l.actorRole || ""]
+            .map(escapeCell)
+            .join(",")
+        ),
+      ].join("\n");
+    } else {
+      csv = [
+        ["Timestamp", "Action", "Resource", "ResourceId", "ActorRole", "Details"].join(","),
+        ...auditLogs.map((a) =>
+          [a.timestamp, a.action, a.resource, a.resourceId, a.actorRole, a.summary]
+            .map(escapeCell)
+            .join(",")
+        ),
+      ].join("\n");
+    }
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `alma-${activeTab}-logs-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
   return (
     <div className="space-y-6">
       <section className="flex flex-col gap-4 rounded-2xl border border-[#eee7e0] bg-white p-6 sm:flex-row sm:items-center sm:justify-between">
         <div>
+          <div className="mb-1.5 flex flex-wrap items-center gap-2">
+            <span
+              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
+                lokiConfigured
+                  ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                  : "border-stone-200 bg-stone-100 text-stone-600"
+              }`}
+            >
+              <Activity className="h-3 w-3" />
+              {lokiConfigured ? "Grafana Cloud Loki: Configured" : "Stdout + MongoDB only"}
+            </span>
+            {lokiConfigured && (
+              <button
+                type="button"
+                onClick={handleTestLoki}
+                disabled={testingLoki}
+                className="inline-flex items-center gap-1 rounded-full border border-[#eee7e0] bg-[#fffcf8] px-2.5 py-0.5 text-[11px] font-medium text-[#2d2038] hover:border-[#fed7aa] hover:bg-[#fff7ed] disabled:opacity-60"
+              >
+                {testingLoki ? "Testing..." : "Send Test Log"}
+              </button>
+            )}
+          </div>
           <h1 className="font-heading text-2xl font-semibold tracking-tight text-[#2d2038]">
             System & Database Logs
           </h1>
@@ -211,8 +287,66 @@ export function AdminLogsView({
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
             <span>Query logs</span>
           </button>
+
+          {(levelFilter !== "all" || categoryFilter !== "all" || searchQuery !== "") && (
+            <button
+              type="button"
+              disabled={loading}
+              onClick={() => {
+                setLevelFilter("all");
+                setCategoryFilter("all");
+                setSearchQuery("");
+                applyFilters("all", "all", "");
+              }}
+              className="inline-flex items-center gap-1 rounded-xl border border-[#eee7e0] bg-[#fffcf8] px-3 py-2 text-xs font-medium text-[#57505f] hover:text-[#2d2038]"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              <span>Reset</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={exportCsv}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-[#eee7e0] bg-[#fffcf8] px-3.5 py-2 text-xs font-medium text-[#2d2038] hover:border-[#fed7aa] hover:bg-[#fff7ed]"
+          >
+            <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-700" />
+            <span>Export CSV</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              const payload = activeTab === "system" ? systemLogs : auditLogs;
+              const blob = new Blob([JSON.stringify(payload, null, 2)], {
+                type: "application/json",
+              });
+              const url = URL.createObjectURL(blob);
+              const a = document.createElement("a");
+              a.href = url;
+              a.download = `alma-${activeTab}-logs-${new Date().toISOString().slice(0, 10)}.json`;
+              a.click();
+              URL.revokeObjectURL(url);
+            }}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-[#eee7e0] bg-[#fffcf8] px-3.5 py-2 text-xs font-medium text-[#2d2038] hover:border-[#fed7aa] hover:bg-[#fff7ed]"
+          >
+            <Download className="h-3.5 w-3.5 text-[#d96b0b]" />
+            <span>Export JSON</span>
+          </button>
         </form>
       </section>
+
+      {lokiNotice && (
+        <div
+          className={`rounded-xl border px-4 py-3 text-xs font-medium ${
+            lokiNotice.ok
+              ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+              : "border-rose-200 bg-rose-50 text-rose-800"
+          }`}
+        >
+          {lokiNotice.text}
+        </div>
+      )}
 
       {errorMsg && (
         <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-800">

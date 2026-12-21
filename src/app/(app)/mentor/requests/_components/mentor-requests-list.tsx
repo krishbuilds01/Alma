@@ -3,14 +3,12 @@
 import React, { useState, useTransition } from "react";
 import Image from "next/image";
 import {
-  Inbox,
   CheckCircle2,
   XCircle,
   Clock,
   ShieldCheck,
   AlertCircle,
   Loader2,
-  Sparkles,
   ArrowRight,
   GraduationCap,
   Lock,
@@ -141,33 +139,42 @@ export function MentorRequestsList({
   return (
     <div className="space-y-6">
       {/* Capacity Status Banner */}
-      <div className="p-4 rounded-2xl bg-white border border-stone-200/90 shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-primary-600/10 flex items-center justify-center text-primary-600 shrink-0">
-            <Sparkles className="w-5 h-5" />
-          </div>
-          <div>
-            <h2 className="text-sm font-bold text-stone-900">
+      <div className="alma-enter p-4 sm:p-5 rounded-2xl bg-white border border-[#E6DDD0] shadow-[0_1px_2px_rgba(34,20,43,0.03)] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <div className="flex items-center gap-2.5">
+            <h2 className="text-sm font-semibold text-deep tabular-nums">
               Active Capacity: {activeCount} / {maxMenteesLimit} Mentees
             </h2>
-            <p className="text-xs text-stone-500">
-              {isAtCapacity
-                ? "You have reached your declared capacity limit. Acceptances are locked until a mentorship completes."
-                : `${maxMenteesLimit - activeCount} spots open for new mentee pairings.`}
-            </p>
+            <div className="hidden sm:flex items-center gap-1" aria-hidden="true">
+              {Array.from({ length: Math.min(Math.max(maxMenteesLimit, 1), 8) }).map((_, i) => (
+                <span
+                  key={i}
+                  className={`w-2 h-2 rounded-[2px] ${
+                    i < activeCount
+                      ? "bg-deep"
+                      : "bg-[#EFE7DA] border border-[#D8CEC0]"
+                  }`}
+                />
+              ))}
+            </div>
           </div>
+          <p className="text-xs text-muted mt-0.5 tabular-nums">
+            {isAtCapacity
+              ? "You have reached your declared capacity limit. Acceptances are locked until a mentorship completes."
+              : `${maxMenteesLimit - activeCount} seats open for new mentee pairings.`}
+          </p>
         </div>
 
         <div className="flex items-center gap-2">
           <span
-            className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold border ${
+            className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium border ${
               isStoppedByOfficer
                 ? "bg-rose-50 text-rose-700 border-rose-200"
                 : isIntakePaused
-                ? "bg-amber-50 text-amber-800 border-amber-200"
+                ? "bg-[#FAF4EC] text-deep border-[#E6DDD0]"
                 : isAtCapacity
                 ? "bg-rose-50 text-rose-700 border-rose-200"
-                : "bg-emerald-50 text-emerald-700 border-emerald-200"
+                : "bg-[#FAF4EC] text-deep border-[#E6DDD0]"
             }`}
           >
             {isStoppedByOfficer && <Lock className="w-3 h-3" />}
@@ -186,23 +193,23 @@ export function MentorRequestsList({
 
       {/* Officer Intake Stop Banner */}
       {isStoppedByOfficer && (
-        <div className="p-4 rounded-2xl bg-rose-50 border border-rose-200/90 text-xs text-rose-950 space-y-2 shadow-2xs">
+        <div className="p-4 rounded-2xl bg-rose-50 border border-rose-200 text-xs text-rose-950 space-y-2">
           <div className="flex items-start gap-2.5">
             <ShieldAlert className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
             <div className="space-y-1 flex-1">
-              <p className="font-bold text-rose-900">
+              <p className="font-semibold text-rose-950">
                 Intake Stopped by Alumni Relations Officer
                 {intakeLock?.stoppedByName ? ` (${intakeLock.stoppedByName})` : ""}
               </p>
-              <p className="text-rose-800 leading-relaxed">
+              <p className="text-rose-900 leading-relaxed">
                 Accepting new mentorship requests is locked until an Alumni Relations Officer revokes this hold. You can still review incoming profiles or decline requests.
               </p>
             </div>
           </div>
           {intakeLock?.reason && (
-            <div className="p-3 rounded-xl bg-white/90 border border-rose-200/80">
-              <span className="font-semibold text-rose-800">Reason given by officer: </span>
-              <span className="text-stone-800">{intakeLock.reason}</span>
+            <div className="p-3 rounded-xl bg-white border border-rose-200">
+              <span className="font-semibold text-rose-900">Officer note: </span>
+              <span className="text-deep">{intakeLock.reason}</span>
             </div>
           )}
         </div>
@@ -211,14 +218,14 @@ export function MentorRequestsList({
       {/* Action Notification Alert */}
       {notification && (
         <div
-          className={`p-4 rounded-xl text-xs flex items-start gap-2.5 shadow-2xs transition-all ${
+          className={`alma-step-enter p-4 rounded-xl text-xs flex items-start gap-2.5 ${
             notification.type === "success"
-              ? "bg-emerald-50 text-emerald-800 border border-emerald-200"
+              ? "bg-[#FAF4EC] text-deep border border-[#E6DDD0]"
               : "bg-rose-50 text-rose-800 border border-rose-200"
           }`}
         >
           {notification.type === "success" ? (
-            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+            <CheckCircle2 className="w-4 h-4 text-primary-600 shrink-0 mt-0.5" />
           ) : (
             <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
           )}
@@ -229,18 +236,19 @@ export function MentorRequestsList({
       {/* Requests List */}
       {requests.length > 0 ? (
         <div className="space-y-4">
-          {requests.map((req) => {
+          {requests.map((req, idx) => {
             const isProcessingThis = isPending && activeActionId === req.id;
 
             return (
               <div
                 key={req.id}
                 onClick={() => setSelectedRequestForProfile(req)}
-                className="bg-white rounded-2xl border border-stone-200/90 p-6 shadow-xs hover:border-primary-600/50 hover:shadow-md transition-all flex flex-col md:flex-row md:items-start justify-between gap-6 cursor-pointer group"
+                className="alma-enter alma-card-interactive bg-white rounded-2xl border border-[#E6DDD0] p-6 shadow-[0_1px_2px_rgba(34,20,43,0.04)] flex flex-col md:flex-row md:items-start justify-between gap-6 cursor-pointer group"
+                style={{ "--stagger": `${idx * 50}ms` } as React.CSSProperties}
               >
                 {/* Left: Student Identity & Note */}
                 <div className="flex items-start gap-4 flex-1">
-                  <div className="w-12 h-12 rounded-full overflow-hidden bg-stone-100 border border-stone-200 relative shrink-0">
+                  <div className="w-12 h-12 rounded-xl overflow-hidden bg-[#EFE7DA] border border-[#E6DDD0] relative shrink-0">
                     {req.studentAvatarUrl ? (
                       <Image
                         src={req.studentAvatarUrl}
@@ -250,7 +258,7 @@ export function MentorRequestsList({
                         sizes="48px"
                       />
                     ) : (
-                      <div className="w-full h-full flex items-center justify-center font-bold text-stone-700 text-sm bg-stone-200">
+                      <div className="w-full h-full flex items-center justify-center font-serif font-semibold text-deep text-sm bg-[#EFE7DA]">
                         {req.studentName
                           .split(" ")
                           .map((n) => n[0])
@@ -262,27 +270,27 @@ export function MentorRequestsList({
 
                   <div className="space-y-2 flex-1">
                     <div>
-                      <div className="flex items-center gap-2">
-                        <h3 className="font-bold text-stone-900 text-sm group-hover:text-primary-600 transition-colors">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <h3 className="font-semibold font-serif text-deep text-base group-hover:text-primary-600 transition-colors">
                           {req.studentName}
                         </h3>
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200/60">
-                          <ShieldCheck className="w-3 h-3" />
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium bg-[#FAF4EC] text-deep border border-[#E6DDD0]">
+                          <ShieldCheck className="w-3 h-3 text-primary-600" />
                           Verified Student
                         </span>
                       </div>
-                      <p className="text-xs text-stone-500 font-medium mt-0.5">
+                      <p className="text-xs text-body font-medium mt-0.5">
                         {req.studentMajor}
                       </p>
                     </div>
 
                     {/* Introductory Note Quote Box */}
-                    <div className="p-3.5 rounded-xl bg-background border border-stone-200/70 text-xs text-stone-700 leading-relaxed italic">
+                    <div className="p-3.5 rounded-xl bg-[#FAF6F0] border border-[#E6DDD0] text-xs text-deep leading-relaxed italic">
                       &ldquo;{req.message}&rdquo;
                     </div>
 
-                    <div className="flex items-center justify-between pt-1">
-                      <div className="flex items-center gap-2 text-[11px] text-stone-400 font-mono">
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                      <div className="flex items-center gap-2 text-[11px] text-muted tabular-nums">
                         <Clock className="w-3 h-3" />
                         <span>
                           Received{" "}
@@ -315,12 +323,12 @@ export function MentorRequestsList({
                       e.stopPropagation();
                       handleDecline(req.id);
                     }}
-                    className="px-3.5 py-2 rounded-xl border border-stone-200 hover:bg-stone-50 disabled:opacity-50 text-xs font-semibold text-stone-600 transition-colors cursor-pointer flex items-center gap-1.5"
+                    className="px-3.5 py-2 rounded-xl border border-[#E6DDD0] bg-[#FAF6F0] hover:bg-[#FAF4EC] disabled:opacity-50 text-xs font-semibold text-body hover:text-deep transition-colors cursor-pointer flex items-center gap-1.5"
                   >
                     {isProcessingThis ? (
                       <Loader2 className="w-3.5 h-3.5 animate-spin" />
                     ) : (
-                      <XCircle className="w-3.5 h-3.5 text-stone-400" />
+                      <XCircle className="w-3.5 h-3.5 text-muted" />
                     )}
                     <span>Decline</span>
                   </button>
@@ -332,7 +340,7 @@ export function MentorRequestsList({
                       e.stopPropagation();
                       handleAccept(req.id);
                     }}
-                    className="px-4 py-2 rounded-xl bg-primary-600 hover:bg-primary-700 disabled:bg-stone-200 disabled:text-stone-400 disabled:cursor-not-allowed text-white text-xs font-semibold transition-colors shadow-2xs cursor-pointer flex items-center gap-1.5"
+                    className="px-4 py-2 rounded-xl bg-primary-600 hover:bg-primary-700 disabled:bg-[#EFE7DA] disabled:text-muted disabled:cursor-not-allowed text-white text-xs font-semibold transition-colors cursor-pointer flex items-center gap-1.5"
                   >
                     {isProcessingThis ? (
                       <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -347,15 +355,12 @@ export function MentorRequestsList({
           })}
         </div>
       ) : (
-        <div className="bg-white rounded-2xl border border-stone-200 p-12 text-center max-w-md mx-auto shadow-xs">
-          <div className="w-12 h-12 rounded-full bg-stone-100 text-stone-400 flex items-center justify-center mx-auto mb-3">
-            <Inbox className="w-6 h-6" />
-          </div>
-          <h3 className="text-sm font-bold text-stone-900 mb-1">
-            No Pending Requests
+        <div className="alma-enter bg-white rounded-2xl border border-[#E6DDD0] p-8 sm:p-10 text-center space-y-2 shadow-[0_1px_2px_rgba(34,20,43,0.03)]">
+          <h3 className="text-lg font-semibold font-serif text-deep">
+            Your introduction queue is clear
           </h3>
-          <p className="text-xs text-stone-500 leading-relaxed">
-            Your mentorship requests inbox is clear. When students find your profile and request guidance, they will appear here.
+          <p className="text-xs text-body max-w-md mx-auto leading-relaxed">
+            When students discover your profile and send an introduction note, you can review their career goals and accept or decline here.
           </p>
         </div>
       )}

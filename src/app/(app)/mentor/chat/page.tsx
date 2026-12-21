@@ -134,7 +134,7 @@ export default async function MentorChatPage(props: MentorChatPageProps) {
   const officerBroadcastsRes = await getOfficerBroadcastsForRecipient();
 
   return (
-    <div className="max-w-6xl mx-auto">
+    <div className="max-w-[1440px] mx-auto">
       <MentorChatWorkspace
         initialMentees={mentees}
         currentUserId={mentorId}

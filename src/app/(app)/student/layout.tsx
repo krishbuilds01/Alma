@@ -4,6 +4,7 @@ import { toPlainDatabaseError } from "@/lib/db";
 import { getCachedStudentProfile, verifySessionUser } from "@/lib/dal";
 import { isStudentRole } from "@/lib/token-verify";
 import { StudentHeader } from "./_components/student-header";
+import { ChatDrawerProvider } from "@/components/shared/chat-drawer";
 
 export default async function StudentLayout({
   children,
@@ -26,9 +27,15 @@ export default async function StudentLayout({
   }
 
   return (
-    <div className="min-h-screen flex flex-col bg-background text-stone-900">
-      <StudentHeader user={{ name: userName, avatarUrl }} />
-      <main className="flex-1">{children}</main>
-    </div>
+    <ChatDrawerProvider>
+      <div className="min-h-screen flex flex-col text-deep">
+        <StudentHeader user={{ name: userName, avatarUrl }} />
+        <main className="flex-1 py-6 sm:py-8">
+          <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-10">
+            {children}
+          </div>
+        </main>
+      </div>
+    </ChatDrawerProvider>
   );
 }

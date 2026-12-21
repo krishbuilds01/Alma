@@ -100,7 +100,7 @@ export default async function MentorProfilePage() {
   }
 
   return (
-    <div className="min-h-screen bg-stone-50 pb-16">
+    <div className="min-h-screen pb-16">
       <MentorProfileEditor initialData={profileData} />
     </div>
   );

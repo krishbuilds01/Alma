@@ -90,13 +90,21 @@ function checkCsrf(request: Request) {
   return timingSafeEqual(cookieBuf, headerBuf);
 }
 
-/** Extracts and verifies the current user from the access_token cookie. */
+/** Extracts and verifies the current active user from the access_token cookie. */
 export async function currentUser(request: Request) {
   const token = request.headers.get("cookie")?.match(/(?:^|;\s*)access_token=([^;]+)/)?.[1];
   const payload = token && (await verifyAccess(token));
   if (typeof payload?.sub !== "string") return null;
   const user = await getUserById(payload.sub);
-  return user ? { user } : null;
+  if (
+    !user ||
+    (user as { isDeleted?: boolean }).isDeleted === true ||
+    (user as { isSuspended?: boolean }).isSuspended === true ||
+    (user as { terminationStatus?: string }).terminationStatus === "pending_termination"
+  ) {
+    return null;
+  }
+  return { user };
 }
 
 /** Enforces CSRF validation, authentication, and role-based access control in a single call. */

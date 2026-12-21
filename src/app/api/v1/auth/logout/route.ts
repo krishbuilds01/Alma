@@ -7,28 +7,32 @@ import {
 } from "@/lib/app-tokens";
 import { checkOriginIfPresent } from "@/lib/auth-security";
 import { getEffectiveRequestOrigin } from "@/lib/token-verify";
+import { verifyAccessToken } from "@/lib/token-verify";
+import { recordAuthEvent } from "@/lib/auth-event-logger";
+import { getSafeRequestId, logApiException } from "@/lib/api-error-logging";
 
 export const runtime = "nodejs";
 
 const LOGOUT_REVOCATION_TIMEOUT_MS = 1200;
 
-async function revokeRefreshBestEffort(token: string): Promise<void> {
+async function revokeRefreshBestEffort(token: string): Promise<boolean> {
   let timer: NodeJS.Timeout | undefined;
   try {
-    await Promise.race([
-      revokeRefresh(token),
-      new Promise<void>((resolve) => {
-        timer = setTimeout(resolve, LOGOUT_REVOCATION_TIMEOUT_MS);
+    return await Promise.race([
+      revokeRefresh(token).then(() => true),
+      new Promise<boolean>((resolve) => {
+        timer = setTimeout(() => resolve(false), LOGOUT_REVOCATION_TIMEOUT_MS);
       }),
     ]);
-  } catch (err) {
-    console.error("Error revoking refresh token on logout:", err);
+  } catch {
+    return false;
   } finally {
     if (timer) clearTimeout(timer);
   }
 }
 
 export async function POST(request?: Request) {
+  const requestId = getSafeRequestId(request?.headers);
   try {
     if (request && !checkOriginIfPresent(request)) {
       return NextResponse.json({ error: "Untrusted request origin" }, { status: 403 });
@@ -52,18 +56,37 @@ export async function POST(request?: Request) {
         cookieHeader.includes("__Secure-better-auth.session_token=");
     }
 
+    let actor: { userId: string; role?: string; institutionId?: string } | undefined;
+    const accessToken = request?.headers.get("cookie")?.match(/(?:^|;\s*)access_token=([^;]+)/)?.[1];
+    const verified = await verifyAccessToken(accessToken);
+    if (verified?.sub) {
+      actor = { userId: verified.sub, role: verified.role, institutionId: verified.institutionId };
+    }
+    let revocationFailed = false;
+
     if (refreshToken) {
-      await revokeRefreshBestEffort(refreshToken);
+      const revoked = await revokeRefreshBestEffort(refreshToken);
+      if (!revoked) {
+        revocationFailed = true;
+        await recordAuthEvent({ kind: "logout_failed", requestId, actor, method: "refresh_token", reason: "revocation_failed_or_timed_out" });
+      }
     }
     if (hasBetterAuthCookie && request) {
       let timer: NodeJS.Timeout | undefined;
       try {
-        await Promise.race([
-          getAuth().api.signOut({ headers: request.headers }).catch(() => undefined),
+        const signedOut = await Promise.race([
+          getAuth().api.signOut({ headers: request.headers }).then(() => true),
           new Promise<void>((resolve) => {
-            timer = setTimeout(resolve, LOGOUT_REVOCATION_TIMEOUT_MS);
+            timer = setTimeout(() => resolve(), LOGOUT_REVOCATION_TIMEOUT_MS);
           }),
         ]);
+        if (signedOut !== true) {
+          revocationFailed = true;
+          await recordAuthEvent({ kind: "logout_failed", requestId, actor, method: "better_auth", reason: "revocation_timed_out" });
+        }
+      } catch (error) {
+        revocationFailed = true;
+        await recordAuthEvent({ kind: "logout_failed", requestId, actor, method: "better_auth", reason: "revocation_failed", error });
       } finally {
         if (timer) clearTimeout(timer);
       }
@@ -88,9 +111,13 @@ export async function POST(request?: Request) {
     response.headers.set("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
     response.headers.set("Pragma", "no-cache");
 
+    if (!revocationFailed) {
+      await recordAuthEvent({ kind: "logout_succeeded", requestId, actor });
+    }
+
     return response;
   } catch (error) {
-    console.error("Logout error:", error);
+    await logApiException(error, { route: "/api/v1/auth/logout", method: "POST", requestId });
     return NextResponse.json(
       { error: "Internal server error during logout" },
       { status: 500 }

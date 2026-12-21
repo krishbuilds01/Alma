@@ -4,6 +4,7 @@ import { connectDB, isDatabaseUnavailableError } from "@/lib/db";
 import { AuthEmailOtp } from "@/lib/models";
 import { checkOriginIfPresent, rateLimit } from "@/lib/auth-security";
 import { setCached, verifyRedisOtp } from "@/lib/redis";
+import { getSafeRequestId, logApiException } from "@/lib/api-error-logging";
 
 export const runtime = "nodejs";
 
@@ -16,6 +17,7 @@ const verifyOtpSchema = z
   .strict();
 
 export async function POST(request: Request) {
+  const requestId = getSafeRequestId(request.headers);
   try {
     if (!checkOriginIfPresent(request)) {
       return NextResponse.json({ error: "Untrusted request origin" }, { status: 403 });
@@ -104,7 +106,7 @@ export async function POST(request: Request) {
       message: "Email verified successfully",
     });
   } catch (error) {
-    console.error("Verify OTP error:", error);
+    await logApiException(error, { route: "/api/v1/auth/verify-otp", method: "POST", requestId, statusCode: isDatabaseUnavailableError(error) ? 503 : 500 });
     if (isDatabaseUnavailableError(error)) {
       return NextResponse.json(
         { error: "Service temporarily unavailable due to a database connection issue. Please try again shortly." },

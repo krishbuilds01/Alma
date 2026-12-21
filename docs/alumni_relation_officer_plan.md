@@ -1,19 +1,20 @@
-# Alumni Relations Officer Portal (`/officer`) — Technical Specification
+# Institutional Officer Portal (`/officer`) — Technical Specification
 
-> **Module:** Institutional Administration & Program Governance (M1, M2, M8, M10)  
+> **Modules:** Verification, Capacity, Engagement, Governance, Support & Analytics (`M1`, `M2`, `M8`, `M10`, `M11`)  
 > **Repository:** `Alumni-Mentorship-and-Career-Network`  
-> **Route:** `src/app/(app)/officer/`  
-> **Status:** Production Deployed & Fully Synchronized
+> **Route:** `src/app/(app)/officer/` (`layout.tsx`, `verifications`, `capacity`, `momentum`, `governance`, `reports`, `support`, `profile`)  
+> **Access:** Strictly isolated to `alumni_relations_officer` & `placement_officer` via `isOfficerRole()` in [`src/proxy.ts`](../src/proxy.ts) & [`src/lib/officer-context.ts`](../src/lib/officer-context.ts)
 
 ---
 
 ## 1. Executive Summary & Purpose
 
-The **Alumni Relations Officer Portal** (`/officer`) is a dedicated administrative command center designed for university alumni relations officers (`alumni_relations_officer`) and institutional administrators (`administrator`).
+The **Institutional Officer Portal** (`/officer`) is a tenant-scoped oversight and governance command center built exclusively for university `alumni_relations_officer` and `placement_officer` roles. System Administrators (`administrator`) are isolated inside `/admin/*` and do not cross into `/officer`.
 
-The portal provides institutional oversight, accreditation data, and quality assurance across the mentoring ecosystem while strictly maintaining the two core system invariants:
-1. **Invariant 1 (Capacity Guard):** Real-time monitoring of alumni mentor saturation prevents student over-allocation.
-2. **Invariant 2 (Contact Shielding):** Personal email addresses and phone numbers remain shielded from client-side payloads, even within administrative views.
+Core portal guarantees:
+1. **Invariant 1 (Capacity Guard):** Real-time monitoring of alumni mentor saturation prevents student over-allocation, with officer emergency pause/resume controls (`MentorCapacity.pauseSource: "officer"`).
+2. **Invariant 2 (Contact Shielding) & Institutional Audit:** Credential evidence (`live_face_capture` + ID proofs) stays gated to reviewers, and every approval, rejection, pause, or termination logs a mandatory justification to `AuditEntry` (`audit_entries`).
+3. **First-Login Password Rotation (`OfficerForcePasswordGate`):** Newly provisioned officers with `mustChangePassword: true` are gated inside `officer/layout.tsx` until they set a private password.
 
 ---
 
@@ -21,90 +22,78 @@ The portal provides institutional oversight, accreditation data, and quality ass
 
 ```mermaid
 flowchart TD
-    subgraph OfficerPortal["Officer Command Center (/officer)"]
-        VQ["1. Verification Review Queue (M1)"]
-        CW["2. Capacity Watchdog (M2)"]
-        MW["3. Relationship Momentum (M8)"]
-        AT["4. Program Reports & Audit Trail (M10)"]
+    subgraph OfficerPortal["Institutional Officer Portal (/officer)"]
+        VQ["1. Verification Queue (/officer/verifications)"]
+        CW["2. Capacity Watchdog (/officer/capacity)"]
+        MW["3. Momentum & Nudges (/officer/momentum)"]
+        GH["4. Governance Hub (/officer/governance)"]
+        AT["5. Reports & Audit (/officer/reports)"]
+        SP["6. Admin Support (/officer/support)"]
     end
 
-    subgraph DataLayer["Backend Server Actions (src/actions/officer.ts)"]
-        Decide["decideVerification(requestId, decision, reason)"]
-        Nudge["nudgeMentorship(mentorshipId)"]
-        CapacityToggle["toggleMentorAcceptance(mentorId, accepting)"]
-        AuditAppend["AuditLog.create(officerId, actionType, targetId, reason)"]
+    subgraph DataLayer["Typed Server Actions"]
+        Decide["officer.ts: decideVerification / nudgeMentorship / pause"]
+        Gov["governance.ts: scheduleTermination / Grievance / OfficerBroadcast"]
+        Supp["admin-support.ts: Officer-to-Admin SupportTicket"]
     end
 
-    subgraph Persistence["Authoritative Storage"]
-        VR[("VerificationRequest")]
+    subgraph Persistence["Authoritative MongoDB Collections"]
+        VR[("VerificationRequest + VerificationDocument")]
         MC[("MentorCapacity")]
-        M[("Mentorship")]
-        AL[("AuditLog (Immutable)")]
+        G[("Grievance + OfficerBroadcast")]
+        AL[("AuditEntry (Immutable) + SupportTicket")]
     end
 
     VQ --> Decide --> VR
-    Decide --> AuditAppend --> AL
-    CW --> CapacityToggle --> MC
-    MW --> Nudge --> M
+    Decide --> AL
+    CW --> Decide --> MC
+    MW --> Decide
+    GH --> Gov --> G
+    SP --> Supp --> AL
 ```
 
-### 2.1 Verification Review Queue (Module M1)
-- **Component:** `src/app/(app)/officer/` & verification queue tab
+### 2.1 Verification Review Queue (`verifications/page.tsx`, `verification-queue.tsx`, `document-modal.tsx`)
 - **Capabilities:**
-  - Tabular list of pending, verified, and rejected alumni degree verification requests.
-  - Document inspection displaying graduation year, claimed degree, and embedded secure document preview.
-  - **Mandatory Justification Reason:** Officers cannot approve or reject an alumnus without providing a non-empty justification string (minimum 3 characters).
-  - Approving updates `VerificationRequest.status = "verified"` and unlocks the mentor's public profile in the discovery directory.
+  - Tabular list of `pending`, `verified`, and `rejected` alumni verification requests scoped by `institutionId`.
+  - Document inspection displaying graduation year, claimed degree, institutional ID proofs, supplementary files, and **`live_face_capture`** live webcam selfie previews in `DocumentModal`.
+  - **Mandatory Justification Reason:** Officers must enter a non-empty justification string; approving sets `VerificationRequest.status = "verified"` and unlocks discovery + capacity.
 
-### 2.2 Capacity Watchdog (Module M2)
-- **Component:** `src/app/(app)/officer/` & capacity watchdog tab
+### 2.2 Capacity Watchdog (`capacity/page.tsx`, `capacity-watchdog.tsx`)
 - **Capabilities:**
   - Live saturation meter displaying `activeMentees / maxMentees` across alumni mentors.
-  - Color-coded workload indicators:
-    - 🟢 Available ($< 80\%$ capacity)
-    - 🟡 Near Capacity ($80\% - 99\%$)
-    - 🔴 Saturated ($100\%$ capacity)
-  - Emergency intake toggle allowing officers to pause/resume incoming requests on behalf of mentors.
+  - Color-coded workload indicators (Available `< 80%`, Near Capacity `80–99%`, Saturated `100%`, Paused).
+  - Officer emergency pause/resume controls recording `pauseSource: "officer"` and `pauseReason` on `MentorCapacity`.
 
-### 2.3 Relationship Momentum & Inactivity Watchdog (Module M8)
-- **Component:** `src/app/(app)/officer/` & momentum tab
+### 2.3 Relationship Momentum & Inactivity Watchdog (`momentum/page.tsx`, `relationship-momentum.tsx`)
 - **Capabilities:**
-  - Continuous health scoring engine classifying active pairings:
-    - 🟢 Healthy: Activity $\le 7$ days
-    - 🟡 At Risk: 8–13 days without progress
-    - 🔴 Stalled: $\ge 14$ days of zero milestone or message activity
-  - Automated or manual **Engagement Nudge** dispatched via Resend to both participants, protected by a 7-day cooldown guard.
+  - Classifies active pairings into `thriving`, `healthy`, `at_risk`, and `stalled` ($\ge 14$ days inactive) via `EngagementSnapshot`.
+  - On-demand **Engagement Nudge** dispatched via Resend to both participants with a 7-day cooldown guard (`nudgeIssuedAt`).
 
-### 2.4 Accredited Program Reports & Immutable Audit Trail (Module M10)
-- **Component:** `src/app/(app)/officer/` & audit reports tab
-- **Capabilities:**
-  - Program-wide KPI dashboard (Active Mentorships, Completion Rate, Student Satisfaction).
-  - Chronological audit log viewer displaying administrative decisions, target user IDs, timestamps, and the **mandatory reason strings**.
-  - One-click privacy-shielded CSV export for university accreditation reporting.
+### 2.4 Governance Hub, 7-Day Terminations & Grievances (`governance/page.tsx` & `_components/`)
+- **`DirectoryManagement`:** Allows officers to schedule **7-day account terminations** (`terminationStatus: "pending_termination"`) with mandatory reason; users view/appeal at `/account-notice`, and expired accounts are cleanly purged (`purgeExpiredUserAccount()`).
+- **`GrievancesInbox`:** Triages student/mentor complaints and `termination_appeal` tickets (`open`, `under_review`, `resolved`, `dismissed`) with threaded replies.
+- **`OfficerBroadcastsManager`:** Publishes targeted `OfficerBroadcast` institution pop-ups (`alumni`, `mentees`, `both`).
+
+### 2.5 Accredited Program Reports & Audit Trail (`reports/page.tsx`, `audit-reports.tsx`)
+- Displays KPIs (Active Mentorships, Completion Rate, Student Satisfaction), chronological `AuditEntry` logs, CSV export, and [`ParticipantProfileModal`](../src/app/(app)/officer/_components/participant-profile-modal.tsx) (which omits direct email/contact info from officer modal payloads while fetching institutional profile details via `getOfficerParticipantProfile`).
+
+### 2.6 Officer-to-Admin Support & Profile (`support/page.tsx`, `profile/page.tsx`)
+- **`OfficerSupportView`:** Opens real-time operational `SupportTicket` threads with Platform System Administrators (`private-support-${ticketId}`).
+- **`OfficerProfileView`:** Profile management and password rotation modal (`officer-password-modal.tsx`).
 
 ---
 
 ## 3. Server Actions & Security Architecture
 
-All data operations are handled via typed Next.js Server Actions in `src/actions/officer.ts`:
+Data mutations are guarded by `getOfficerContext()` (`src/lib/officer-context.ts`) across [`src/actions/officer.ts`](../src/actions/officer.ts), [`src/actions/governance.ts`](../src/actions/governance.ts), and [`src/actions/admin-support.ts`](../src/actions/admin-support.ts):
 
-1. `getOfficerDashboardData()`:
-   - Authenticates officer session token (`access_token`).
-   - Verifies role (`alumni_relations_officer` or `administrator`).
-   - Scopes all queries strictly by `institutionId`.
-2. `decideVerification(requestId, decision, reason)`:
-   - Validates that `reason` is non-empty and trimmed.
-   - Updates `VerificationRequest` document.
-   - Appends an immutable `AuditLog` entry recording `{ officerId, actionType, targetId, reason, createdAt }`.
-3. `sendNudgeEmailAction(mentorshipId)`:
-   - Verifies 14-day inactivity threshold and 7-day nudge cooldown.
-   - Dispatches transactional email via Resend to mentee and mentor.
-4. `updateCapacityLimits(mentorId, maxMentees, acceptingRequests)`:
-   - Updates mentor capacity thresholds under Redis mutex lock.
+1. `getOfficerContext()`: Verifies `access_token`, confirms live MongoDB `User` (`!isDeleted`, `!isSuspended`, `!mustChangePassword`), and requires `isOfficerRole(user.role)` (`alumni_relations_officer` or `placement_officer` — never `administrator`).
+2. `getTenantUserFilter(institutionId)`: Enforces tenant scoping across institutional queries (`INST-001` / institutional alias).
+3. `decideVerification()`, `toggleMentorAcceptance()`, `sendNudgeEmailAction()`: Validate non-empty justification reasons, acquire Redis mutex locks where modifying capacity, append immutable `AuditEntry` records, and invalidate `officer:dashboard:${institutionId}` caches.
 
 ---
 
 ## 4. Multi-Tenant & Privacy Compliance
 
 - **Tenant Isolation:** Every query explicitly enforces `institutionId: officer.institutionId`. Cross-tenant data inspection is impossible.
-- **Invariant 2 Compliance:** Serializers scrub personal alumni email addresses and phone numbers. The officer interface displays only academic identifiers, graduation years, and internal user IDs.
+- **Invariant 2 Compliance:** Student-facing endpoints and `ParticipantProfileModal` shield personal phone numbers and home addresses; verification files & `live_face_capture` photos remain restricted to Officer credential review (`getVerificationRequests`). *(Note: [`getGovernanceDirectoryData()`](../src/actions/governance.ts) displays institutional user directory emails specifically to authorized institution officers for termination notice administration.)*

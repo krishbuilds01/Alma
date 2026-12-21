@@ -9,6 +9,8 @@ import { issueAdmin2faChallengeResponse } from "@/lib/admin-auth";
 import { checkOriginIfPresent, checkRateLimit, rateLimit, resetRateLimit } from "@/lib/auth-security";
 import { evaluateUserTerminationOnLogin } from "@/lib/utils/account-termination";
 import { withRouteLatency } from "@/lib/latency";
+import { recordAuthEvent } from "@/lib/auth-event-logger";
+import { getSafeRequestId, logApiException } from "@/lib/api-error-logging";
 
 export const runtime = "nodejs";
 
@@ -20,12 +22,15 @@ const loginSchema = z
   .strict();
 
 export const POST = withRouteLatency("/api/v1/auth/login", "POST", async (request: Request) => {
+  const requestId = getSafeRequestId(request.headers);
   try {
     if (!checkOriginIfPresent(request)) {
+      await recordAuthEvent({ kind: "login_access_denied", requestId, method: "password", reason: "origin_rejected" });
       return NextResponse.json({ error: "Untrusted request origin" }, { status: 403 });
     }
     const ipAllowed = await rateLimit(request, 20, 60);
     if (!ipAllowed) {
+      await recordAuthEvent({ kind: "login_rate_limited", requestId, method: "password", reason: "network_limit" });
       return NextResponse.json(
         { error: "Too many login attempts from this network. Please try again shortly." },
         { status: 429 }
@@ -46,6 +51,7 @@ export const POST = withRouteLatency("/api/v1/auth/login", "POST", async (reques
     // Enforce 2-minute / 5-attempt rate limit prior to password verification
     const allowed = await checkRateLimit(normalizedEmail);
     if (!allowed) {
+      await recordAuthEvent({ kind: "login_rate_limited", requestId, method: "password", reason: "account_limit" });
       return NextResponse.json(
         { error: "Too many login attempts. Please try again after 2 minutes." },
         { status: 429 }
@@ -58,10 +64,18 @@ export const POST = withRouteLatency("/api/v1/auth/login", "POST", async (reques
       "+password +twoFactorSecret"
     );
     if (!user || !user.password) {
+      await recordAuthEvent({ kind: "login_invalid_credentials", requestId, method: "password" });
       return NextResponse.json({ error: "Invalid email or password" }, { status: 401 });
     }
 
     if (user.isSuspended) {
+      await recordAuthEvent({
+        kind: "login_access_denied",
+        requestId,
+        method: "password",
+        reason: "account_suspended",
+        actor: { userId: String(user._id), role: user.role, institutionId: user.institutionId },
+      });
       return NextResponse.json(
         {
           error:
@@ -73,6 +87,7 @@ export const POST = withRouteLatency("/api/v1/auth/login", "POST", async (reques
 
     const passwordMatch = await bcrypt.compare(password, user.password);
     if (!passwordMatch) {
+      await recordAuthEvent({ kind: "login_invalid_credentials", requestId, method: "password" });
       return NextResponse.json({ error: "Invalid email or password" }, { status: 401 });
     }
 
@@ -81,6 +96,13 @@ export const POST = withRouteLatency("/api/v1/auth/login", "POST", async (reques
 
     const terminationCheck = await evaluateUserTerminationOnLogin(user);
     if (terminationCheck.expiredAndPurged) {
+      await recordAuthEvent({
+        kind: "login_access_denied",
+        requestId,
+        method: "password",
+        reason: "account_termination",
+        actor: { userId: String(user._id), role: user.role, institutionId: user.institutionId },
+      });
       return NextResponse.json(
         {
           error:
@@ -104,6 +126,13 @@ export const POST = withRouteLatency("/api/v1/auth/login", "POST", async (reques
       institutionId: user.institutionId,
     });
     const refreshToken = await generateRefreshToken(userId);
+
+    await recordAuthEvent({
+      kind: "login_succeeded",
+      requestId,
+      method: "password",
+      actor: { userId, role: user.role, institutionId: user.institutionId },
+    });
 
     const response = NextResponse.json({
       user: {
@@ -136,7 +165,7 @@ export const POST = withRouteLatency("/api/v1/auth/login", "POST", async (reques
 
     return response;
   } catch (error) {
-    console.error("Login error:", error);
+    await logApiException(error, { route: "/api/v1/auth/login", method: "POST", requestId, statusCode: isDatabaseUnavailableError(error) ? 503 : 500 });
     if (isDatabaseUnavailableError(error)) {
       return NextResponse.json(
         { error: "Service temporarily unavailable due to a database connection issue. Please try again shortly." },

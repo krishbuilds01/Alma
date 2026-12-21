@@ -75,18 +75,18 @@ export function OfficerForcePasswordGate({
   };
 
   return (
-    <div className="min-h-screen bg-stone-50 flex flex-col items-center justify-center p-4 sm:p-6">
-      <div className="max-w-md w-full bg-white rounded-3xl border border-stone-200/90 shadow-lg p-6 sm:p-8 space-y-5">
-        <div className="flex items-start justify-between gap-3 border-b border-stone-100 pb-4">
+    <div className="min-h-screen flex flex-col items-center justify-center p-4 sm:p-6">
+      <div className="max-w-md w-full bg-white rounded-2xl border border-[#E6DDD0] shadow-lg p-6 sm:p-8 space-y-5">
+        <div className="flex items-start justify-between gap-3 border-b border-[#EFE7DA] pb-4">
           <div className="flex items-center gap-3">
-            <span className="w-10 h-10 rounded-2xl bg-amber-50 border border-amber-200 text-amber-700 flex items-center justify-center shrink-0">
+            <span className="w-10 h-10 rounded-xl bg-[#FAF4EC] border border-[#E6DDD0] text-primary-600 flex items-center justify-center shrink-0">
               <KeyRound className="w-5 h-5" />
             </span>
             <div>
-              <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-primary-600 block">
+              <span className="text-[11px] font-semibold text-primary-600 block">
                 First-Login Security Step
               </span>
-              <h1 className="text-lg font-bold font-serif text-stone-900 leading-tight">
+              <h1 className="text-lg font-semibold font-serif text-deep leading-tight">
                 Set Your Personal Password
               </h1>
             </div>

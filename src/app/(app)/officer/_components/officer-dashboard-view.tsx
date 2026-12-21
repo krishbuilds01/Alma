@@ -14,7 +14,6 @@ import {
   Pie,
 } from "recharts";
 import {
-  ShieldCheck,
   Activity,
   Users,
   ArrowRight,
@@ -185,7 +184,7 @@ export function OfficerDashboardView({
   const stalledPairings = pairingsList.filter((p) => p.health === "stalled");
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 py-5 space-y-4">
+    <div className="max-w-[1440px] mx-auto space-y-5">
       {/* Toast Notification */}
       {feedback && (
         <div
@@ -213,114 +212,107 @@ export function OfficerDashboardView({
         </div>
       )}
 
-      {/* =====================================================================
-          1. COMPACT PRIORITY SUMMARY STRIP (3 CORE BOXES)
-      ====================================================================== */}
-      <section>
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-          <Link
-            href="/officer/verifications"
-            className="px-4 py-3.5 rounded-2xl bg-amber-50/70 hover:bg-amber-50 border border-amber-200/80 flex items-center justify-between gap-3 shadow-2xs transition-colors group"
-          >
-            <div className="min-w-0">
-              <span className="text-[11px] font-semibold text-amber-800 block">
-                Pending Verification
-              </span>
-              <span className="text-[11px] text-amber-700/80 block mt-0.5 truncate">
-                {metrics.pendingVerifications === 0
-                  ? "Queue clear"
-                  : "Awaiting credential review"}
-              </span>
-            </div>
-            <span className="text-2xl font-bold font-serif text-amber-900 tabular-nums shrink-0 group-hover:translate-x-0.5 transition-transform">
-              {metrics.pendingVerifications}
+      {/* 1. EDITORIAL PRIORITY SUMMARY LEDGER */}
+      <section className="alma-enter bg-white rounded-2xl border border-[#E6DDD0] shadow-[0_1px_2px_rgba(34,20,43,0.03)] grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-[#E6DDD0] overflow-hidden">
+        <Link
+          href="/officer/verifications"
+          className="p-5 sm:p-6 hover:bg-[#FAF6F0]/70 transition-colors flex items-baseline justify-between gap-4"
+        >
+          <div className="min-w-0">
+            <span className="text-xs font-medium text-muted block">
+              Pending Verification
             </span>
-          </Link>
+            <span className="text-xs text-body block mt-1 truncate">
+              {metrics.pendingVerifications === 0
+                ? "Queue clear"
+                : "Awaiting credential review"}
+            </span>
+          </div>
+          <span className="text-2xl sm:text-3xl font-semibold font-serif text-primary-700 tabular-nums shrink-0">
+            {metrics.pendingVerifications}
+          </span>
+        </Link>
 
-          <Link
-            href="/officer/momentum"
-            className="px-4 py-3.5 rounded-2xl bg-rose-50/70 hover:bg-rose-50 border border-rose-200/80 flex items-center justify-between gap-3 shadow-2xs transition-colors group"
-          >
-            <div className="min-w-0">
-              <span className="text-[11px] font-semibold text-rose-800 block">
-                Stalled Pairs
-              </span>
-              <span className="text-[11px] text-rose-700/80 block mt-0.5 truncate">
-                {metrics.stalledMentorships === 0
-                  ? "All pairings active"
-                  : "14+ days without activity"}
-              </span>
-            </div>
-            <span className="text-2xl font-bold font-serif text-rose-900 tabular-nums shrink-0 group-hover:translate-x-0.5 transition-transform">
-              {metrics.stalledMentorships}
+        <Link
+          href="/officer/momentum"
+          className="p-5 sm:p-6 hover:bg-rose-50/40 transition-colors flex items-baseline justify-between gap-4"
+        >
+          <div className="min-w-0">
+            <span className="text-xs font-medium text-muted block">
+              Stalled Pairs
             </span>
-          </Link>
+            <span className="text-xs text-body block mt-1 truncate">
+              {metrics.stalledMentorships === 0
+                ? "All pairings active"
+                : "14+ days without activity"}
+            </span>
+          </div>
+          <span
+            className={`text-2xl sm:text-3xl font-semibold font-serif tabular-nums shrink-0 ${
+              metrics.stalledMentorships > 0 ? "text-rose-700" : "text-deep"
+            }`}
+          >
+            {metrics.stalledMentorships}
+          </span>
+        </Link>
 
-          <Link
-            href="/officer/capacity"
-            className="px-4 py-3.5 rounded-2xl bg-white hover:bg-stone-50 border border-stone-200/90 flex items-center justify-between gap-3 shadow-2xs transition-colors group"
-          >
-            <div className="min-w-0">
-              <span className="text-[11px] font-semibold text-stone-700 block">
-                Mentor Saturation
-              </span>
-              <span className="text-[11px] text-stone-500 block mt-0.5 truncate">
-                {metrics.totalMentors} mentors tracked
-              </span>
-            </div>
-            <span className="text-2xl font-bold font-serif text-stone-900 tabular-nums shrink-0 group-hover:translate-x-0.5 transition-transform">
-              {metrics.mentorSaturationRate}%
+        <Link
+          href="/officer/capacity"
+          className="p-5 sm:p-6 hover:bg-[#FAF6F0]/70 transition-colors flex items-baseline justify-between gap-4"
+        >
+          <div className="min-w-0">
+            <span className="text-xs font-medium text-muted block">
+              Mentor Saturation
             </span>
-          </Link>
-        </div>
+            <span className="text-xs text-body block mt-1 truncate">
+              {metrics.totalMentors} mentors tracked
+            </span>
+          </div>
+          <span className="text-2xl sm:text-3xl font-semibold font-serif text-deep tabular-nums shrink-0">
+            {metrics.mentorSaturationRate}%
+          </span>
+        </Link>
       </section>
 
       {/* =====================================================================
           2. PRIORITY ACTION QUEUES (IMMEDIATE OFFICER INTERVENTION)
       ====================================================================== */}
-      <section className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+      <section className="alma-enter grid grid-cols-1 lg:grid-cols-2 gap-5" style={{ "--stagger": "70ms" } as React.CSSProperties}>
         {/* Left Action Box: Priority Pending Verifications */}
-        <div className="bg-white rounded-2xl border border-stone-200/90 p-4 sm:p-5 shadow-2xs space-y-3.5">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <span className="w-8 h-8 rounded-xl bg-amber-50 text-amber-800 border border-amber-200 flex items-center justify-center shrink-0">
-                <ShieldCheck className="w-4 h-4 text-amber-700" />
-              </span>
-              <div className="min-w-0">
-                <h2 className="text-sm font-bold text-stone-900 truncate">
-                  Pending Verifications
-                </h2>
-                <p className="text-[11px] text-stone-500 truncate">
-                  {verificationsList.length} awaiting approval
-                </p>
-              </div>
+        <div className="bg-white rounded-2xl border border-[#E6DDD0] p-4 sm:p-5 shadow-[0_1px_2px_rgba(34,20,43,0.04)] space-y-3.5">
+          <div className="flex items-baseline justify-between gap-2 pb-2 border-b border-[#EFE7DA]">
+            <div className="min-w-0">
+              <h2 className="text-lg font-semibold font-serif text-deep truncate">
+                Pending Verifications
+              </h2>
+              <p className="text-xs text-muted truncate tabular-nums">
+                {verificationsList.length} awaiting approval
+              </p>
             </div>
             <Link
               href="/officer/verifications"
-              className="text-xs font-semibold text-primary-600 hover:underline flex items-center gap-1 shrink-0"
+              className="text-xs font-medium text-primary-700 hover:text-deep shrink-0"
             >
-              <span>View all</span>
-              <ArrowRight className="w-3.5 h-3.5" />
+              View all &rarr;
             </Link>
           </div>
 
           {verificationsList.length === 0 ? (
-            <div className="px-4 py-3.5 rounded-xl border border-stone-200/70 bg-stone-50/70 flex items-center gap-2.5 text-xs text-stone-600">
-              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-              <span>All alumni credential verifications are reviewed.</span>
-            </div>
+            <p className="text-xs text-body py-2">
+              All alumni credential verifications are reviewed.
+            </p>
           ) : (
             <div className="space-y-2.5">
               {verificationsList.slice(0, 3).map((v) => (
                 <div
                   key={v.id}
-                  className="p-3 rounded-xl border border-stone-200/70 bg-stone-50/70 hover:bg-stone-50 transition-colors flex items-center justify-between gap-3"
+                  className="p-3 rounded-xl border border-[#E6DDD0] bg-[#FAF6F0]/75 hover:bg-[#FAF4EC] transition-colors flex items-center justify-between gap-3"
                 >
                   <div className="min-w-0 space-y-0.5">
-                    <p className="text-xs font-bold text-stone-900 truncate">{v.alumnusName}</p>
-                    <p className="text-[11px] text-stone-600 truncate">
+                    <p className="text-xs font-semibold text-deep truncate">{v.alumnusName}</p>
+                    <p className="text-[11px] text-body truncate">
                       {v.degree} &bull; Class of {v.graduationYear} &bull;{" "}
-                      <span className="font-mono text-stone-500">{v.institutionalIdentifier}</span>
+                      <span className="font-mono text-muted">{v.institutionalIdentifier}</span>
                     </p>
                   </div>
 
@@ -329,18 +321,16 @@ export function OfficerDashboardView({
                       type="button"
                       onClick={() => handleQuickApprove(v)}
                       disabled={actingVerifId === v.id}
-                      className="px-2.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shadow-2xs transition-all flex items-center gap-1 disabled:opacity-50 cursor-pointer"
+                      className="px-3 py-1.5 rounded-xl bg-primary-600 hover:bg-primary-700 text-white text-xs font-medium transition-colors flex items-center gap-1 disabled:opacity-50 cursor-pointer"
                     >
-                      {actingVerifId === v.id ? (
+                      {actingVerifId === v.id && (
                         <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      ) : (
-                        <CheckCircle2 className="w-3.5 h-3.5" />
                       )}
                       <span>Approve</span>
                     </button>
                     <Link
                       href="/officer/verifications"
-                      className="px-2.5 py-1.5 rounded-xl bg-white border border-stone-200 text-xs font-medium text-stone-700 hover:bg-stone-100 transition-colors"
+                      className="px-2.5 py-1.5 rounded-xl bg-white border border-[#E6DDD0] text-xs font-medium text-deep hover:bg-[#FAF4EC] transition-colors"
                     >
                       Inspect
                     </Link>
@@ -352,35 +342,28 @@ export function OfficerDashboardView({
         </div>
 
         {/* Right Action Box: Stalled Mentorships Requiring Nudge */}
-        <div className="bg-white rounded-2xl border border-stone-200/90 p-4 sm:p-5 shadow-2xs space-y-3.5">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <span className="w-8 h-8 rounded-xl bg-rose-50 text-rose-800 border border-rose-200 flex items-center justify-center shrink-0">
-                <Activity className="w-4 h-4 text-rose-600" />
-              </span>
-              <div className="min-w-0">
-                <h2 className="text-sm font-bold text-stone-900 truncate">
-                  Stalled Mentorships
-                </h2>
-                <p className="text-[11px] text-stone-500 truncate">
-                  {stalledPairings.length} inactive 14+ days
-                </p>
-              </div>
+        <div className="bg-white rounded-2xl border border-[#E6DDD0] p-4 sm:p-5 shadow-[0_1px_2px_rgba(34,20,43,0.04)] space-y-3.5">
+          <div className="flex items-baseline justify-between gap-2 pb-2 border-b border-[#EFE7DA]">
+            <div className="min-w-0">
+              <h2 className="text-lg font-semibold font-serif text-deep truncate">
+                Stalled Mentorships
+              </h2>
+              <p className="text-xs text-muted truncate tabular-nums">
+                {stalledPairings.length} inactive 14+ days
+              </p>
             </div>
             <Link
               href="/officer/momentum"
-              className="text-xs font-semibold text-primary-600 hover:underline flex items-center gap-1 shrink-0"
+              className="text-xs font-medium text-primary-700 hover:text-deep shrink-0"
             >
-              <span>View all</span>
-              <ArrowRight className="w-3.5 h-3.5" />
+              View all &rarr;
             </Link>
           </div>
 
           {stalledPairings.length === 0 ? (
-            <div className="px-4 py-3.5 rounded-xl border border-stone-200/70 bg-stone-50/70 flex items-center gap-2.5 text-xs text-stone-600">
-              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-              <span>Zero stalled relationships; all pairings show recent activity.</span>
-            </div>
+            <p className="text-xs text-body py-2">
+              Zero stalled relationships; all pairings show recent activity.
+            </p>
           ) : (
             <div className="space-y-2.5">
               {stalledPairings.slice(0, 3).map((p) => {
@@ -458,14 +441,14 @@ export function OfficerDashboardView({
       ====================================================================== */}
       <section className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         {/* Diagrammatic Report 1: Relationship Momentum Health */}
-        <div className="bg-white rounded-2xl border border-stone-200/90 p-4 sm:p-5 shadow-2xs flex flex-col justify-between gap-3">
+        <div className="bg-white rounded-2xl border border-[#E6DDD0] p-4 sm:p-5 shadow-[0_1px_2px_rgba(34,20,43,0.04)] flex flex-col justify-between gap-3">
           <div className="flex items-center justify-between gap-2">
             <div>
-              <h2 className="text-sm font-bold text-stone-900 flex items-center gap-2">
-                <Activity className="w-4 h-4 text-emerald-600" />
+              <h2 className="text-base font-semibold font-serif text-deep flex items-center gap-2">
+                <Activity className="w-4 h-4 text-primary-600" />
                 <span>Relationship Health Momentum</span>
               </h2>
-              <p className="text-[11px] text-stone-500 mt-0.5">
+              <p className="text-[11px] text-muted mt-0.5">
                 Healthy &lt;8d, At-Risk 8–13d, Stalled 14+d
               </p>
             </div>
@@ -487,9 +470,9 @@ export function OfficerDashboardView({
                       if (active && payload && payload.length) {
                         const d = payload[0].payload;
                         return (
-                          <div className="bg-white px-3 py-2 rounded-xl border border-stone-200 shadow-md text-xs">
-                            <p className="font-semibold text-stone-900">{d.name}</p>
-                            <p className="font-mono text-stone-600">{d.count} pairings</p>
+                          <div className="bg-white px-3 py-2 rounded-xl border border-[#E6DDD0] shadow-md text-xs">
+                            <p className="font-semibold text-deep">{d.name}</p>
+                            <p className="font-mono text-body tabular-nums">{d.count} pairings</p>
                           </div>
                         );
                       }
@@ -514,10 +497,10 @@ export function OfficerDashboardView({
               </ResponsiveContainer>
 
               <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
-                <span className="text-xl font-bold font-serif text-stone-900 leading-none tabular-nums">
+                <span className="text-xl font-bold font-serif text-deep leading-none tabular-nums">
                   {totalMomentumPairs}
                 </span>
-                <span className="text-[10px] font-semibold text-stone-400 mt-0.5">
+                <span className="text-[10px] font-semibold text-muted mt-0.5">
                   Pairs
                 </span>
               </div>
@@ -527,16 +510,16 @@ export function OfficerDashboardView({
               {momentumDistribution.map((item) => (
                 <div
                   key={item.name}
-                  className="px-3 py-2 rounded-xl bg-stone-50/90 border border-stone-200/60 flex items-center justify-between text-xs"
+                  className="px-3 py-2 rounded-xl bg-[#FAF6F0] border border-[#E6DDD0] flex items-center justify-between text-xs"
                 >
-                  <span className="flex items-center gap-2 text-stone-700 font-medium truncate">
+                  <span className="flex items-center gap-2 text-body font-medium truncate">
                     <span
                       className="w-2.5 h-2.5 rounded-full shrink-0"
                       style={{ backgroundColor: item.fill }}
                     />
                     <span className="truncate">{item.name}</span>
                   </span>
-                  <span className="font-bold text-stone-900 tabular-nums shrink-0">
+                  <span className="font-semibold text-deep tabular-nums shrink-0">
                     {item.count}
                   </span>
                 </div>
@@ -546,14 +529,14 @@ export function OfficerDashboardView({
         </div>
 
         {/* Diagrammatic Report 2: Mentor Saturation & Capacity Load */}
-        <div className="bg-white rounded-2xl border border-stone-200/90 p-4 sm:p-5 shadow-2xs flex flex-col justify-between gap-3">
+        <div className="bg-white rounded-2xl border border-[#E6DDD0] p-4 sm:p-5 shadow-[0_1px_2px_rgba(34,20,43,0.04)] flex flex-col justify-between gap-3">
           <div className="flex items-center justify-between gap-2">
             <div>
-              <h2 className="text-sm font-bold text-stone-900 flex items-center gap-2">
+              <h2 className="text-base font-semibold font-serif text-deep flex items-center gap-2">
                 <Users className="w-4 h-4 text-primary-600" />
                 <span>Mentor Capacity Distribution</span>
               </h2>
-              <p className="text-[11px] text-stone-500 mt-0.5">
+              <p className="text-[11px] text-muted mt-0.5">
                 Active workload across {metrics.totalMentors} mentors
               </p>
             </div>

@@ -492,6 +492,8 @@ export async function fetchScoredMentorsAction({
         mentorId: userIdStr,
         name: u.name || "Alumni Mentor",
         institutionId: (u as { institutionId?: string }).institutionId || "INST-001",
+        isVerified: true,
+        verificationStatus: "verified",
         avatarUrl: (standalone?.avatarUrl as string) || (embedded.avatarUrl as string | undefined),
         headline: (standalone?.headline as string) || (embedded.headline as string) || "",
         bio: (standalone?.bio as string) || (embedded.bio as string) || "",
@@ -522,6 +524,8 @@ export async function fetchScoredMentorsAction({
         {
           mentorId: "seed-mentor-1",
           name: "Priya Nair",
+          isVerified: true,
+          verificationStatus: "verified",
           avatarUrl: undefined,
           headline: "Staff Distributed Systems Engineer @ Stripe | Ex-Google",
           company: "Stripe",
@@ -536,6 +540,8 @@ export async function fetchScoredMentorsAction({
         {
           mentorId: "seed-mentor-2",
           name: "Vikram Malhotra",
+          isVerified: true,
+          verificationStatus: "verified",
           avatarUrl: undefined,
           headline: "Senior Cloud Architect @ AWS | Kubernetes & Scalability",
           company: "Amazon Web Services",
@@ -550,6 +556,8 @@ export async function fetchScoredMentorsAction({
         {
           mentorId: "seed-mentor-3",
           name: "Ananya Roy",
+          isVerified: true,
+          verificationStatus: "verified",
           avatarUrl: undefined,
           headline: "Principal Engineer @ Uber | Microservices & Reliability",
           company: "Uber",
@@ -564,6 +572,8 @@ export async function fetchScoredMentorsAction({
         {
           mentorId: "seed-mentor-4",
           name: "Rohan Varma",
+          isVerified: true,
+          verificationStatus: "verified",
           avatarUrl: undefined,
           headline: "Engineering Lead @ Databricks | Large-Scale Analytics",
           company: "Databricks",
@@ -578,6 +588,8 @@ export async function fetchScoredMentorsAction({
         {
           mentorId: "seed-mentor-5",
           name: "Dr. Aris Thorne",
+          isVerified: true,
+          verificationStatus: "verified",
           avatarUrl: undefined,
           headline: "AI Research Scientist @ DeepMind | LLMs & PyTorch",
           company: "Google DeepMind",
@@ -593,6 +605,8 @@ export async function fetchScoredMentorsAction({
         {
           mentorId: "seed-mentor-6",
           name: "Sarah Chen",
+          isVerified: true,
+          verificationStatus: "verified",
           avatarUrl: undefined,
           headline: "Group Product Manager @ Figma | Product Strategy & Growth",
           company: "Figma",
@@ -608,6 +622,8 @@ export async function fetchScoredMentorsAction({
         {
           mentorId: "seed-mentor-7",
           name: "Marcus Rivera",
+          isVerified: true,
+          verificationStatus: "verified",
           avatarUrl: undefined,
           headline: "Staff Product Designer @ Airbnb | Design Systems & UX",
           company: "Airbnb",
@@ -623,6 +639,8 @@ export async function fetchScoredMentorsAction({
         {
           mentorId: "seed-mentor-8",
           name: "Maya Patel",
+          isVerified: true,
+          verificationStatus: "verified",
           avatarUrl: undefined,
           headline: "Lead Security Architect @ CrowdStrike | Cloud & InfoSec",
           company: "CrowdStrike",
@@ -638,6 +656,8 @@ export async function fetchScoredMentorsAction({
         {
           mentorId: "seed-mentor-9",
           name: "Kabir Mehta",
+          isVerified: true,
+          verificationStatus: "verified",
           avatarUrl: undefined,
           headline: "Principal Data Scientist @ Netflix | Recommendation Systems",
           company: "Netflix",
@@ -979,9 +999,12 @@ export async function acceptMentorshipRequest(requestId: string): Promise<{
 
       // Trigger path revalidations
       revalidatePath("/mentor");
+      revalidatePath("/mentor/dashboard");
       revalidatePath("/mentor/requests");
       revalidatePath("/mentor/mentees");
       revalidatePath("/mentor/profile");
+      revalidatePath("/student/dashboard");
+      revalidatePath("/student/mentorship");
       revalidatePath("/dashboard");
 
       return {
@@ -1044,7 +1067,10 @@ export async function declineMentorshipRequest(requestId: string): Promise<{
     }
 
     revalidatePath("/mentor");
+    revalidatePath("/mentor/dashboard");
     revalidatePath("/mentor/requests");
+    revalidatePath("/student/dashboard");
+    revalidatePath("/student/mentorship");
 
     return {
       success: true,

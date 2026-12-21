@@ -7,9 +7,9 @@
 | Product | Verified Alumni Mentorship Matching and Engagement Platform |
 | Project ID | P11 |
 | Document | Software Requirements Specification (SRS) |
-| Version | 1.0 |
-| Status | Foundation Draft |
-| Primary Source | P11 Product Requirements Document (PRD) v1.0 |
+| Version | 1.1 |
+| Status | Implemented SRS Baseline (`ayush` branch, `0ce264f`) |
+| Primary Source | `docs/PRD.md` |
 | Reference Standard | EduRev Common Engineering Standard (CES) |
 
 ---
@@ -31,7 +31,8 @@
 | 11 | [M7 — Goals, Actions, and Feedback](#11-m7--goals-actions-and-feedback) | Specifies progress and feedback behaviour. |
 | 12 | [M8 — Engagement Monitoring](#12-m8--engagement-monitoring) | Specifies engagement assessment and nudging behaviour. |
 | 13 | [M9 — Messaging](#13-m9--messaging) | Specifies supporting/deferrable relationship-scoped communication. |
-| 14 | [M10 — Programme Analytics](#14-m10--programme-analytics) | Specifies programme reporting and analytics behaviour. |
+| 14 | [M10 — Programme Analytics](#14-m10--programme-analytics) | Specifies programme reporting, audit trails, and officer oversight. |
+| 14A | [M11–M13 — Governance, Job Board & Admin Ops](#14a-m11m13--governance-job-board--system-administration) | Specifies 7-day termination appeals, grievances, job referrals, and admin 2FA/observability. |
 | 15 | [Cross-Cutting System Requirements](#15-cross-cutting-system-requirements) | Specifies requirements shared across multiple modules. |
 | 16 | [Security and Privacy Requirements](#16-security-and-privacy-requirements) | Specifies security, authorization, privacy, and audit requirements. |
 | 17 | [Non-Functional Requirements](#17-non-functional-requirements) | Specifies measurable quality attributes required by CES and P11. |
@@ -257,37 +258,34 @@ capabilities.
 
 ---
 
-## 3.3 Alumni Relations Officer
+## 3.3 Alumni Relations Officer (`/officer/*`)
 
-The system shall provide the Alumni Relations Officer with access to:
+The system shall provide Alumni Relations Officers with tenant-scoped access inside `/officer/*` (enforced by `getOfficerContext()` + `OfficerForcePasswordGate`) to:
 
-- verification workflows;
-- verification outcomes/history;
-- engagement monitoring;
-- mentor-effectiveness information;
-- programme reporting.
-
----
-
-## 3.4 Placement Officer
-
-The system shall provide read-only access to information required to
-relate:
-
-- mentoring participation; and
-- available placement outcomes.
+- alumni verification workflows (`institutional_id_proof`, `additional_document`, & `live_face_capture` review) with mandatory reasons;
+- mentor pause/resume controls & capacity oversight;
+- engagement monitoring (`14+` day stalled mentorship detection & on-demand nudges);
+- institutional governance (`/officer/governance`: formal `Grievance` triage, `OfficerBroadcast` pop-ups, & 7-day account terminations);
+- Officer-to-Admin support ticketing (`/officer/support`) & programme reporting.
 
 ---
 
-## 3.5 Administrator
+## 3.4 Placement Officer (`/officer/*`)
 
-The system shall provide authorized administrators with access to
-programme configuration for:
+The system shall provide Placement Officers with institutional visibility within `/officer/*` for mentoring participation, analytics, and programme outcomes without exposing mentor private contact details.
 
-- matching behaviour/weights;
-- request throttling;
-- request expiry;
-- engagement settings.
+---
+
+## 3.5 System Administrator (`/admin/*`)
+
+The system shall provide strictly isolated `/admin/*` access (`isAdminRole` + mandatory 2FA via `/api/v1/auth/admin-verify-2fa`) to:
+
+- institutional officer provisioning, suspension, and password resets (`/admin/officers`);
+- live 7-service health diagnostics (`/admin/health`, `GET /api/admin/health`);
+- 30-day `SystemLog` auditing and Grafana Cloud Loki testing (`/admin/logs`);
+- API latency percentiles (`api_latency_metrics`) & `loadtest.mjs` benchmarks (`/admin/security`);
+- Officer-Admin support threads (`private-support-*`), maintenance banners, and cloud budgets (`/admin/support`).
+*(Administrators cannot access `/student/*`, `/mentor/*`, or `/officer/*` portals.)*
 
 ---
 
@@ -559,8 +557,7 @@ available recommendation.
 
 ### FR-M4-09 --- Configurable Matching Behaviour
 
-The system shall support administrator-controlled matching behaviour and
-matching weights.
+The matching engine evaluates 9 weighted factors configured via `DEFAULT_ENGINE_CONFIG` in `src/lib/recommendation/types.ts` (`semantic: 0.45`, `skillCoverage: 0.20`, `careerRelevance: 0.10`, `interestAlignment: 0.05`, `mentoringCapability: 0.05`, `seniority: 0.05`, `availability: 0.05`, `reliability: 0.025`, `rating: 0.025`), paired with FastAPI `BAAI/bge-small-en-v1.5` semantic similarity and a local fallback scorer. *(Dynamic runtime weight-mutation REST endpoints remain deferred.)*
 
 ### FR-M4-10 --- Explanation Consistency
 
@@ -643,12 +640,11 @@ mentor's request-review workflow without requiring unnecessary actions.
 
 ---
 
-## 9.4 Expiry
+## 9.4 Expiry *(Deferred Automated Sweep)*
 
 ### FR-M5-12 --- Automatic Expiry
 
-The system shall automatically expire unanswered requests according to
-the configured expiry policy.
+The baseline specification defines automatic expiry of unanswered requests according to configured policy; **implementation note:** automated background request expiry via BullMQ/cron is currently deferred (`MentorshipRequest.status` actively implements `"pending" | "accepted" | "declined"`).
 
 ### FR-M5-13 --- Expiry Eligibility
 
@@ -718,16 +714,13 @@ Participants shall be able to confirm a proposed session.
 A session shall only be created for an authorized active mentorship
 relationship.
 
-### FR-M6-04 --- Calendar Integration
+### FR-M6-04 --- Calendar Integration *(Deferred)*
 
-Where calendar integration is enabled, the system shall create or
-synchronize the mentoring session with the selected supported calendar
-service according to the integration's supported behaviour.
+External Google Calendar and Microsoft Outlook OAuth synchronization is deferred in the current release (`Section 18.3`).
 
 ### FR-M6-05 --- Scheduling Failure
 
-If required calendar synchronization fails, the system shall not
-represent the session as successfully synchronized.
+If slot reservation or validation fails (e.g., unapproved video host on `POST /api/sessions` outside `ALLOWED_MEETING_HOSTS`), the system shall reject the booking cleanly and roll back any partial slot locks without creating a session.
 
 ---
 
@@ -748,7 +741,7 @@ mentoring session.
 
 ### FR-M6-08 --- Dynamic Session Duration
 
-Mentors shall be able to configure dynamic session durations (from 15 to 240+ minutes, or custom minutes), and the exact duration along with starting time shall be rendered visibly in student and mentor dashboards.
+Mentors shall be able to configure session durations (`15` to `240` minutes in both `Session` and `MentorSession`, in 5-minute increments for validated slot bookings), and start time plus duration shall render visibly in student and mentor dashboards.
 
 ### FR-M6-09 --- Group / Cohort Scheduling
 
@@ -847,9 +840,9 @@ mentorship experience.
 ### FR-M7-11 --- Satisfaction Data
 
 The system shall retain information required to calculate student and
-mentor satisfaction metrics.
+mentor satisfaction metrics (`Feedback`, enforcing the 24-hour post-session rating window via `submitSessionRatingAction`).
 
-### FR-M7-11 --- Effectiveness Data
+### FR-M7-14 --- Effectiveness Data
 
 The system shall retain information required to support
 mentor-effectiveness reporting.
@@ -886,8 +879,7 @@ the system shall issue the corresponding follow-up nudge.
 
 ### FR-M8-05 --- Weekly Engagement Assessment
 
-The system shall run the engagement-decay assessment on a weekly
-schedule rather than depending on a user visiting the application.
+The live system detects `14+` day inactive mentorships across officer layouts/dashboards and issues persisted, cooldown-guarded nudges on demand via `EngagementSnapshot` (`/officer`); unattended background cron assessment remains deferred.
 
 ### FR-M8-06 --- Reassessment
 
@@ -944,7 +936,7 @@ notification mechanism.
 
 ### FR-M9-06 --- Real-Time WebSocket Delivery (Pusher)
 
-The system shall dispatch messages instantaneously over private WebSocket channels (`private-mentorship-${mentorshipId}`) authorized strictly for active participants.
+The system shall dispatch messages instantaneously over private WebSocket channels (`private-chat-${mentorshipId}`) authorized strictly for active bilateral participants via `POST /api/pusher/auth`.
 
 ### FR-M9-07 --- Rich File & Media Attachments (Cloudinary CDN)
 
@@ -960,11 +952,11 @@ A sender shall be allowed to delete their sent message. Deletions shall be soft 
 
 ### FR-M9-10 --- Mentor Broadcast Announcements
 
-Mentors shall be able to broadcast text announcements simultaneously to all students with whom they share an active mentorship.
+Mentors shall be able to broadcast announcements simultaneously to active mentees (`Broadcast` collection, delivered on `mentor-broadcast-${mentorId}`).
 
 ### FR-M9-11 --- Interactive Community Polls & Ballot Integrity
 
-Mentors shall be able to publish single-choice or multi-choice polls with optional closing deadlines. Each mentee shall be restricted to a single ballot via unique compound database index (`broadcastId`, `studentId`), with real-time vote count synchronization.
+Mentors shall be able to publish single-choice or multi-choice polls inside `Broadcast.poll` and close polls manually (`poll.isClosed`). Each mentee ballot in `Broadcast.poll.votes[]` is updated atomically via MongoDB `$pull`/`$push` operations scoped to `studentId`, with real-time vote tally synchronization.
 
 ---
 
@@ -1067,7 +1059,27 @@ placement-related analytics.
 
 ### FR-M10-16 --- Mandatory Officer Justification Audit Trail
 
-Every privileged administrative action—including alumni degree verification approval, rejection, and capacity overrides—shall mandate a non-empty textual justification reason. The system shall permanently persist these events into an append-only `AuditLog` collection containing the officer ID, action type, target entity, timestamp, and justification reason.
+Every privileged administrative action—including alumni credential verification approval/rejection, mentor pauses, 7-day account terminations, and mentorship terminations—shall mandate a non-empty justification reason persisted into the append-only `AuditEntry` / `AuditLog` (`audit_entries`) collection (`institutionId`, `actorId`, `actorRole`, `action`, `resource`, `resourceId`, `details`, `timestamp`).
+
+---
+
+# 14A. M11–M13 — Governance, Job Board & System Administration
+
+### FR-M11-01 --- 7-Day Account Termination Notice & `/account-notice` Appeals
+
+Officers may schedule account terminations (`terminationStatus: "pending_termination"`, `terminationScheduledFor = +7 days`). Affected users are gated at `/account-notice` to review the termination reason and submit a `Grievance` appeal (`termination_appeal`) before `purgeExpiredUserAccount()` permanently cleans up expired records on login or governance directory access.
+
+### FR-M11-02 --- Formal Grievances & Institution-Wide Officer Broadcasts
+
+Students and mentors may file formal `Grievance` tickets (`src/actions/governance.ts`); officers update ticket statuses (`open`, `under_review`, `resolved`, `dismissed`) and reply in-thread. Officers publish targeted `OfficerBroadcast` pop-ups (`alumni`, `mentees`, `both`) tracked by `acknowledgedBy[]`.
+
+### FR-M12-01 --- Verified Alumni Job Board & Referral Pipeline
+
+Verified alumni mentors post opportunities on `/mentor/jobs` (`JobPost` with `expiresAt` MongoDB TTL); same-institution students view postings on `/student/jobs` and submit single-per-job `JobReferralRequest` applications (unique `{ jobPostId, studentId }`) without exposing private mentor emails unless/until referral workflows apply.
+
+### FR-M13-01 --- Admin Portal, Mandatory 2FA & Operational Telemetry
+
+System Administrators authenticate at `/login` via mandatory 2FA (`/api/v1/auth/admin-verify-2fa`, `otplib` TOTP or Resend Email OTP) into `/admin/*` to provision/suspend officers (`AdminOfficerItem`), monitor live service health (`GET /api/admin/health`), export `SystemLog` entries (`30d` TTL + Grafana Cloud Loki), track `ApiLatencyMetric` (`7d` TTL) and `LoadTestRun` benchmarks (`/admin/security`), and resolve Officer-Admin `SupportTicket` threads (`private-support-*`).
 
 ### FR-M10-17 --- Bilateral Mentorship Termination & Disconnection
 
@@ -1189,8 +1201,7 @@ arrangements.
 
 ### SEC-07 --- Administrative MFA
 
-Administrative roles shall be protected by multi-factor authentication
-as required by the CES.
+System Administrators shall be gated by mandatory 2FA (`issueAdmin2faChallengeResponse` + `/api/v1/auth/admin-verify-2fa`, supporting `otplib` TOTP authenticator codes and Resend Email OTP fallback) plus `twoFactor` / `/api/v1/auth/verify-totp`. Passwordless `login-otp` is explicitly blocked for Administrator accounts.
 
 ---
 
@@ -1319,12 +1330,11 @@ The CES explicitly requires immutable audit logs for privileged actions.
 
 ### SEC-18
 
-Dependency vulnerability scanning shall be performed as part of CI.
+Dependency security auditing is performed via local package checks; automated GitHub Actions CI workflows (`.github/workflows/ci.yml`) are not currently configured in this branch.
 
 ### SEC-19
 
-The delivered system shall have no unresolved High or Critical
-dependency vulnerabilities at handover.
+Known high/critical runtime vulnerabilities should be remediated before production release.
 
 ---
 
@@ -1332,8 +1342,7 @@ dependency vulnerabilities at handover.
 
 ### SEC-20
 
-The system's security controls and verification activities shall address
-the applicable OWASP Top 10 risks.
+Security controls address OWASP Top 10 risks via `src/proxy.ts` 4-portal isolation, `requireAuthenticatedDbUser()`, Zod `.strict()` schemas, `timingSafeEqual` CSRF checks, Redis/Mongo rate limits, and server-boundary contact masking.
 
 ---
 
@@ -1341,19 +1350,7 @@ the applicable OWASP Top 10 risks.
 
 ### SEC-21
 
-Uploaded verification documents shall be validated server-side using the
-declared MIME type, detected file signature (magic bytes), and configured
-size limits.
-
-### SEC-22
-
-Uploaded verification documents shall be scanned for malware before they
-are made available for administrative review or other permitted access.
-
-### SEC-23
-
-Verification document binaries shall be stored outside the application
-web root and accessed only through authorized, short-lived signed URLs.
+Uploaded verification documents (`institutional_id_proof`, `additional_document`, `live_face_capture`, max `5 MB`, allowed MIME `application/pdf`, `image/jpeg`, `image/png`, `image/webp`) and chat attachments (max `10 MB`) are validated server-side before Cloudinary upload (`src/lib/cloudinary.ts`). *(Standalone antivirus malware scanning and short-lived pre-signed S3 URLs from the CES baseline are not deployed; Cloudinary HTTPS URLs and authenticated `/api/v1/chat/download` proxy routes serve downloads.)*
 
 ### PRV-07
 
@@ -1541,76 +1538,33 @@ successful verification.
 
 ---
 
-## 18.2 University SSO
+## 18.2 University SSO *(Deferred)*
 
-### EXT-04
-
-The system shall support the university's approved sign-in mechanism.
-
-### EXT-05
-
-A successful sign-in shall establish the user's system identity and
-assigned role.
-
-### EXT-06
-
-An unsuccessful authentication attempt shall not create an authenticated
-application session.
+Standard login uses Email/Password (`bcryptjs`) + Resend Email OTP + mandatory Admin 2FA; university OIDC SSO remains deferred.
 
 ---
 
-## 18.3 Calendar Services
+## 18.3 Calendar Services *(Deferred)*
 
-### EXT-07
-
-Where enabled, the system shall support Google Calendar and Microsoft
-Outlook calendar integration through OAuth authorization.
-
-### EXT-08
-
-A calendar authorization failure shall not grant calendar access.
-
-### EXT-09
-
-A calendar integration failure shall not silently represent an
-unsynchronized calendar operation as successful.
+Google Calendar and Microsoft Outlook OAuth two-way calendar sync remains deferred; session scheduling operates directly inside Alma with dual-layer `Session` / `MentorSessionSlot` storage.
 
 ---
 
 ## 18.4 Video Conferencing
 
-### EXT-10
-
-Where video-conferencing integration is enabled, the system shall be
-able to associate a supported meeting link with the mentoring session.
+Validated booking (`POST /api/sessions`) enforces `ALLOWED_MEETING_HOSTS` (`meet.google.com`, `zoom.us`, `meet.jit.si`, `8x8.vc`), while modal/action `Session` creation may auto-generate a `https://meet.alma.edu/session/...` placeholder.
 
 ---
 
-## 18.5 Email and SMS
+## 18.5 Email (Resend) & SMS *(Deferred)*
 
-### EXT-11
-
-The system shall be able to send enabled notifications through approved
-email/SMS channels.
-
-### EXT-12
-
-Notification delivery failure shall not change the underlying business
-state unless explicitly defined by the notification policy.
+Resend handles all verification OTPs, Admin 2FA codes, officer onboarding/suspension notices, referrals, and `SystemAlert` emails (`EmailDispatchLog`, `90d` TTL). SMS notifications remain deferred.
 
 ---
 
-## 18.6 LinkedIn
+## 18.6 LinkedIn *(Deferred)*
 
-### EXT-13
-
-If LinkedIn integration is enabled, it shall be restricted to the
-approved profile-prefill use case.
-
-### EXT-14
-
-LinkedIn shall not be required for core mentor verification, discovery,
-matching, or mentorship operation.
+LinkedIn OAuth profile prefill remains deferred and is not required for verification, discovery, or matching.
 
 ---
 
@@ -1663,8 +1617,8 @@ pending.
 ```text
 Pending
   ├──→ Accepted
-  ├──→ Declined
-  └──→ Expired
+  └──→ Declined
+  (Note: background auto-expiry to "Expired" is deferred in the active Mongoose schema)
 ```
 
 ### ST-03
@@ -1673,58 +1627,39 @@ Only a pending request may be accepted or declined.
 
 ### ST-04
 
-Only a pending unanswered request may expire.
-
-### ST-05
-
-An accepted, declined, or expired request shall not transition back to
-pending through ordinary user action.
-
-### ST-06
-
-An expired request shall never create an active mentorship.
+An accepted or declined request shall not transition back to pending through ordinary user action or create duplicate mentorships.
 
 ---
 
 ## 19.3 Mentorship
 
-The system shall distinguish an active mentorship relationship from a
-non-active or ended relationship condition.
-
-The mentorship lifecycle shall support:
+The mentorship lifecycle supports:
 
 ```text
 Active
-   ↓
-Ended
+  ├──→ Completed
+  └──→ Terminated
 ```
 
 ### ST-07
 
-Only a valid accepted request may create an active mentorship.
+Only an accepted request under `activeMentees < maxMentees` may create an active mentorship.
 
 ### ST-08
 
-An active mentorship shall be the parent context for its valid sessions,
-goals, actions, feedback, messages, and engagement records.
+An active mentorship shall be the parent context for valid sessions, goals, actions, feedback, messages, and engagement records.
 
 ### ST-08A
 
-Only an active mentorship may transition to ended. Ending the relationship
-shall release its active capacity allocation while preserving historical
-records according to the retention policy.
+Ending/terminating an active mentorship transitions it to `completed` or `terminated` and atomically reconciles mentor capacity while preserving audit records.
 
 ---
 
 ## 19.4 Session
 
-The system shall distinguish at least:
+`Session` and `MentorSession` distinguish:
 
 ```text
-Proposed
-   ├──→ Scheduled
-   └──→ Cancelled
-
 Scheduled
    ├──→ Completed
    └──→ Cancelled
@@ -1732,34 +1667,21 @@ Scheduled
 
 ### ST-09
 
-A session cannot be marked scheduled unless it is in the proposed state.
-A proposed session may be cancelled, while a scheduled session may be
-marked completed or cancelled. Completed and cancelled sessions cannot be
-reopened.
+Scheduled sessions may transition to `completed` or `cancelled`. Completed and cancelled sessions cannot be reopened, and cancelling a `MentorSession` frees its 5-minute `MentorSessionSlot` buckets.
 
 ---
 
 ## 19.5 Engagement
 
-The system shall represent an engagement condition sufficient to
-distinguish healthy or active engagement from declining engagement and
-inactivity. The exact state taxonomy remains configurable through the
-open engagement requirements.
+`EngagementSnapshot` distinguishes:
 
-### ST-10
+```text
+Thriving / Healthy ──→ At-Risk ──→ Stalled (14+ days inactive)
+```
 
-A relationship shall be identified as showing declining engagement when
-the configured criteria are met.
+### ST-10 – ST-12
 
-### ST-11
-
-A relationship shall be identified as recovered after qualifying activity
-demonstrates recovery.
-
-### ST-12
-
-A relationship shall be identified as inactive when the configured
-inactivity condition is met.
+Relationships are categorized via `EngagementSnapshot.status` (`thriving`, `healthy`, `at_risk`, `stalled`) with cooldown-tracked nudges (`nudgeIssuedAt`).
 
 ---
 
@@ -1917,8 +1839,8 @@ brief does not define them.
 | --- | --- |
 | Document | Software Requirements Specification |
 | Project | P11 --- Alumni Mentorship and Career Network |
-| Version | 1.0 |
-| Status | Foundation Draft |
-| Product baseline | P11 PRD v1.0 |
+| Version | 1.1 |
+| Status | Implemented SRS Baseline (`ayush` branch, `0ce264f`) |
+| Product baseline | `docs/PRD.md` |
 | Source specification | `docs/P11_Project_Source.md` — P11 source extract |
 | Engineering standard | Common Engineering Standard (CES) |

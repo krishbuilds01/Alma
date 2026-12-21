@@ -65,23 +65,23 @@ export function GovernanceHubView({
       )}
 
       {/* Governance Hub Sub-Tabs */}
-      <div className="flex items-center gap-2 flex-wrap border-b border-stone-200 pb-3">
+      <div className="flex items-center gap-2 flex-wrap border-b border-[#E6DDD0] pb-3">
         <button
           type="button"
           onClick={() => setActiveSubTab("mentors")}
           className={`px-4 py-2 rounded-xl text-xs font-semibold inline-flex items-center gap-2 transition-colors cursor-pointer ${
             activeSubTab === "mentors"
-              ? "bg-primary-600 text-white shadow-2xs"
-              : "bg-white border border-stone-200 text-stone-600 hover:bg-stone-50"
+              ? "bg-deep text-parchment"
+              : "bg-white border border-[#E6DDD0] text-body hover:bg-[#FAF6F0] hover:text-deep"
           }`}
         >
           <Award className="w-3.5 h-3.5" />
           <span>Mentors</span>
           <span
-            className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold ${
+            className={`px-1.5 py-0.5 rounded-md text-[10px] font-bold tabular-nums ${
               activeSubTab === "mentors"
-                ? "bg-white/20 text-white"
-                : "bg-stone-100 text-stone-600"
+                ? "bg-white/20 text-parchment"
+                : "bg-[#FAF4EC] text-deep"
             }`}
           >
             {mentors.length}
@@ -93,17 +93,17 @@ export function GovernanceHubView({
           onClick={() => setActiveSubTab("mentees")}
           className={`px-4 py-2 rounded-xl text-xs font-semibold inline-flex items-center gap-2 transition-colors cursor-pointer ${
             activeSubTab === "mentees"
-              ? "bg-primary-600 text-white shadow-2xs"
-              : "bg-white border border-stone-200 text-stone-600 hover:bg-stone-50"
+              ? "bg-deep text-parchment"
+              : "bg-white border border-[#E6DDD0] text-body hover:bg-[#FAF6F0] hover:text-deep"
           }`}
         >
           <GraduationCap className="w-3.5 h-3.5" />
           <span>Mentees</span>
           <span
-            className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold ${
+            className={`px-1.5 py-0.5 rounded-md text-[10px] font-bold tabular-nums ${
               activeSubTab === "mentees"
-                ? "bg-white/20 text-white"
-                : "bg-stone-100 text-stone-600"
+                ? "bg-white/20 text-parchment"
+                : "bg-[#FAF4EC] text-deep"
             }`}
           >
             {mentees.length}
@@ -115,8 +115,8 @@ export function GovernanceHubView({
           onClick={() => setActiveSubTab("broadcasts")}
           className={`px-4 py-2 rounded-xl text-xs font-semibold inline-flex items-center gap-2 transition-colors cursor-pointer ${
             activeSubTab === "broadcasts"
-              ? "bg-primary-600 text-white shadow-2xs"
-              : "bg-white border border-stone-200 text-stone-600 hover:bg-stone-50"
+              ? "bg-deep text-parchment"
+              : "bg-white border border-[#E6DDD0] text-body hover:bg-[#FAF6F0] hover:text-deep"
           }`}
         >
           <Megaphone className="w-3.5 h-3.5" />
@@ -128,14 +128,14 @@ export function GovernanceHubView({
           onClick={() => setActiveSubTab("grievances")}
           className={`px-4 py-2 rounded-xl text-xs font-semibold inline-flex items-center gap-2 transition-colors cursor-pointer ${
             activeSubTab === "grievances"
-              ? "bg-primary-600 text-white shadow-2xs"
-              : "bg-white border border-stone-200 text-stone-600 hover:bg-stone-50"
+              ? "bg-deep text-parchment"
+              : "bg-white border border-[#E6DDD0] text-body hover:bg-[#FAF6F0] hover:text-deep"
           }`}
         >
           <MessageSquareWarning className="w-3.5 h-3.5" />
           <span>Grievances</span>
           {unresolvedGrievancesCount > 0 && (
-            <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-900">
+            <span className="px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-primary-600 text-white tabular-nums">
               {unresolvedGrievancesCount}
             </span>
           )}

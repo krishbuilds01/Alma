@@ -2,7 +2,6 @@
 
 import React, { useState, useTransition, useEffect } from "react";
 import {
-  Sparkles,
   ShieldCheck,
   Star,
   Users,
@@ -356,11 +355,9 @@ export function MentorProfileEditor({ initialData }: { initialData: MentorProfil
   };
 
   return (
-    <div className="max-w-5xl mx-auto px-4 sm:px-6 py-8 space-y-8">
-      {/* =====================================================================
-          HEADER HERO WITH BANNER & OVERLAPPING AVATAR
-      ====================================================================== */}
-      <section className="bg-white rounded-3xl border border-stone-200/90 overflow-hidden shadow-xs">
+    <div className="max-w-[1440px] mx-auto space-y-6">
+      {/*HEADER HERO WITH BANNER & OVERLAPPING AVATAR*/}
+      <section className="alma-enter bg-white rounded-2xl border border-[#E6DDD0] overflow-hidden shadow-[0_1px_2px_rgba(34,20,43,0.04)]">
         <div className="relative">
           <ImageUpload
             variant="banner"
@@ -383,33 +380,33 @@ export function MentorProfileEditor({ initialData }: { initialData: MentorProfil
               </div>
 
               <div className="pt-2 sm:pt-0">
-                <div className="flex items-center gap-2">
-                  <h1 className="text-2xl font-bold text-stone-900 tracking-tight">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h1 className="text-2xl sm:text-3xl font-semibold font-serif text-deep tracking-tight">
                     {data.name}
                   </h1>
-                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-xs font-medium">
-                    <ShieldCheck className="w-3.5 h-3.5" />
+                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-[#FAF4EC] text-deep border border-[#E6DDD0] text-xs font-medium">
+                    <ShieldCheck className="w-3.5 h-3.5 text-primary-600" />
                     Verified Alumni
                   </span>
                 </div>
-                <p className="text-sm text-stone-600 mt-0.5 font-medium">
+                <p className="text-sm text-body mt-0.5 font-medium">
                   {data.jobTitle || "Senior Software Engineer"} &bull; {data.company || "Independent"}
                 </p>
               </div>
             </div>
 
-            {/* Availability Pill & Public Link */}
+            {/* Availability Toggle & Public Link */}
             <div className="flex items-center gap-2">
               <button
                 type="button"
                 onClick={handleToggleAvailability}
                 disabled={isPending || Boolean(data.intakeStoppedByOfficer)}
                 aria-disabled={Boolean(data.intakeStoppedByOfficer)}
-                className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full text-xs font-semibold border transition-all shadow-2xs ${
+                className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-xl text-xs font-semibold border transition-colors ${
                   data.intakeStoppedByOfficer
                     ? "bg-rose-50 text-rose-700 border-rose-200 cursor-not-allowed opacity-90"
                     : data.availability === "open"
-                    ? "bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100 cursor-pointer"
+                    ? "bg-[#FAF4EC] text-deep border-[#E6DDD0] hover:border-primary-500 cursor-pointer"
                     : "bg-rose-50 text-rose-700 border-rose-200 hover:bg-rose-100 cursor-pointer"
                 }`}
                 title={
@@ -418,11 +415,6 @@ export function MentorProfileEditor({ initialData }: { initialData: MentorProfil
                     : "Click to toggle availability status (Accepting Mentees vs Stopped)"
                 }
               >
-                <span
-                  className={`w-2 h-2 rounded-full ${
-                    data.availability === "open" ? "bg-emerald-500 animate-pulse" : "bg-rose-500"
-                  }`}
-                />
                 <span>{data.availability === "open" ? "Accepting Mentees" : "Stopped"}</span>
                 {data.intakeStoppedByOfficer && (
                   <Lock className="w-3 h-3 text-rose-600 shrink-0" />
@@ -433,10 +425,10 @@ export function MentorProfileEditor({ initialData }: { initialData: MentorProfil
 
           {profileNotice && (
             <div
-              className={`mt-3 p-3 rounded-xl border text-xs flex items-center justify-between gap-2 ${
+              className={`alma-step-enter mt-3 p-3 rounded-xl border text-xs flex items-center justify-between gap-2 ${
                 profileNotice.type === "error"
                   ? "bg-rose-50 border-rose-200 text-rose-800"
-                  : "bg-emerald-50 border-emerald-200 text-emerald-800"
+                  : "bg-[#FAF4EC] border-[#E6DDD0] text-deep"
               }`}
             >
               <div className="flex items-center gap-2">
@@ -573,9 +565,7 @@ export function MentorProfileEditor({ initialData }: { initialData: MentorProfil
         </div>
       </section>
 
-      {/* =====================================================================
-          READ-ONLY STATS ROW (CAPACITY, SESSIONS, AVERAGE RATING)
-      ====================================================================== */}
+      {/*READ-ONLY STATS ROW*/}
       <section className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         {/* Active Mentees / Capacity */}
         <div className="bg-white rounded-2xl border border-stone-200/90 p-5 shadow-xs flex flex-col justify-between">
@@ -707,14 +697,12 @@ export function MentorProfileEditor({ initialData }: { initialData: MentorProfil
         </div>
       </section>
 
-      {/* =====================================================================
-          EXPERIENCE TIMELINE WITH CIRCULAR NODES & DYNAMIC DURATION
-      ====================================================================== */}
+      {/*EXPERIENCE TIMELINE WITH CIRCULAR NODES & DYNAMIC DURATION*/}
       <section className="bg-white rounded-2xl border border-stone-200/90 p-6 shadow-xs">
         <div className="flex items-center justify-between mb-6">
           <div>
-            <h2 className="text-lg font-bold text-stone-900 flex items-center gap-2">
-              <Briefcase className="w-5 h-5 text-stone-500" />
+            <h2 className="text-lg font-semibold font-serif text-deep flex items-center gap-2">
+              <Briefcase className="w-5 h-5 text-primary-600" />
               <span>Career Experience Timeline</span>
             </h2>
             <p className="text-xs text-stone-500 mt-0.5">
@@ -824,15 +812,13 @@ export function MentorProfileEditor({ initialData }: { initialData: MentorProfil
         )}
       </section>
 
-      {/* =====================================================================
-          MANAGEMENT CARDS: SKILLS, MENTORSHIP AREAS & FEATURED WORK
-      ====================================================================== */}
+      {/*MANAGEMENT CARDS: SKILLS, MENTORSHIP AREAS & FEATURED WORK*/}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
         {/* 1. MENTORSHIP AREAS CARD */}
         <div className="bg-white rounded-2xl border border-stone-200/90 p-6 shadow-xs">
           <div className="flex items-center justify-between mb-4">
-            <h2 className="text-lg font-bold text-stone-900 flex items-center gap-2">
-              <Compass className="w-5 h-5 text-stone-500" />
+            <h2 className="text-lg font-semibold font-serif text-deep flex items-center gap-2">
+              <Compass className="w-5 h-5 text-primary-600" />
               <span>Mentorship Areas</span>
             </h2>
             <button
@@ -853,13 +839,13 @@ export function MentorProfileEditor({ initialData }: { initialData: MentorProfil
                   className="p-3.5 rounded-xl border border-stone-200 bg-background/60 flex items-start justify-between gap-3"
                 >
                   <div className="flex items-start gap-3">
-                    <div className="w-8 h-8 rounded-lg bg-primary-600/10 flex items-center justify-center text-primary-600 shrink-0 mt-0.5">
-                      <Sparkles className="w-4 h-4" />
+                    <div className="w-8 h-8 rounded-lg bg-[#FAF4EC] border border-[#E6DDD0] flex items-center justify-center text-primary-600 shrink-0 mt-0.5">
+                      <Compass className="w-4 h-4" />
                     </div>
                     <div>
-                      <h3 className="text-xs font-bold text-stone-900">{area.title}</h3>
+                      <h3 className="text-xs font-semibold text-deep">{area.title}</h3>
                       {area.description && (
-                        <p className="text-xs text-stone-600 mt-0.5 leading-relaxed">
+                        <p className="text-xs text-body mt-0.5 leading-relaxed">
                           {area.description}
                         </p>
                       )}
@@ -896,9 +882,9 @@ export function MentorProfileEditor({ initialData }: { initialData: MentorProfil
 
         {/* 2. SKILLS CARD */}
         <div className="bg-white rounded-2xl border border-stone-200/90 p-6 shadow-xs">
-          <h2 className="text-lg font-bold text-stone-900 mb-3 flex items-center justify-between">
+          <h2 className="text-lg font-semibold font-serif text-deep mb-3 flex items-center justify-between">
             <span>Skills & Expertise</span>
-            <span className="text-xs font-mono font-normal text-stone-400">
+            <span className="text-xs font-mono font-normal text-muted">
               {data.skills?.length || 0} skills
             </span>
           </h2>
@@ -955,8 +941,8 @@ export function MentorProfileEditor({ initialData }: { initialData: MentorProfil
       {/* 3. FEATURED WORK CARD */}
       <section className="bg-white rounded-2xl border border-stone-200/90 p-6 shadow-xs">
         <div className="flex items-center justify-between mb-4">
-          <h2 className="text-lg font-bold text-stone-900 flex items-center gap-2">
-            <Code2 className="w-5 h-5 text-stone-500" />
+          <h2 className="text-lg font-semibold font-serif text-deep flex items-center gap-2">
+            <Code2 className="w-5 h-5 text-primary-600" />
             <span>Featured Work & Writing</span>
           </h2>
           <button
@@ -1042,9 +1028,7 @@ export function MentorProfileEditor({ initialData }: { initialData: MentorProfil
         )}
       </section>
 
-      {/* =====================================================================
-          MODALS: ADD AREA, ADD EXPERIENCE, ADD WORK
-      ====================================================================== */}
+      {/*MODALS: ADD AREA, ADD EXPERIENCE, ADD WORK*/}
       {showAddAreaModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-stone-900/50 backdrop-blur-xs">
           <div className="bg-white rounded-2xl border border-stone-200 max-w-md w-full p-6 shadow-xl space-y-4">

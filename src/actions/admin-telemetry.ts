@@ -23,6 +23,7 @@ import {
   resolveAlertByFingerprint,
 } from "@/lib/admin-alerts";
 import { isRedisAvailable, redis } from "@/lib/redis";
+import { probeGrafanaLoki } from "@/lib/loki-logger";
 
 export interface SerializedSystemLogRow {
   id: string;
@@ -33,6 +34,7 @@ export interface SerializedSystemLogRow {
   actorEmail?: string;
   actorRole?: string;
   institutionId?: string;
+  requestId?: string;
   createdAt: string;
 }
 
@@ -147,6 +149,51 @@ export async function getAdminHealthData(): Promise<
   }
 }
 
+export async function testGrafanaLokiAction(): Promise<{
+  success: boolean;
+  message: string;
+  latencyMs?: number;
+}> {
+  try {
+    const admin = await getAdminContext();
+    const probe = await probeGrafanaLoki();
+
+    if (probe.status === "unconfigured") {
+      return { success: false, message: probe.detail };
+    }
+
+    await writeSystemLog({
+      level: "info",
+      category: "system",
+      action: "LOKI_SINK_TEST",
+      message: `Admin ${admin.adminEmail} triggered Grafana Cloud Loki verification log.`,
+      actorId: admin.adminId,
+      actorRole: admin.role,
+      actorEmail: admin.adminEmail,
+      institutionId: admin.institutionId,
+    });
+
+    if (probe.status !== "healthy") {
+      return {
+        success: false,
+        message: probe.detail,
+        latencyMs: probe.latencyMs,
+      };
+    }
+
+    return {
+      success: true,
+      message: `Loki endpoint is ready (${probe.latencyMs ?? 0} ms). A test event was recorded and scheduled for delivery; this readiness check does not verify the push token.`,
+      latencyMs: probe.latencyMs,
+    };
+  } catch (err) {
+    return {
+      success: false,
+      message: err instanceof Error ? err.message : "Unable to test Grafana Loki sink.",
+    };
+  }
+}
+
 export async function getAdminLogsData(filters?: {
   level?: string;
   category?: string;
@@ -257,6 +304,7 @@ export async function getAdminLogsData(filters?: {
         actorEmail: doc.actorEmail,
         actorRole: doc.actorRole,
         institutionId: doc.institutionId,
+        requestId: doc.requestId,
         createdAt: doc.createdAt ? new Date(doc.createdAt).toISOString() : new Date().toISOString(),
       })),
       logStats24h,

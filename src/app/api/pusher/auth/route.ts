@@ -8,6 +8,7 @@ import { SupportTicket } from "@/lib/models/AdminOps";
 import { getPusherServer } from "@/lib/pusher-server";
 import { checkOriginIfPresent, rateLimit } from "@/lib/auth-security";
 import { isAdminRole, isMentorRole, isOfficerRole, isStudentRole } from "@/lib/token-verify";
+import { logApiRequestException } from "@/lib/api-error-logging";
 
 export const dynamic = "force-dynamic";
 
@@ -222,13 +223,13 @@ export async function POST(request: NextRequest) {
     const authResponse = pusher.authorizeChannel(socketId, channelName);
     return NextResponse.json(authResponse);
   } catch (error) {
+    await logApiRequestException(error, request, "/api/pusher/auth", "POST", isDatabaseUnavailableError(error) ? 503 : 500);
     if (isDatabaseUnavailableError(error)) {
       return NextResponse.json(
         { error: "Database service temporarily unavailable" },
         { status: 503 }
       );
     }
-    console.error("Pusher auth handshake error:", error);
     return NextResponse.json(
       { error: "Internal Server Error during channel authorization." },
       { status: 500 }

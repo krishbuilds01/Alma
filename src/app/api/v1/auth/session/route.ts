@@ -2,10 +2,12 @@ import { getAuth } from "@/lib/auth";
 import { authCookies, issueTokens } from "@/lib/app-tokens";
 import { checkRequest, rateLimit } from "@/lib/auth-security";
 import { isDatabaseUnavailableError } from "@/lib/db";
+import { getSafeRequestId, logApiException } from "@/lib/api-error-logging";
 
 export const runtime = "nodejs";
 
 export async function POST(request: Request) {
+  const requestId = getSafeRequestId(request.headers);
   try {
     if (!await rateLimit(request, 10)) return Response.json({ error: "Too many requests" }, { status: 429 });
     if (!checkRequest(request)) return Response.json({ error: "CSRF or origin validation failed" }, { status: 403 });
@@ -20,7 +22,7 @@ export async function POST(request: Request) {
     for (const cookie of authCookies(tokens.access, tokens.refresh, request)) response.headers.append("set-cookie", cookie);
     return response;
   } catch (err) {
-    console.error("Session issue error:", err);
+    await logApiException(err, { route: "/api/v1/auth/session", method: "POST", requestId, statusCode: isDatabaseUnavailableError(err) ? 503 : 500 });
     if (isDatabaseUnavailableError(err)) {
       return Response.json(
         { error: "Service temporarily unavailable due to a database connection issue." },

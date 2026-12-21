@@ -29,7 +29,6 @@ export default async function AdminOverviewPage() {
     <AdminOverviewView
       admin={result.admin}
       officerSummary={result.officerSummary}
-      adminSummary={result.adminSummary}
       services={result.services}
       runtime={result.runtime}
       recentLogs={result.recentLogs}

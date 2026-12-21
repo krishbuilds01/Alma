@@ -6,6 +6,7 @@ import { connectDB, isDatabaseUnavailableError } from "@/lib/db";
 import { Message, SharedNote } from "@/lib/models/Communication";
 import { Mentorship } from "@/lib/models/Mentorship";
 import { cloudinary, extractCloudinaryPublicId } from "@/lib/cloudinary";
+import { logApiRequestException } from "@/lib/api-error-logging";
 
 export const dynamic = "force-dynamic";
 
@@ -120,6 +121,7 @@ export async function GET(request: NextRequest) {
     if (
       !dbUser ||
       (dbUser as { isDeleted?: boolean }).isDeleted === true ||
+      (dbUser as { isSuspended?: boolean }).isSuspended === true ||
       (dbUser as { terminationStatus?: string }).terminationStatus === "pending_termination"
     ) {
       return NextResponse.json({ error: "Invalid session" }, { status: 401 });
@@ -246,11 +248,10 @@ export async function GET(request: NextRequest) {
       },
     });
   } catch (err: unknown) {
+    await logApiRequestException(err, request, "/api/v1/chat/download", "GET", isDatabaseUnavailableError(err) ? 503 : 500);
     if (isDatabaseUnavailableError(err)) {
       return NextResponse.json({ error: "Database service temporarily unavailable" }, { status: 503 });
     }
-    const message = err instanceof Error ? err.message : "Internal error";
-    console.error("[Chat Download] Error streaming attachment:", message);
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });
   }
 }

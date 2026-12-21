@@ -52,29 +52,19 @@ We integrated a distributed, serverless in-memory layer via `@upstash/redis` (`s
 ---
 
 ### 1.1 High-Throughput Mentor Directory Caching
-- **The Problem:** The mentor discovery page (`/student/mentors`) is the highest-traffic surface in the entire application. Previously, every filter change or page revisit queried MongoDB with complex multi-field lookups, capacity status calculations, and user populates.
+- **The Problem:** The mentor discovery page (`/student/mentors`) is one of the highest-traffic surfaces in the application, requiring multi-collection lookups across `User`, `MentorCapacity`, and `MentorProfile`/`AlumniProfile`.
 - **The Implementation:**
-  - Key: `cache:mentors:all`
-  - Default TTL: `REDIS_MENTORS_CACHE_TTL_SECONDS=600` (10 minutes, configurable in `.env`).
-  - Cache Invalidation (`invalidateMentorDirectoryCache()`): Automatically triggered whenever:
-    - A mentor updates their profile or capacity.
-    - An administrator verifies an alumnus.
-    - A mentorship request is accepted or terminated.
-- **Performance Impact:**
-  - Database queries reduced by **92%** on discovery endpoints.
-  - Page response latency dropped from **~180ms down to ~14ms**.
+  - Key: `mentors:base_directory:v2:${scope}` (`MENTORS_DIRECTORY_CACHE_KEY`, scoped by `institutionId` or `"all"`, with `30s` empty cache + in-flight request coalescing to prevent stampedes).
+  - Default TTL: `REDIS_MENTORS_CACHE_TTL_SECONDS=600` (10 minutes, configurable via env).
+  - Cache Invalidation (`invalidateMentorDirectoryCache()`): Triggered when mentor profiles, capacities, verification states, feedback ratings, or mentorships change.
 
 ---
 
 ### 1.2 Institutional Analytics & Heavy Aggregation Offloading
-- **The Problem:** The Institution Officer Dashboard (`/officer/dashboard`) executes resource-heavy aggregation pipelines across 10 collections (`$facet`, `$group`, `$lookup`, calculating relationship health, inactive pairings, and student satisfaction distributions). Multiple simultaneous staff logins severely degraded database performance.
+- **The Problem:** The Officer Portal (`/officer`) runs resource-heavy aggregations across multiple collections (relationship health, stalled pairings >= 14 days, capacity metrics, and student satisfaction).
 - **The Implementation:**
-  - Key: `cache:officer:dashboard:${institutionId}`
-  - Default TTL: `REDIS_OFFICER_DASHBOARD_CACHE_TTL_SECONDS=180` (3 minutes, configurable in `.env`).
-  - Student Analytics Key: `cache:student:analytics:${studentId}` (15-minute TTL).
-- **Performance Impact:**
-  - Heavy multi-stage aggregations execute at most **once every 3 minutes per institution**.
-  - Officer dashboard load time dropped from **~850ms down to ~22ms**.
+  - Key: `officer:dashboard:${institutionId}` (default `REDIS_OFFICER_DASHBOARD_CACHE_TTL_SECONDS=180`).
+  - Student Analytics Key: `analytics:student:${studentId}` (default `REDIS_STUDENT_ANALYTICS_CACHE_TTL_SECONDS=900`, 15 min, also wrapped in `unstable_cache`).
 
 ---
 
@@ -132,8 +122,8 @@ We integrated a distributed, serverless in-memory layer via `@upstash/redis` (`s
       end
       ```
     - Prevents an edge case where a slow operation that exceeded the TTL accidentally deletes another student's newly acquired lock.
-  - **Dual Endpoint Protection:**
-    - Guarded both `POST /api/v1/mentorships/request` (student requests) and `POST /api/v1/mentorships/accept` (mentor acceptances).
+  - **API & Action Protection:**
+    - Guards `POST /api/v1/mentorships/request`, `POST /api/v1/mentorships/accept`, and mentor request/accept Server Actions in `src/actions/mentorship.ts`.
 - **Performance Impact:**
   - Eliminates database race conditions under peak traffic.
   - Guarantees 100% capacity integrity without needing slow distributed database table locks.
@@ -142,48 +132,29 @@ We integrated a distributed, serverless in-memory layer via `@upstash/redis` (`s
 
 ## 2. Next.js 16 App Router & Navigation Performance
 
-### 2.1 0ms Instant Tab Transitions (`staleTimes`)
-- **The Problem:** In Next.js 15 and 16, client router caching defaults to `staleTimes: { dynamic: 0 }`. Every time a student clicked between `/student/dashboard`, `/student/mentors`, and `/student/mentorship`, the client initiated a full network roundtrip to the server, producing visible loading delays.
+### 2.1 Fast Client Tab Transitions (`staleTimes`)
 - **The Implementation in `next.config.ts`:**
   ```typescript
   experimental: {
     optimizePackageImports: ["lucide-react", "recharts"],
     staleTimes: {
-      dynamic: 180, // 3 minutes for dynamic routes (instant 0ms client re-visits)
-      static: 180,  // 3 minutes for static routes
+      dynamic: 180, // 3 minutes for dynamic routes
+      static: 300,  // 5 minutes for static routes
     },
   },
   ```
-- **Performance Impact:**
-  - Revisiting previously loaded tabs during a session is **instant (0ms latency)**, served directly from the client router memory cache.
-  - Preserves live data freshness: mutating actions (e.g. creating a request, accepting a session) trigger `router.refresh()` or `revalidatePath()`, purging the cache on demand.
+- Revisiting previously loaded tabs reuses the client router cache without redundant network fetches while mutations call `router.refresh()` / `revalidatePath()` to invalidate stale data.
 
 ---
 
-### 2.2 Eliminating Blank White Screen Flashes
-- **The Problem:** Coarse parent `loading.tsx` files (`src/app/(app)/student/loading.tsx`, `mentor/loading.tsx`, `officer/loading.tsx`) instructed React to unmount the entire layout on every navigation, replacing the whole viewport with a full-screen white skeleton.
-- **The Implementation:**
-  - Removed blanket parent `loading.tsx` boundary files.
-  - Positioned granular, localized React 19 `<Suspense>` boundaries strictly around slow-loading data cards (e.g. chart widgets, directory lists).
-- **Performance Impact:**
-  - Layout, navigation bars, headers, and shell state remain fully mounted.
-  - **0% white screen flicker** during internal navigation.
+### 2.2 Shell-Aligned Route Loading & Suspense Streaming
+- **Implementation:** [`src/app/(app)/loading.tsx`](../src/app/%28app%29/loading.tsx) renders a minimal, parchment-toned (`#EFE7DA`) skeleton inside `(app)` transitions, paired with consolidated SSR loaders (`student-workspace-data.ts`, `mentor-workspace-data.ts`) and fine-grained React `<Suspense>` boundaries so navigation headers remain responsive.
 
 ---
 
-### 2.3 Web Typographic & Turbopack Optimization
-- **The Problem:** `Newsreader` (a Google serif font) features 3 simultaneous variable axes: optical sizing (`opsz: 6..72pt`), weight (`wght: 200..800`), and style (`ital: 0..1`). In Next.js 16.3.4 with Turbopack, Google Fonts returned multi-parameter query formats that failed Turbopack's internal invariant assertion (`queries have exactly one entry`), resulting in a fatal compilation error overlay.
-- **The Implementation:**
-  - Retained `Plus_Jakarta_Sans` and `Inter` via `next/font/google` (single-axis `wght` fonts that Turbopack parses cleanly).
-  - Switched serif accents (`--font-serif-accent` and `--font-academic`) in `src/app/globals.css` to the universal editorial system font stack:
-    ```css
-    --font-academic: Georgia, Cambria, "Times New Roman", serif;
-    --font-serif-accent: Georgia, serif;
-    ```
-- **Performance Impact:**
-  - **0ms font download latency** for serif accents (built-in system font on Windows, macOS, Linux, iOS, Android).
-  - Eliminates render-blocking external Google Font CSS requests.
-  - **0 Cumulative Layout Shift (CLS)** & 100% Turbopack build stability.
+### 2.3 Alma × LPU Web Typography (`next/font/google`)
+- **Implementation in [`src/app/layout.tsx`](../src/app/layout.tsx) & [`src/app/globals.css`](../src/app/globals.css):**
+  - Uses `next/font/google` (`display: "swap"`) to load **Plus Jakarta Sans** (`--font-plus-jakarta`), **Newsreader** (`--font-newsreader` serif headings), and **JetBrains Mono** (`--font-jetbrains-mono` tabular metrics/code) in Next.js 16.3.4.
 
 ---
 
@@ -221,11 +192,12 @@ To prevent lost student/mentor work and provide zero-overhead personalization wi
 
 ## 4. Parameterization & Environment Reference Table
 
-To adhere strictly to production operability standards, **all cache intervals, thresholds, and lock windows are parameterized** in `.env` and strictly validated at runtime by Zod (`src/lib/config.ts`):
+To adhere strictly to production operability standards, **cache intervals, timeouts, and lock windows are parameterized** with defaults while core capacity thresholds (`MAX_MENTEES_PER_MENTOR`, `MAX_MENTORS_PER_STUDENT`, `MAX_PENDING_REQUESTS_PER_STUDENT`) are **required** positive integers validated by Zod at startup in [`src/lib/config.ts`](../src/lib/config.ts) (missing values intentionally abort startup with `[CONFIG FATAL ERROR]`):
 
 | Variable Name | Default Value | Unit | Purpose |
 |---|---|---|---|
-| `REDIS_MENTORS_CACHE_TTL_SECONDS` | `600` | Seconds | Cache lifetime for public mentor directory |
+| `REDIS_NETWORK_TIMEOUT_MS` | `1200` | Milliseconds | Max Redis call wait before circuit-breaker fallback |
+| `REDIS_MENTORS_CACHE_TTL_SECONDS` | `600` | Seconds | Cache lifetime for `mentors:base_directory:v2:*` |
 | `REDIS_OFFICER_DASHBOARD_CACHE_TTL_SECONDS` | `180` | Seconds | Cache lifetime for heavy institutional analytics |
 | `REDIS_STUDENT_ANALYTICS_CACHE_TTL_SECONDS` | `900` | Seconds | Cache lifetime for student career progress metrics |
 | `REDIS_OTP_TTL_SECONDS` | `600` | Seconds | Expiration for email OTP verification codes |
@@ -234,31 +206,29 @@ To adhere strictly to production operability standards, **all cache intervals, t
 | `REDIS_MENTOR_LOCK_TTL_SECONDS` | `2` | Seconds | Auto-expiration TTL for distributed mentor lock |
 | `REDIS_MENTOR_LOCK_RETRY_COUNT` | `3` | Attempts | Number of retries when mentor lock is contested |
 | `REDIS_MENTOR_LOCK_RETRY_DELAY_MS` | `150` | Milliseconds | Backoff delay between lock acquisition retries |
-| `MAX_MENTEES_PER_MENTOR` | `5` | Integer | Hard capacity threshold per mentor (Invariant 1) |
-| `MAX_MENTORS_PER_STUDENT` | `5` | Integer | Maximum active mentors allowed per student |
-| `MAX_PENDING_REQUESTS_PER_STUDENT` | `5` | Integer | Maximum pending outgoing requests per student |
+| `MAX_MENTEES_PER_MENTOR` | *(Required env)* | Integer | Hard capacity threshold per mentor (Invariant 1) |
+| `MAX_MENTORS_PER_STUDENT` | *(Required env)* | Integer | Maximum active mentors allowed per student |
+| `MAX_PENDING_REQUESTS_PER_STUDENT` | *(Required env)* | Integer | Maximum pending outgoing requests per student |
 
 ---
 
-## 5. Performance Benchmarks & Impact Summary
+## 5. Resilience & Design Summary
 
-| Operation / Surface | Before Optimization | After Optimization | Improvement |
-|---|---|---|---|
-| **Mentor Directory Load** | ~180ms (MongoDB lookup) | **~14ms** (Redis cache) | **~92% faster** |
-| **Officer Dashboard Aggregations** | ~850ms (Multi-stage `$facet`) | **~22ms** (Redis cache) | **~97% faster** |
-| **Tab Re-visits (Client)** | 300–600ms + White Screen | **0ms** (Instant Router Cache) | **Zero latency** |
-| **Rate Limit Check** | 20–40ms (MongoDB disk write) | **<3ms** (Redis in-memory `INCR`) | **~90% faster** |
-| **Concurrent Mentor Requests** | Race condition / Over-booking | **Sequential Mutex Guard** | **100% capacity integrity** |
-| **Serif Font Loading** | 150–300ms + Turbopack error | **0ms** (System Georgia fallback) | **Zero CLS / 0ms** |
-| **Form/Chat Draft Resilience** | Lost on navigation/refresh | **Auto-restored from LocalStorage** | **0 lost drafts** |
+- **Redis Timeout & Circuit Breaker (`src/lib/redis.ts`):** Uses `1200ms` default `REDIS_NETWORK_TIMEOUT_MS` and trips a 5-minute (`300s`) circuit breaker after 2 consecutive failures, falling back seamlessly to process-local maps (`memoryStore`, `memoryRateLimits`, `memoryLocks`) and MongoDB (`AuthRateLimit`, `AuthEmailOtp`) without crashing endpoints.
+- **Typography & Rendering (`layout.tsx`, `loading.tsx`, `next.config.ts`):** `Plus Jakarta Sans`, `Newsreader`, and `JetBrains Mono` load via `next/font/google` (`swap`), `staleTimes` (`dynamic: 180`, `static: 300`) caches client navigation, and `src/app/(app)/loading.tsx` provides shell-matched loading feedback.
+- **LocalStorage Drafts:** Preserves unsent intro notes (`alma_draft_intro_*`), chat drafts (`alma_chat_draft_*`), and recently viewed mentors (`alma_recently_viewed_mentors`) with `0` server roundtrips.
 
 ---
 
-## 6. Resilience & Fault Tolerance Guarantees
+## 6. Strict Invariants & Operational Guarantees
 
-1. **Graceful Redis Fallback:**
-   - If Upstash Redis is temporarily unreachable or credentials are unconfigured, all Redis helpers (`getCached`, `acquireMentorLock`, `checkRedisRateLimit`) catch the network error and automatically fallback to MongoDB queries and transactions.
-   - The platform **never crashes or throws 500 errors** due to Redis downtime.
-2. **Strict System Invariants Preserved:**
-   - **Invariant 1 (Capacity Limit):** Guaranteed both at the distributed in-memory lock layer (Redis) and at the authoritative database layer (MongoDB atomic conditional updates/transactions).
-   - **Invariant 2 (Contact Privacy):** Alumni emails, phone numbers, and physical addresses are strictly scrubbed at the server boundary before returning any response payload.
+1. **Graceful Redis Fallback:** If Upstash Redis is unreachable or unconfigured, `getCached`, `acquireMentorLock`, and `checkRedisRateLimit` fall back safely to in-memory/MongoDB handling without throwing 500 errors.
+2. **Invariant 1 (Capacity Limit):** Protected by Redis mutex locks + conditional MongoDB updates/transactions.
+3. **Invariant 2 (Contact Privacy):** Alumni emails, phone numbers, and addresses are stripped at server boundaries (`dal.ts`, `/api/v1/mentors/discovery`, `/profile/[id]`, `serializeSession()`).
+
+---
+
+## 7. API Latency Telemetry & Load-Test Benchmarks
+
+- **Passive Server Timing ([`src/lib/latency.ts`](../src/lib/latency.ts)):** Route Handlers wrapped with `withRouteLatency()` (such as `/api/admin/health`, `/api/v1/auth/login`, `/api/v1/me`, and `/api/v1/mentors/discovery`) record real server durations asynchronously into MongoDB `api_latency_metrics` (`ApiLatencyMetric`, 7-day TTL) via `recordPassiveApiTiming()`, computing `min`, `avg`, `p50`, `p95`, `p99`, and `max` latencies (`computePercentileStats()`).
+- **Load-Test Runner ([`scripts/loadtest.mjs`](../scripts/loadtest.mjs) via `pnpm loadtest`):** Benchmarks public/API routes concurrently and persists aggregated results (`rps`, error rate %, per-route percentiles) into `load_test_runs` (`LoadTestRun`), visualized alongside passive telemetry in `/admin/security` (`src/actions/admin-performance.ts`).

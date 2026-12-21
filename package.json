@@ -9,6 +9,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
+    "test": "tsx --test tests/*.test.ts",
     "loadtest": "node scripts/loadtest.mjs"
   },
   "dependencies": {

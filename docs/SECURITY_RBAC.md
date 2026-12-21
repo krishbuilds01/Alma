@@ -16,7 +16,7 @@ This document describes Alma's authentication, session lifecycle, Role-Based Acc
   - [3. Administrator TOTP Two-Factor Authentication](#3-administrator-totp-two-factor-authentication)
 - [RBAC Model & Enforcement Layers](#rbac-model--enforcement-layers)
   - [Canonical Roles & Helpers](#canonical-roles--helpers)
-  - [Layer 1 — Edge Middleware (`src/middleware.ts`)](#layer-1--edge-middleware-srcmiddlewarets)
+  - [Layer 1 — Edge Request Proxy (`src/proxy.ts`)](#layer-1--edge-request-proxy-srcproxyts)
   - [Layer 2 — App Router Layout Gatekeepers](#layer-2--app-router-layout-gatekeepers)
   - [Layer 3 — API Route Handlers & Authorization Helpers](#layer-3--api-route-handlers--authorization-helpers)
   - [Layer 4 — Server Actions & Resource/Relationship Scoping](#layer-4--server-actions--resourcerelationship-scoping)
@@ -31,10 +31,10 @@ This document describes Alma's authentication, session lifecycle, Role-Based Acc
 
 ```mermaid
 flowchart TD
-    Req["Incoming HTTP Request / Server Action"] --> MW["Layer 1: Next.js Edge Middleware\n(src/middleware.ts + token-verify.ts via jose)"]
-    MW -- "Invalid/Expired Cookie on Protected Route" --> Clean["Redirect /login + Clear Cookies"]
-    MW -- "Valid JWT + Role Matches Route Prefix" --> Portal["Layer 2: Portal Layout Guard\n(student/layout.tsx, mentor/layout.tsx, officer/layout.tsx)"]
-    MW -- "/api/* Route" --> API["Layer 3: Route Handler Security\n(requireRole / authorize / Zod .strict() / RateLimit)"]
+    Req["Incoming HTTP Request / Server Action"] --> MW["Layer 1: Next.js 16 Proxy Guard\n(src/proxy.ts + token-verify.ts via jose)"]
+    MW -- "Invalid/Expired Cookie or Cross-Portal Route" --> Clean["Redirect /login + Clear All Auth Cookies"]
+    MW -- "Valid JWT + Role Matches Portal Prefix" --> Portal["Layer 2: Portal Layout Guard\n(student, mentor, officer, admin layouts)"]
+    MW -- "/api/* Route" --> API["Layer 3: Route Handler Security\n(requireAuthenticatedDbUser / authorize / Zod .strict() / RateLimit)"]
     Portal --> SA["Layer 4: Server Actions & Resource Scoping\n(src/actions/* + MongoDB + Redis Lock)"]
     API --> SA
     SA --> DB[("MongoDB 7+\nUser, AuthRefreshToken, Mentorship, AuditEntry")]
@@ -62,19 +62,21 @@ Exact versions from [`package.json`](../package.json):
 | `resend` | `^6.35.0` | `src/lib/auth.ts`, `src/app/api/v1/auth/send-otp/route.ts`, `src/actions/officer.ts` | Delivers transactional OTP emails, administrator sign-in codes, verification notices, and stalled-mentorship nudges |
 | `pusher` | `^5.3.4` | `src/app/api/pusher/auth/route.ts`, `src/lib/pusher-server.ts` | Authorizes private WebSocket chat subscriptions (`pusher.authorizeChannel`) strictly for verified active `Mentorship` participants |
 | `cloudinary` | `^2.11.0` | `src/app/api/v1/chat/download/route.ts`, `src/lib/cloudinary.ts` | Generates server-signed private download URLs (`cloudinary.utils.private_download_url`) behind JWT auth |
-| `otplib` | `^13.5.0` | `package.json` | Installed in dependencies; active TOTP MFA generation/verification in the current codebase runs through Better Auth's `twoFactor` plugin (`src/lib/auth.ts`) |
+| `otplib` | `^13.5.0` | `package.json` | Used directly via `verifySync()` in [`src/lib/admin-auth.ts`](../src/lib/admin-auth.ts) for Administrator TOTP verification (`admin-verify-2fa`), alongside Better Auth's `twoFactor` plugin (`src/lib/auth.ts`) and `/api/v1/auth/verify-totp` |
 
 ### Internal Security & RBAC Modules
 
 | File | Primary Exports / Symbols | Responsibility |
 |---|---|---|
-| [`src/middleware.ts`](../src/middleware.ts) | `middleware`, `config` | Edge route protection, public marketing fast-path, auth page redirect for signed-in users, and role-based URL dispatching |
-| [`src/lib/token-verify.ts`](../src/lib/token-verify.ts) | `verifyAccessToken`, `clearResponseAuthCookies`, `redirectToLoginWithCleanCookies`, `isMentorRole`, `isOfficerRole`, `isStudentRole`, `getRoleDashboard` | Edge/Node-safe JWT verification (`jose`) with 60s in-memory cache (`2000` cap), cookie cleanup, and canonical role-matching helpers |
-| [`src/lib/app-tokens.ts`](../src/lib/app-tokens.ts) | `signAccessToken`, `generateRefreshToken`, `rotateRefreshToken`, `issueTokens`, `rotateRefresh`, `revokeRefresh`, `verifyAccess`, `authCookies`, `clearAuthCookies`, `getUserById` | Issues HS256 JWTs, manages 30-day SHA-256 refresh token families with replay-attack family revocation, and builds cookie headers |
+| [`src/proxy.ts`](../src/proxy.ts) | `proxy`, `config` | Edge/proxy route protection, public marketing fast-path, strict 4-portal isolation, `/account-notice` access, and invalid-cookie purge |
+| [`src/lib/token-verify.ts`](../src/lib/token-verify.ts) | `verifyAccessToken`, `clearResponseAuthCookies`, `redirectToLoginWithCleanCookies`, `isAdminRole`, `isMentorRole`, `isOfficerRole`, `isStudentRole`, `getRoleDashboard` | Edge/Node-safe JWT verification (`jose`) with 60s in-memory cache (`2000` cap), cookie cleanup (`admin_2fa_challenge` + `__Secure-*` variants), and portal routing helpers |
+| [`src/lib/app-tokens.ts`](../src/lib/app-tokens.ts) | `signAccessToken`, `generateRefreshToken`, `rotateRefreshToken`, `issueTokens`, `revokeRefresh`, `requireAuthenticatedDbUser`, `signAdmin2faChallengeToken`, `verifyAdmin2faChallengeToken`, `getUserById` | Issues 7-day HS256 JWTs, manages 30-day SHA-256 refresh families with replay revocation, validates live DB account state (`!isDeleted && !isSuspended && terminationStatus !== "pending_termination"`), and signs 5-minute Admin 2FA challenge cookies |
+| [`src/lib/admin-auth.ts`](../src/lib/admin-auth.ts) | `issueAdmin2faChallengeResponse`, `verifyAdmin2faCode` | Issues and verifies mandatory Admin 2FA challenges using enrolled `otplib` TOTP (`verifySync`) or 6-digit Resend Email OTP (`AuthEmailOtp` / Redis `admin-2fa`) |
+| [`src/lib/admin-context.ts`](../src/lib/admin-context.ts) & [`src/lib/officer-context.ts`](../src/lib/officer-context.ts) | `getAdminContext`, `getOfficerContext` | Server Action guards enforcing strict `isAdminRole` (for `/admin/*`) and `isOfficerRole` + `!mustChangePassword` + `institutionId` tenant scoping (for `/officer/*`) |
 | [`src/lib/auth.ts`](../src/lib/auth.ts) | `getAuth`, `db` | Better Auth singleton configured with MongoDB adapter, `emailOTP`, `twoFactor`, trusted origins, and `DEFAULT_USER_ROLE` creation hook |
-| [`src/lib/auth-security.ts`](../src/lib/auth-security.ts) | `csrfToken`, `checkRequest`, `checkOrigin`, `currentUser`, `requireRole`, `checkRateLimit`, `resetRateLimit`, `rateLimit` | Origin/Referer verification, timing-safe double-submit CSRF checks, `requireRole()` middleware helper, and Redis-first / Mongo-fallback rate limiting |
-| [`src/lib/authorization.ts`](../src/lib/authorization.ts) | `authorize` | Fine-grained guard checking authentication (`401`), `roles`, `institutionId` (bypassed only for `administrator`/`admin`), `ownerId`, and `relationshipUserIds` (`403`) |
-| [`src/lib/redis.ts`](../src/lib/redis.ts) | `storeRedisOtp`, `verifyRedisOtp`, `deleteRedisOtp`, `checkRedisRateLimit`, `resetRedisRateLimit`, `acquireMentorLock`, `releaseMentorLock` | Ephemeral OTP store (max 5 attempts), sliding rate-limit counters, and mentor capacity mutex with `400ms` timeout & `300s` circuit breaker |
+| [`src/lib/auth-security.ts`](../src/lib/auth-security.ts) | `csrfToken`, `checkRequest`, `checkOrigin`, `checkOriginIfPresent`, `currentUser`, `requireRole`, `checkRateLimit`, `resetRateLimit`, `rateLimit` | Origin/Referer verification (`checkOrigin` & non-blocking `checkOriginIfPresent`), timing-safe double-submit CSRF checks, `requireRole()`, and Redis-first / Mongo-fallback rate limiting |
+| [`src/lib/authorization.ts`](../src/lib/authorization.ts) | `authorize` | Fine-grained guard checking authentication (`401`), `terminationStatus`, `roles`, `institutionId` (`administrator`/`admin` cross-tenant allowed), `ownerId`, and `relationshipUserIds` (`403`) |
+| [`src/lib/redis.ts`](../src/lib/redis.ts) | `storeRedisOtp`, `verifyRedisOtp`, `deleteRedisOtp`, `checkRedisRateLimit`, `resetRedisRateLimit`, `acquireMentorLock`, `releaseMentorLock` | Ephemeral OTP store (max 5 attempts), sliding rate-limit counters, and mentor capacity mutex with `1200ms` default `REDIS_NETWORK_TIMEOUT_MS`, `2`-failure trip threshold, & `300s` circuit breaker |
 | [`src/lib/config.ts`](../src/lib/config.ts) | `validateConfig`, `config` | Zod `.strict()` startup validation enforcing positive integer thresholds (`MAX_MENTEES_PER_MENTOR`, `MAX_MENTORS_PER_STUDENT`, `MAX_PENDING_REQUESTS_PER_STUDENT`) |
 | [`src/lib/models/Auth.ts`](../src/lib/models/Auth.ts) | `AuthRefreshToken`, `AuthRateLimit`, `AuthEmailOtp` | Mongoose schemas with automatic TTL expiration (`expires: 0`) for refresh families, rate-limit buckets, and OTP fallbacks |
 | [`src/lib/session-service.ts`](../src/lib/session-service.ts) | `validateMeetingLink`, `serializeSession`, `generate5MinSlots` | Video host allow-list, 15-minute pre-session meeting link redaction for mentees, and atomic 5-minute slot conflict prevention |
@@ -84,71 +86,78 @@ Exact versions from [`package.json`](../package.json):
 ## Authentication & Token Lifecycle
 
 ### 1. Password & Passwordless OTP Authentication
-- **Registration (`POST /api/v1/auth/register`):** Validates payload with `zod`, hashes passwords using `bcryptjs` (cost `10`), assigns role (`student`, `alumni`, `administrator`), defaults `institutionId` (e.g., `INST-001`), creates `VerificationRequest` / `VerificationDocument` records for alumni, and issues `access_token` + `refresh_token` cookies.
-- **Email/Password Login (`POST /api/v1/auth/login`):** Enforces `checkRateLimit(normalizedEmail)` prior to DB lookup, verifies hash with `bcrypt.compare`, resets rate limit on success, and sets `HttpOnly`, `SameSite=Lax` cookies (`Secure` in production).
+- **Registration (`POST /api/v1/auth/register`):** Accepts `application/json` or `multipart/form-data`, restricts self-signup roles to `student` or `alumni` (default `student`), hashes passwords using `bcryptjs`, defaults `institutionId` (e.g., `INST-001`), uploads alumni proof files + optional live webcam selfie (`idProof`, `extraDocument`, `faceCapture` -> `VerificationDocument` with `live_face_capture`) to create `VerificationRequest` records, and issues `access_token` + `refresh_token` cookies. *(Institutional officers are provisioned separately by System Administrators with temporary passwords and `mustChangePassword: true`.)*
+- **Email/Password Login (`POST /api/v1/auth/login`):** Enforces `checkOriginIfPresent`, IP `rateLimit(20, 60)` + email `checkRateLimit` prior to DB lookup, rejects suspended accounts (`user.isSuspended -> 403`), evaluates expired 7-day governance termination (`evaluateUserTerminationOnLogin`), verifies hash via `bcrypt.compare`, and either triggers Admin 2FA (`isAdminRole`) or sets `HttpOnly`, `SameSite=Lax` session cookies (`Secure` on HTTPS/production). Wrapped with `withRouteLatency` + `recordAuthEvent`.
 - **Email OTP Flow (`send-otp`, `verify-otp`, `login-otp`, `reset-password`, `verify-email`):**
   - `POST /api/v1/auth/send-otp` generates a 6-digit OTP, stores it in Upstash Redis (`otp:{purpose}:{email}`, TTL `REDIS_OTP_TTL_SECONDS`, default `600s`) with MongoDB `AuthEmailOtp` fallback, and emails it via `Resend`.
   - `verifyRedisOtp()` enforces a 5-attempt lockout before deleting the OTP on success or exhaustion.
   - `POST /api/v1/auth/verify-email` delegates to Better Auth's `verifyEmailOTP` protected by `rateLimit` and `checkOrigin`.
 
-### 2. JWT Access Tokens & Rotating Refresh Token Families
-- **Access Token (`access_token`):** Signed in `src/lib/app-tokens.ts` (`signAccessToken`) using `jose`'s `SignJWT` (`HS256`, secret `BETTER_AUTH_SECRET`, issuer `BETTER_AUTH_URL || "alma-network"`, audience `"alumni-api"`, claims `sub`, `email`, `role`). In `app-tokens.ts` and `login/route.ts`, `access_token` expiration is configured to **7 days** (`604,800` seconds).
+### 2. JWT Access Tokens, Rotating Refresh Families & Clean Session Termination
+- **Access Token (`access_token`):** Signed in `src/lib/app-tokens.ts` (`signAccessToken`) using `jose`'s `SignJWT` (`HS256`, secret `BETTER_AUTH_SECRET`, issuer `BETTER_AUTH_URL || "alma-network"`, audience `"alumni-api"`, claims `sub`, `email`, `role`). Expiration is configured to **7 days** (`604,800` seconds).
 - **Refresh Token (`refresh_token`):** 48 random bytes (`base64url`) stored only as a **SHA-256 hash** (`digest()`) in `AuthRefreshToken` with a **30-day** TTL (`expiresAt`) and a shared `family` identifier.
 - **Rotation & Replay Detection (`POST /api/v1/auth/refresh` -> `rotateRefreshToken`):**
   1. Revokes the presented refresh token (`revokedAt = new Date()`) and issues a new token in the same `family`.
-  2. **Replay Attack Guard:** If a previously revoked token is presented again (`record.revokedAt` is set), `rotateRefreshToken()` immediately revokes **every token in that `family`** (`AuthRefreshToken.updateMany({ family }, { $set: { revokedAt } })`) and returns `null` (`401`).
-- **Logout (`POST` / `GET /api/v1/auth/logout`):** Calls `revokeRefresh()` to revoke the entire token family and expires `access_token`, `refresh_token`, and `better-auth.session_token`.
+  2. **Replay Attack Guard:** If a previously revoked token is presented again (`record.revokedAt` is set), `rotateRefreshToken()` immediately revokes **every token in that `family`** (`AuthRefreshToken.updateMany({ family }, { $set: { revokedAt } })`) and returns `null` (`401`), clearing response cookies.
+- **Logout & Session Reset (`POST`/`GET /api/v1/auth/logout`, `GET /api/v1/auth/clear-session`):**
+  - Bounds refresh-token and Better Auth session revocation (`1200ms` timeout) so external outages never hang logout.
+  - Clears all session cookies (`access_token`, `refresh_token`, `better-auth.session_token`, `better-auth.session_data`, `better-auth.two_factor`, `__Secure-better-auth.*`, `csrf_token`, `admin_2fa_challenge`) via `clearResponseAuthCookies()`, breaking stale/corrupt-cookie redirect loops (`303` redirect on form/GET calls, `200` JSON on XHR `POST`).
 
-### 3. Administrator TOTP Two-Factor Authentication
-- Better Auth's `twoFactor` plugin (`src/lib/auth.ts`) configures 6-digit TOTP with a 30-second period (`issuer: "Alumni Mentorship Network"`).
-- `POST /api/v1/auth/verify-totp` enforces `rateLimit(request, 5)` and `checkOrigin(request)`, validates a 6-digit code via `getAuth().api.verifyTOTP`, and issues app `access_token` + `refresh_token` cookies.
-- `POST /api/v1/auth/session` checks `if (["administrator", "admin"].includes(user.role || "") && !user.twoFactorEnabled)` and blocks with `403` (`"Administrator TOTP enrollment required"`) if 2FA is not enabled.
+### 3. Mandatory Administrator Two-Factor Authentication (2FA)
+- **Primary Admin Sign-In (`POST /api/v1/auth/login` -> `issueAdmin2faChallengeResponse`):** Any user with `isAdminRole(user.role)` never receives `access_token` / `refresh_token` on password login. Instead, the server sets a 5-minute `HttpOnly` signed JWT cookie (`admin_2fa_challenge`, audience `"admin-2fa-challenge"`) and responds `{ requiresAdmin2fa: true, method: "totp" | "email_otp" }`. If TOTP is not enrolled, a 6-digit single-use security code is sent via Resend (`purpose: "admin-2fa"`, 5-minute TTL).
+- **Second-Factor Verification (`POST /api/v1/auth/admin-verify-2fa`):** Validates the `admin_2fa_challenge` cookie and rate-limits by IP (`15/min`) and challenge email (`5/2min`). Verifies either an `otplib` TOTP token (`verifySync`, `epochTolerance: 30`) or the 6-digit Email OTP (`action: "verify"` | `"resend"`), updates `lastLoginAt`, logs `ADMIN_2FA_LOGIN_VERIFIED` + `AUTH_LOGIN_SUCCEEDED` to `system_logs`, clears `admin_2fa_challenge`, and issues full `access_token` + `refresh_token` cookies.
+- **Better Auth Legacy Endpoints (`POST /api/v1/auth/verify-totp` & `POST /api/v1/auth/session`):** `verify-totp` verifies via `getAuth().api.verifyTOTP`; `/session` enforces `if (["administrator", "admin"].includes(user.role || "") && !user.twoFactorEnabled)` (`403`).
 
 ---
 
 ## RBAC Model & Enforcement Layers
 
-### Canonical Roles & Helpers
+### Canonical Roles & Portal Isolation
 Defined in [`src/lib/models/User.ts`](../src/lib/models/User.ts) (`UserRole`) and categorized in [`src/lib/token-verify.ts`](../src/lib/token-verify.ts):
 
-| Role Category | Database `User.role` / Accepted Values | Helper in `token-verify.ts` | Default Workspace (`getRoleDashboard`) |
+| Portal Category | Database `User.role` / Accepted Values | Helper in `token-verify.ts` | Default Workspace (`getRoleDashboard`) |
 |---|---|---|---|
 | **Student (Mentee)** | `student` (default) | `isStudentRole(role)` | `/student/dashboard` |
 | **Alumni (Mentor)** | `alumni`, `alumni_mentor` *(plus `"mentor"` in helpers)* | `isMentorRole(role)` | `/mentor/dashboard` |
-| **Officer / Admin** | `alumni_relations_officer`, `administrator`, `placement_officer` *(plus `"admin"` in helpers)* | `isOfficerRole(role)` | `/officer` |
+| **Institutional Officer** | `alumni_relations_officer`, `placement_officer` | `isOfficerRole(role)` | `/officer` |
+| **System Administrator** | `administrator` *(plus `"admin"` in helpers)* | `isAdminRole(role)` | `/admin` |
 
-### Layer 1 — Edge Middleware (`src/middleware.ts`)
-- **Public Marketing Fast-Path:** Static routes (`/`, `/community`, `/connect`, `/discover`, `/features`, `/how-it-works`, `/journey`, `/journey/*`, `/measure`, `/resources`) bypass JWT verification completely.
-- **Public Auth Routes:** `/login`, `/register`, `/forgot-password`, `/reset-password`, `/verify-otp` redirect already-authenticated users to `getRoleDashboard(payload.role)` and clear corrupt cookies to prevent redirect loops.
-- **Protected Portal Dispatching:**
-  - Missing or invalid `access_token` triggers `redirectToLoginWithCleanCookies()`.
+### Layer 1 — Edge Request Proxy (`src/proxy.ts`)
+- **Public Marketing Fast-Path:** Static routes (`/`, `/community`, `/connect`, `/discover`, `/features`, `/how-it-works`, `/journey`, `/journey/*`, `/measure`, `/resources`) and crawler metadata (`/.well-known/*`, `/robots.txt`, `/sitemap.xml`, `/manifest.*`) bypass JWT verification completely.
+- **Public Auth Routes:** `/login`, `/register`, `/forgot-password`, `/reset-password`, `/verify-otp` purge stale/corrupt cookies via `clearResponseAuthCookies` when invalid, and defer authenticated redirects to `(auth)/layout.tsx` after live MongoDB user validation (preventing deleted-user bounce loops).
+- **Strict 4-Portal Isolation (Zero Cross-Portal Redirects):**
+  - Missing, expired, or corrupt `access_token` on any protected route triggers `redirectToLoginWithCleanCookies(request, pathname)`.
   - `/dashboard` dispatches to `getRoleDashboard(role)`.
-  - `/student/*` blocks mentors (`-> /mentor/dashboard`) and non-`administrator` officers (`-> /officer`).
-  - `/mentor/*` blocks students (`-> /student/dashboard`) and non-`administrator` officers (`-> /officer`).
-  - `/officer/*` blocks anyone failing `isOfficerRole(role)`.
-- **API Guard (`/api/*`):** Skips `/api/v1/auth/*` and `/api/auth/*`; for other `/api/*` routes, validates any present `access_token` cookie and returns `401` with purged cookies if corrupt, delegating granular RBAC to the handler.
+  - `/account-notice` is reachable by any authenticated user with a recognized role (supporting 7-day `pending_termination` notice & appeal submission).
+  - `/profile/*` and `/analytics`, `/mentors`, `/mentorship` (plus `/student/*`) require `isStudentRole(role)` (`profile/*` allows any authenticated role).
+  - `/mentor/*` requires `isMentorRole(role)`; `/officer/*` requires `isOfficerRole(role)`; `/admin/*` requires `isAdminRole(role)`.
+  - **Violation Rule:** Visiting any portal prefix outside the caller's role (including `administrator` visiting `/officer/*` or `/student/*`) clears all auth cookies and redirects to `/login` (`redirectToLoginWithCleanCookies`) rather than cross-redirecting portals.
+- **API Guard (`/api/*`):** Skips `/api/v1/auth/*` and `/api/auth/*`; for other `/api/*` routes, validates any present `access_token` cookie and returns `401` with purged cookies if corrupt, delegating granular DB + role authorization to the handler.
 
 ### Layer 2 — App Router Layout Gatekeepers
-Even after Edge Middleware, Server Component layouts re-verify the `access_token` and query MongoDB directly:
-- [`src/app/(app)/student/layout.tsx`](../src/app/%28app%29/student/layout.tsx): Rejects deleted/missing DB users, redirects mentor/officer roles to their portals.
-- [`src/app/(app)/mentor/layout.tsx`](../src/app/%28app%29/mentor/layout.tsx): Permits `alumni`, `mentor`, `alumni_mentor`, `administrator`, `admin`; checks `VerificationRequest` & `User.isVerified` and locks unverified/rejected mentors inside `MentorVerificationPending`.
-- [`src/app/(app)/officer/layout.tsx`](../src/app/%28app%29/officer/layout.tsx): Restricts access strictly to officer roles via `isOfficerRole` (`alumni_relations_officer`, `administrator`, `admin`, `placement_officer`).
+Even after Edge Proxy checks, Server Component layouts re-verify `access_token` and live MongoDB user status (`verifySessionUser()` in [`src/lib/dal.ts`](../src/lib/dal.ts)):
+- [`src/app/(app)/student/layout.tsx`](../src/app/%28app%29/student/layout.tsx): Rejects missing/deleted/suspended/non-student sessions via `/api/v1/auth/clear-session` and routes `pending_termination` accounts to `/account-notice`.
+- [`src/app/(app)/mentor/layout.tsx`](../src/app/%28app%29/mentor/layout.tsx): Strictly enforces `isMentorRole` (blocking students, officers, and administrators), evaluates `pending_termination -> /account-notice`, and locks unverified/rejected mentors inside `MentorVerificationPending`.
+- [`src/app/(app)/officer/layout.tsx`](../src/app/%28app%29/officer/layout.tsx): Strictly enforces `isOfficerRole` (excluding administrators), forces first-time password rotation via `OfficerForcePasswordGate` when `mustChangePassword === true`, and loads institution-scoped verification, inactivity, grievance, and support counters.
+- [`src/app/(app)/admin/layout.tsx`](../src/app/%28app%29/admin/layout.tsx): Strictly enforces `isAdminRole` (redirecting non-admins via `/api/v1/auth/clear-session?next=%2Fadmin`), counts open alerts and unread officer support tickets, and blocks officers, mentors, and students.
 
 ### Layer 3 — API Route Handlers & Authorization Helpers
-- **`requireRole(request, roles)` (`src/lib/auth-security.ts`):** Combines `checkRequest()` (CSRF + Origin check), `currentUser()` (`401`), and `roles.includes(role)` (`403`).
-- **`authorize(request, { roles, institutionId, ownerId, relationshipUserIds })` (`src/lib/authorization.ts`):** Enforces role membership, tenant match (`institutionId`, allowing `administrator` / `admin` cross-tenant access), document ownership (`ownerId`), and bilateral relationship membership (`relationshipUserIds`).
+- **`requireAuthenticatedDbUser(request)` (`src/lib/app-tokens.ts`):** Verifies JWT + fetches live MongoDB `User` record, rejecting `isDeleted === true`, `isSuspended === true`, or `terminationStatus === "pending_termination"` while preserving `503` error propagation on DB outages.
+- **`requireRole(request, roles)` & `authorize(request, ...)`:** Enforce role membership, `terminationStatus`, `institutionId` scoping (bypassed only for `administrator`/`admin`), `ownerId`, and `relationshipUserIds`.
 - **Route-Specific RBAC Enforcement:**
-  - `GET /api/mentor/mentees` & `POST /api/sessions`: Restricted to `alumni`, `mentor`, `administrator`.
-  - `PATCH /api/sessions/[id]/cancel`: Restricted to `session.mentorId === authUser.sub` or `administrator`.
-  - `POST /api/v1/mentorships/accept`: Restricted to `String(mentorshipRequest.mentorId) === authUser.sub`.
-  - `POST /api/pusher/auth`: Parses `private-chat-<mentorshipId>`, confirms `Mentorship.status === "active"` and `isDeleted !== true`, and verifies `authenticatedUserId` is strictly `studentId` or `mentorId`.
-  - `GET /api/v1/chat/download` & `GET /api/v1/me`: Requires valid `access_token` JWT (`401` otherwise).
+  - `GET /api/admin/health`: Strictly restricted to `isAdminRole(dbAuth.role)`.
+  - `GET /api/mentor/mentees`, `POST /api/sessions`, `PATCH /api/sessions/[id]/cancel`: Require `isMentorRole(dbAuth.role)` plus `isVerified && verificationStatus === "verified"`, and ownership checks on cancel (`session.mentorId === dbAuth.userId`). *(Note: `GET /api/sessions` serves both verified mentors and active student mentees via `isStudentRole` / `isMentorRole`.)*
+  - `GET /api/v1/mentors/discovery`, `POST /api/v1/mentorships/recommendations`, `POST /api/v1/mentorships/request`: Restricted to `isStudentRole`.
+  - `POST /api/v1/mentorships/accept`: Restricted to `isMentorRole` + verified status + `String(mentorshipRequest.mentorId) === mentorId`.
+  - `POST /api/pusher/auth`: Authorizes `private-admin-ops` (`isAdminRole`), `private-support-<ticketId>` (`isAdminRole` or owning `isOfficerRole`), and `private-chat-<mentorshipId>` (active bilateral `studentId`/`mentorId` matching `isStudentRole`/`isMentorRole`).
+  - `GET /api/v1/chat/download` & `GET /api/v1/me`: Require valid `access_token` JWT (`401` otherwise, with cookie cleanup on `/me` failure).
 
 ### Layer 4 — Server Actions & Resource/Relationship Scoping
-- `src/actions/officer.ts` (`getOfficerContext()`): Verifies `access_token` AND queries MongoDB `User` to enforce `isOfficerRole(user.role)`.
-- `src/actions/mentorship.ts`: Checks caller identity (`verifyAccess`), prevents self-mentorship, enforces verified mentor status on request submission, restricts acceptance/decline to the target mentor, restricts session material edits to the owning mentor within 1 hour, and restricts termination to active participants.
-- `src/actions/chat.ts` & `src/actions/broadcast.ts`: Enforces active bilateral `Mentorship` membership for chat uploads/messages and creator ownership for editing/deleting messages (within `CHAT_MESSAGE_EDIT_WINDOW_MINUTES`, default 15 min) or closing/deleting mentor polls & broadcasts.
-- `src/actions/tasks.ts`: Verifies task ownership/creator authorization before toggling, editing, or deleting `Action` / `MentorTask` items.
+- [`src/actions/admin.ts`](../src/actions/admin.ts), [`admin-telemetry.ts`](../src/actions/admin-telemetry.ts), [`admin-performance.ts`](../src/actions/admin-performance.ts): Guarded by `getAdminContext()` (strict `isAdminRole`, never officers).
+- [`src/actions/admin-support.ts`](../src/actions/admin-support.ts): Splits officer ticket creation/reply actions (`getOfficerContext()`) from admin triage, alert acknowledgment, maintenance banner, and quota settings (`getAdminContext()`).
+- [`src/actions/officer.ts`](../src/actions/officer.ts) & [`src/actions/governance.ts`](../src/actions/governance.ts): Guarded by `getOfficerContext()` + `getTenantUserFilter(institutionId)` for directory/verification/health actions, while `submitTerminationAppealAction`, grievance submission, and broadcast acknowledgements authenticate active students/mentors via `verifySessionUser()`.
+- [`src/actions/jobs.ts`](../src/actions/jobs.ts): Restricts posting and referral triage (`refer`/`decline`) to verified mentors; restricts job browsing and referral applications to students within matching `institutionId`.
+- [`src/actions/mentorship.ts`](../src/actions/mentorship.ts), [`feedback.ts`](../src/actions/feedback.ts), [`chat.ts`](../src/actions/chat.ts), [`broadcast.ts`](../src/actions/broadcast.ts), [`tasks.ts`](../src/actions/tasks.ts): Enforce `verifySessionUser()`, role boundaries, mentorship contract ownership, 24-hour session rating windows, and `CHAT_MESSAGE_EDIT_WINDOW_MINUTES` (default 15 min).
 
 ---
 
@@ -156,14 +165,14 @@ Even after Edge Middleware, Server Component layouts re-verify the `access_token
 
 Implemented in [`src/lib/auth-security.ts`](../src/lib/auth-security.ts) and [`src/lib/redis.ts`](../src/lib/redis.ts):
 
-- **Origin / Referer Allow-List (`checkOrigin`):** Mutating methods (`POST`, `PUT`, `PATCH`, `DELETE`) verify `Origin` or `Referer` against `AUTH_TRUSTED_ORIGINS` (comma-separated origins, default `http://localhost:3000`).
+- **Origin / Referer Allow-List (`checkOrigin` & `checkOriginIfPresent`):** Mutating methods (`POST`, `PUT`, `PATCH`, `DELETE`) verify `Origin` or `Referer` against `AUTH_TRUSTED_ORIGINS`, `BETTER_AUTH_URL`, `PRODUCTION_APP_URL`, and trusted forwarded request origins. Auth and REST endpoints use `checkOriginIfPresent()` to permit non-browser API clients without an `Origin` header while enforcing origin checks on browser requests; `verify-totp` and `verify-email` enforce strict `checkOrigin()`.
 - **Double-Submit CSRF Cookie (`checkCsrf` & `GET /api/v1/me`):**
   - `GET /api/v1/me` generates a 32-byte `base64url` token via `csrfToken()`, sets a non-`HttpOnly` `csrf_token` cookie (`SameSite=Lax`), and returns the `X-CSRF-Token` response header.
-  - `checkCsrf()` compares the `csrf_token` cookie against the `x-csrf-token` request header using Node's constant-time `timingSafeEqual`.
+  - `checkCsrf()` compares the `csrf_token` cookie against the `x-csrf-token` request header using Node's constant-time `timingSafeEqual` (enforced by `checkRequest` / `requireRole`).
 - **Two-Tier Rate Limiting (`checkRateLimit` & `rateLimit`):**
-  1. Primary: Upstash Redis `INCR` + `EXPIRE` (`ratelimit:{key}`) with `400ms` timeout and automatic in-memory fallback if Redis fails (`AUTH_RATE_LIMIT_MAX_ATTEMPTS=5` per `AUTH_RATE_LIMIT_WINDOW_SECONDS=120` by default).
+  1. Primary: Upstash Redis `INCR` + `EXPIRE` (`ratelimit:{key}`) with `1200ms` default timeout (`REDIS_NETWORK_TIMEOUT_MS`) and automatic in-memory fallback if Redis fails (`AUTH_RATE_LIMIT_MAX_ATTEMPTS=5` per `AUTH_RATE_LIMIT_WINDOW_SECONDS=120` by default).
   2. Fallback: MongoDB `AuthRateLimit` collection with TTL `resetAt` index.
-  3. Applied to `/api/v1/auth/login`, `login-otp`, `send-otp`, `reset-password`, `verify-email`, `verify-totp`, and `session`.
+  3. Applied to `/api/v1/auth/login`, `login-otp`, `register`, `send-otp`, `reset-password`, `verify-email`, `verify-totp`, `admin-verify-2fa`, `refresh`, `/api/pusher/auth`, and `mentorships/*`.
 
 ---
 
@@ -183,10 +192,10 @@ Implemented in [`src/lib/auth-security.ts`](../src/lib/auth-security.ts) and [`s
 
 ---
 
-## Audit Logging & Governance
+## Audit Logging & Security Telemetry
 
-- **`AuditEntry` / `AuditLog` (`src/lib/models/Analytics.ts`):** Append-only `audit_entries` collection (`timestamps: { createdAt: true, updatedAt: false }`) indexed on `{ institutionId: 1, timestamp: -1 }` and `{ actorId: 1, timestamp: -1 }`.
-- Records `institutionId`, `actorId`, `actorRole`, `action`, `resource`, `resourceId`, and `details` (including mandatory justification reasons for officer verification approvals/rejections, capacity changes, and mentorship terminations).
+- **`AuditEntry` / `AuditLog` (`src/lib/models/Analytics.ts`):** Append-only `audit_entries` collection (`timestamps: { createdAt: true, updatedAt: false }`) indexed on `{ institutionId: 1, timestamp: -1 }` and `{ actorId: 1, timestamp: -1 }`. Records `institutionId`, `actorId`, `actorRole`, `action`, `resource`, `resourceId`, and `details` (including mandatory justification reasons for officer verification approvals/rejections, capacity changes, 7-day account terminations, and mentorship terminations).
+- **`SystemLog` (`src/lib/models/SystemLog.ts`):** 30-day structured platform & auth event log (`system_logs`) written via `writeSystemLog()` and forwarded best-effort to Grafana Cloud Loki (`src/lib/loki-logger.ts`). Records credential-free authentication telemetry via [`recordAuthEvent()`](../src/lib/auth-event-logger.ts) and unhandled route exceptions via [`onRequestError`](../src/instrumentation.ts). See [`Observability.md`](./Observability.md).
 
 ---
 

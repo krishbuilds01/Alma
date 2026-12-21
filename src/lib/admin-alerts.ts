@@ -13,7 +13,10 @@ import { DEFAULT_INSTITUTION_NAME } from "@/lib/config";
 import { buildAlmaEmailHtml, escapeHtml, sendAlmaEmail } from "@/lib/email";
 import { writeSystemLog } from "@/lib/models/SystemLog";
 import { broadcastAdminOpsEvent } from "@/lib/pusher-server";
-import { checkMlServiceHealth } from "@/lib/recommendation/embedding";
+import {
+  checkMlServiceHealth,
+  getConfiguredMlServiceUrl,
+} from "@/lib/recommendation/embedding";
 
 const EMAIL_THROTTLE_MS = 60 * 60 * 1000; // Max 1 email per fingerprint per 60 minutes
 
@@ -172,7 +175,7 @@ export async function raiseSystemAlert(input: {
             previewText: `[${input.severity.toUpperCase()}] ${input.title}`,
             institutionName: DEFAULT_INSTITUTION_NAME,
             ctaLabel: "Open System Alerts",
-            ctaPath: "/admin/alerts",
+            ctaPath: "/admin/health",
             ctaVariant: "dark",
             bodyHtml: `
               <h2 style="margin:0 0 10px 0;font-size:19px;font-weight:700;color:#2d2038;">${escapeHtml(input.title)}</h2>
@@ -270,7 +273,7 @@ export async function evaluateOperationalAlerts() {
   }
 
   // 2. ML recommendation service probe (only alert if ALMA_ML_SERVICE_URL / ML_SERVICE_URL is configured)
-  const mlUrl = (process.env.ALMA_ML_SERVICE_URL || process.env.ML_SERVICE_URL)?.trim();
+  const mlUrl = getConfiguredMlServiceUrl();
   if (mlUrl) {
     const mlHealthy = await checkMlServiceHealth().catch(() => false);
     if (!mlHealthy) {

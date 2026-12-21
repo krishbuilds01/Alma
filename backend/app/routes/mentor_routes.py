@@ -8,6 +8,7 @@ import os
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import JSONResponse
 
 from app.models.profile import (
     EmbeddingVectorResponse,
@@ -26,7 +27,16 @@ router = APIRouter(prefix="/api", tags=["mentors", "embeddings"])
 
 def _verify_internal_secret(request: Request) -> None:
     expected = os.getenv("ALMA_ML_INTERNAL_SECRET", "").strip()
+    require_auth = (
+        os.getenv("RENDER", "").strip().lower() == "true"
+        or os.getenv("ALMA_ML_REQUIRE_AUTH", "").strip().lower() == "true"
+    )
     if not expected:
+        if require_auth:
+            raise HTTPException(
+                status_code=503,
+                detail="Internal service authentication is required but ALMA_ML_INTERNAL_SECRET is not configured.",
+            )
         return
     provided = request.headers.get("x-alma-internal-secret", "")
     if not hmac.compare_digest(provided, expected):
@@ -46,7 +56,7 @@ def _get_services(request: Request) -> tuple[EmbeddingService, RecommendationSer
 
 
 @router.get("/health")
-def health_check(request: Request) -> dict[str, Any]:
+def health_check(request: Request) -> JSONResponse:
     emb: EmbeddingService | None = getattr(request.app.state, "embedding_service", None)
     rec: RecommendationService | None = getattr(request.app.state, "recommendation_service", None)
     db_ok = True
@@ -56,13 +66,17 @@ def health_check(request: Request) -> dict[str, Any]:
         logger.exception("Health check database query failed")
         db_ok = False
         db_counts = {"total_mentors": 0, "embedded_mentors": 0}
-    return {
+    payload = {
         "status": "ok" if (emb is not None and emb.is_loaded and db_ok) else "degraded",
         "model_loaded": bool(emb and emb.is_loaded),
         "database_ok": db_ok,
         "model_info": emb.get_model_info() if emb else None,
         "database": db_counts,
     }
+    return JSONResponse(
+        content=payload,
+        status_code=200 if payload["status"] == "ok" else 503,
+    )
 
 
 @router.get("/model-info")

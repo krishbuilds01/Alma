@@ -1,8 +1,9 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
-import { X, AlertTriangle, Loader2, LogOut, UserMinus, ShieldAlert } from "lucide-react";
+import { X, AlertTriangle, Loader2 } from "lucide-react";
 import { terminateMentorshipAction } from "@/actions/mentorship";
+import { ModalPortal } from "./modal-portal";
 
 export interface TerminateMentorshipModalProps {
   isOpen: boolean;
@@ -86,43 +87,41 @@ export function TerminateMentorshipModal({
   const isStudent = role === "student";
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
+    <ModalPortal>
+      <div
+        role="dialog"
+        aria-modal="true"
       aria-labelledby="terminate-modal-title"
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-stone-900/60 backdrop-blur-xs animate-fadeIn"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-deep/35 backdrop-blur-sm"
       onClick={(e) => {
         if (e.target === e.currentTarget && !isSubmitting) {
           onClose();
         }
       }}
     >
-      <div className="bg-white rounded-3xl border border-stone-200/90 shadow-2xl max-w-md w-full overflow-hidden animate-scaleIn transition-all">
+      <div className="alma-pop-in bg-white rounded-2xl border border-[#E6DDD0] shadow-[0_24px_60px_-15px_rgba(34,20,43,0.22)] max-w-md w-full overflow-hidden">
         {/* Modal Top Bar */}
-        <div className="flex items-center justify-between px-6 pt-6 pb-2">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-2xl bg-rose-50 border border-rose-200 text-rose-600 flex items-center justify-center shrink-0 shadow-2xs">
-              <AlertTriangle className="w-5 h-5 text-rose-600" />
-            </div>
-            <div>
-              <span className="uppercase tracking-widest text-[10px] font-semibold text-rose-600 font-mono">
-                {isStudent ? "EXIT MENTORSHIP" : "REMOVE MENTEE"}
-              </span>
-              <h2
-                id="terminate-modal-title"
-                className="text-lg font-bold font-serif text-stone-900 leading-snug"
-              >
-                {isStudent
-                  ? `Leave mentorship with ${targetName}?`
-                  : `Remove ${targetName} from mentees?`}
-              </h2>
-            </div>
+        <div className="flex items-start justify-between px-6 sm:px-7 pt-6 pb-4 border-b border-[#EFE7DA]">
+          <div>
+            <h2
+              id="terminate-modal-title"
+              className="text-xl font-semibold font-serif text-deep leading-snug"
+            >
+              {isStudent
+                ? `Leave mentorship with ${targetName}?`
+                : `Remove ${targetName} from mentees?`}
+            </h2>
+            <p className="text-xs text-muted mt-1">
+              {isStudent
+                ? "You can always send a new request later."
+                : "This immediately restores 1 mentorship capacity spot."}
+            </p>
           </div>
           <button
             type="button"
             onClick={onClose}
             disabled={isSubmitting}
-            className="w-8 h-8 rounded-full border border-stone-200 hover:bg-stone-100 flex items-center justify-center text-stone-400 hover:text-stone-700 transition-colors disabled:opacity-50 cursor-pointer"
+            className="p-1.5 rounded-full hover:bg-[#FAF4EC] text-muted hover:text-deep transition-colors disabled:opacity-50 cursor-pointer shrink-0"
             aria-label="Close modal"
           >
             <X className="w-4 h-4" />
@@ -130,56 +129,36 @@ export function TerminateMentorshipModal({
         </div>
 
         {/* Modal Body */}
-        <form onSubmit={handleConfirm} className="px-6 py-4 space-y-4">
-          {/* Detailed Warning Card */}
-          <div className="p-4 rounded-2xl bg-rose-50/70 border border-rose-100 text-rose-900 text-xs space-y-2">
-            <div className="flex items-start gap-2">
-              <ShieldAlert className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
-              <p className="font-semibold text-rose-950">
-                You will lose active connection and related communication:
-              </p>
-            </div>
-            <ul className="list-disc list-inside space-y-1 text-rose-800/90 pl-1">
-              <li>Direct 1:1 live messaging will be closed and disabled.</li>
-              <li>Shared meeting notes and active checklist tasks will be ended.</li>
-              <li>Any upcoming scheduled sessions will be automatically cancelled.</li>
-            </ul>
-          </div>
-
-          {/* Re-request notice / Capacity release highlight */}
-          <div className="p-3.5 rounded-2xl bg-stone-50 border border-stone-200 text-stone-600 text-xs">
-            {isStudent ? (
-              <p>
-                <strong className="text-stone-800">Fresh re-request:</strong> If you wish to reconnect later, you can send a new introduction request to {targetName} at any time from the mentor directory.
-              </p>
-            ) : (
-              <p>
-                <strong className="text-stone-800">Capacity restored:</strong> Removing this mentee immediately frees up 1 active spot in your mentoring capacity.
-              </p>
-            )}
+        <form onSubmit={handleConfirm} className="px-6 sm:px-7 py-5 space-y-4">
+          <div className="pl-3.5 border-l-2 border-rose-400 text-xs text-body space-y-1">
+            <p className="font-medium text-deep">
+              What changes immediately
+            </p>
+            <p className="text-muted leading-relaxed">
+              Direct messaging closes, shared workspace milestones stop syncing, and upcoming sessions with {targetName} are cancelled.
+            </p>
           </div>
 
           {/* Mandatory reason feedback */}
           <div>
-            <div className="flex items-center justify-between mb-1">
+            <div className="flex items-center justify-between mb-1.5">
               <label
                 htmlFor="termination-reason"
-                className="block text-xs font-semibold text-stone-800"
+                className="block text-xs font-semibold text-deep"
               >
-                {isStudent ? "Reason for leaving mentorship" : "Reason for removing mentee"}{" "}
-                <span className="text-rose-600 font-bold">*</span>
+                {isStudent ? "Reason for leaving" : "Reason for removal"} *
               </label>
-              <span className="text-[10px] text-stone-400 font-mono">
+              <span className="text-[11px] font-mono">
                 {reason.trim().length < 5 ? (
-                  <span className="text-rose-500 font-medium">Min 5 chars</span>
+                  <span className="text-muted">Min 5 chars</span>
                 ) : (
-                  <span className="text-emerald-600 font-medium">{reason.trim().length} chars</span>
+                  <span className="text-emerald-700 font-medium">{reason.trim().length} chars</span>
                 )}
               </span>
             </div>
             <textarea
               id="termination-reason"
-              rows={2}
+              rows={3}
               value={reason}
               onChange={(e) => {
                 setReason(e.target.value);
@@ -191,17 +170,13 @@ export function TerminateMentorshipModal({
               required
               placeholder={
                 isStudent
-                  ? "Required: Please let us know why you are leaving (e.g. goals achieved, scheduling conflicts, graduation)..."
-                  : "Required: Reason for removal (e.g. program completed, inactive mentee, topic pivot)..."
+                  ? "Share why you are leaving (e.g. goals completed, schedule shift)..."
+                  : "Reason for ending the pairing (e.g. program completed, schedule mismatch)..."
               }
-              className={`w-full px-3.5 py-2.5 rounded-xl border text-xs text-stone-900 placeholder:text-stone-400 focus:outline-none focus:ring-2 focus:ring-rose-500/20 focus:border-rose-500 transition-all resize-none disabled:bg-stone-50 ${
-                reason.trim().length > 0 && reason.trim().length < 5
-                  ? "border-rose-300 bg-rose-50/20"
-                  : "border-stone-200"
-              }`}
+              className="w-full px-3.5 py-2.5 rounded-xl border border-[#E6DDD0] bg-[#FAF6F0] text-sm text-deep placeholder:text-muted/70 focus:bg-white focus:outline-none focus:border-primary-600 transition-colors resize-none disabled:opacity-60"
             />
-            <p className="text-[10px] text-stone-400 mt-1">
-              This reason will be logged for the Placement &amp; Alumni Relations Officer audit trail.
+            <p className="text-[11px] text-muted mt-1">
+              Logged privately for your institutional program audit trail.
             </p>
           </div>
 
@@ -214,19 +189,19 @@ export function TerminateMentorshipModal({
           )}
 
           {/* Modal Action Buttons */}
-          <div className="pt-2 flex items-center justify-end gap-3">
+          <div className="pt-3 border-t border-[#EFE7DA] flex items-center justify-between gap-3">
             <button
               type="button"
               onClick={onClose}
               disabled={isSubmitting}
-              className="px-4 py-2.5 rounded-xl border border-stone-200 hover:bg-stone-50 text-stone-700 text-xs font-semibold transition-colors disabled:opacity-50 cursor-pointer"
+              className="px-3 py-2 text-xs font-medium text-muted hover:text-deep transition-colors disabled:opacity-50 cursor-pointer"
             >
-              Keep Mentorship
+              Keep mentorship
             </button>
             <button
               type="submit"
               disabled={isSubmitting || reason.trim().length < 5}
-              className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold shadow-xs hover:shadow-sm transition-all disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+              className="inline-flex items-center justify-center gap-1.5 px-5 py-2.5 rounded-full bg-rose-600 hover:bg-rose-700 text-white text-xs font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
             >
               {isSubmitting ? (
                 <>
@@ -234,20 +209,15 @@ export function TerminateMentorshipModal({
                   <span>Processing...</span>
                 </>
               ) : isStudent ? (
-                <>
-                  <LogOut className="w-3.5 h-3.5" />
-                  <span>Yes, Leave Mentorship</span>
-                </>
+                <span>Leave mentorship</span>
               ) : (
-                <>
-                  <UserMinus className="w-3.5 h-3.5" />
-                  <span>Yes, Remove Mentee</span>
-                </>
+                <span>Remove mentee</span>
               )}
             </button>
           </div>
         </form>
       </div>
     </div>
+    </ModalPortal>
   );
 }

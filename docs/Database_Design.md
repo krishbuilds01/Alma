@@ -5,12 +5,12 @@
 **Product:** Verified Alumni Mentorship Matching and Engagement Platform  
 **Project ID:** P11  
 **Document:** Database Design & Entity–Relationship Model  
-**Version:** 1.0  
-**Status:** Foundation Draft  
-**Database:** MongoDB 7+  
-**ODM:** Mongoose  
-**Architecture:** Track J — Path J1 (Next.js Full-Stack)  
-**Baselines:** P11 PRD v1.0, SRS v1.0, HLD v1.0
+**Version:** 1.1  
+**Status:** Implemented Production Schema (`ayush` branch, `0ce264f`)  
+**Database:** MongoDB 7+ (+ SQLite `alma_profiles.db` in FastAPI BGE ML service)  
+**ODM:** Mongoose (`^9.11.4`) — 18 schema files, 45 model registrations / 44 collections/models  
+**Architecture:** Track J — Path J1 (Next.js 16.3.4 Full-Stack + FastAPI BGE ML Service)  
+**Baselines:** P11 PRD, SRS, HLD (`docs/System_Architecture.md`)
 **Project Source:** `docs/P11_Project_Source.md` — P11 source extract
 **Engineering Standard:** Common Engineering Standard (CES)
 
@@ -141,30 +141,59 @@ Messages are therefore separate documents rather than an array embedded in a men
 ## 3.1 Logical Collection Structure
 
 ```text
-MongoDB
-├── institutions
-├── users
-├── alumni
-├── verification_requests
-├── expertise_tags
-├── mentor_capacities
-├── availability_windows
-├── student_profiles
-├── career_goals
-├── match_scores
-├── mentorship_requests
-├── mentorships
-├── sessions
-├── goals
-├── action_items
-├── feedback
-├── engagement_snapshots
-├── messages
-├── verification_documents
-├── programme_configurations
-├── placement_outcomes
-├── audit_entries
-└── outbox_events
+MongoDB (`src/lib/models/`, 18 schema files)
+├── Core Identity, Auth & Tenancy
+│   ├── institutions               (Institution)
+│   ├── users                      (User)
+│   ├── studentprofiles            (StudentProfile)
+│   ├── alumniprofiles             (MentorProfile & AlumniProfile / alias Alumnus)
+│   ├── authrefreshtokens          (AuthRefreshToken — TTL 30d)
+│   ├── authratelimits             (AuthRateLimit — TTL)
+│   └── authemailotps              (AuthEmailOtp — TTL)
+├── M1–M6 Core Mentorship & Scheduling
+│   ├── expertise_tags             (ExpertiseTag)
+│   ├── verification_documents     (VerificationDocument)
+│   ├── verification_requests      (VerificationRequest)
+│   ├── mentorcapacities           (MentorCapacity)
+│   ├── availability_windows       (AvailabilityWindow)
+│   ├── mentorship_goal_requests   (MentorshipGoalRequest)
+│   ├── recommendation_snapshots   (RecommendationSnapshot — 9 dimensions)
+│   ├── mentorshiprequests         (MentorshipRequest)
+│   ├── mentorships                (Mentorship)
+│   ├── sessions                   (Session)
+│   ├── mentorsessions             (MentorSession)
+│   └── mentorsessionslots         (MentorSessionSlot — 5-min unique guard)
+├── M3, M7, M9 Goals, Feedback & Realtime Messaging
+│   ├── goals                      (Goal)
+│   ├── career_goals               (CareerGoal)
+│   ├── actions                    (Action / aliases ActionItem, Task, MentorTask)
+│   ├── feedback                   (Feedback)
+│   ├── messages                   (Message)
+│   ├── sharednotes                (SharedNote)
+│   └── broadcasts                 (Broadcast w/ embedded poll.votes[])
+├── M4, M8, M10 Governance, Outcomes & Job Board
+│   ├── match_scores               (MatchScore)
+│   ├── engagement_snapshots       (EngagementSnapshot)
+│   ├── placement_outcomes         (PlacementOutcome)
+│   ├── programme_configurations   (ProgrammeConfiguration)
+│   ├── audit_entries              (AuditEntry / alias AuditLog)
+│   ├── outbox_events              (OutboxEvent — schema reserved)
+│   ├── grievances                 (Grievance)
+│   ├── officer_broadcasts         (OfficerBroadcast)
+│   ├── jobposts                   (JobPost — TTL expiresAt)
+│   └── jobreferralrequests        (JobReferralRequest)
+└── System Administration, Support & Telemetry
+    ├── support_tickets            (SupportTicket)
+    ├── support_messages           (SupportMessage)
+    ├── system_alerts              (SystemAlert)
+    ├── platform_settings          (PlatformSetting)
+    ├── email_dispatch_logs        (EmailDispatchLog — TTL 90d)
+    ├── api_latency_metrics        (ApiLatencyMetric — TTL 7d)
+    ├── load_test_runs             (LoadTestRun)
+    └── system_logs                (SystemLog — TTL 30d)
+
+SQLite (`backend/data/alma_profiles.db`)
+└── profiles (synced mentor capability text + 384-d BGE embeddings)
 ```
 
 The P11 source identifies the core data model as Alumnus,
@@ -181,31 +210,31 @@ requirements.
 
 | Entity / Collection | Module | Lifecycle | Purpose |
 |---|---|---|---|
-| Institution | Core | Long-lived | Institution/tenant scope |
-| User | Core | Long-lived | Authenticated identity and role |
-| Alumnus | M1 | Long-lived | Alumni/mentor profile |
-| VerificationRequest | M1 | Workflow | Verification lifecycle |
-| VerificationDocument | M1 | Quarantined/approved | Verification evidence metadata and validation state |
-| ExpertiseTag | M1 | Reference | Expertise taxonomy |
-| MentorCapacity | M2 | Current state | Mentor capacity |
-| AvailabilityWindow | M2 | Current/history | Availability periods |
-| StudentProfile | M3 | Long-lived | Student career profile |
-| CareerGoal | M3 | Long-lived | Student career goal |
-| MatchScore | M4 | Derived | Match/ranking result |
-| MentorshipRequest | M5 | Workflow | Student-to-mentor request |
-| Mentorship | M5 | Relationship | Mentoring relationship |
-| Session | M6 | Event | Mentoring session |
-| Goal | M7 | Relationship item | Mentoring goal |
-| ActionItem | M7 | Relationship item | Goal action |
-| Feedback | M7 | Historical | Student/mentor feedback |
-| EngagementSnapshot | M8 | Time-series | Engagement assessment |
-| Message | M9 | Conversation | Relationship message with edit/delete governance |
-| BroadcastMessage | M9 | Broadcast | Mentor announcements and community polls |
-| PollVote | M9 | Event | Mentee poll ballot submissions (unique per student) |
-| ProgrammeConfiguration | Cross-cutting | Versioned configuration | Institution-scoped administrator policies |
-| PlacementOutcome | M10 | Imported/long-lived | Authorized placement-outcome correlation data |
-| AuditEntry / AuditLog | Cross-cutting / M10 | Append-only | Privileged-action audit trail with mandatory reasons |
-| OutboxEvent | Cross-cutting | Dispatch workflow | Durable asynchronous event |
+| Institution (`institutions`) | Core | Long-lived | Institution/tenant scope (`INST-001`) |
+| User (`users`) | Core | Long-lived | Authenticated identity, 6 roles, 2FA, suspension, & 7-day termination state |
+| MentorProfile / AlumniProfile (`alumniprofiles`) | M1 | Long-lived | Verified alumni mentor profile + BGE capability embedding |
+| VerificationRequest (`verification_requests`) | M1 | Workflow | Credential review queue |
+| VerificationDocument (`verification_documents`) | M1 | Proof evidence | ID proof, extra documents, & `live_face_capture` selfies |
+| ExpertiseTag (`expertise_tags`) | M1 | Reference | Institution-controlled expertise taxonomy |
+| MentorCapacity (`mentorcapacities`) | M2 | Current state | Mentor `maxMentees`, `activeMentees`, & officer/mentor `pauseSource` |
+| AvailabilityWindow (`availability_windows`) | M2 | Availability | Defined recurring/calendar availability window schema |
+| StudentProfile (`studentprofiles`) | M3 | Long-lived | Student career, portfolio & skills profile |
+| CareerGoal (`career_goals`) | M3 | Long-lived | Student career milestone |
+| MentorshipGoalRequest (`mentorship_goal_requests`) | M4 | Workflow | Student mentorship goal intent + optional embedding |
+| RecommendationSnapshot (`recommendation_snapshots`) | M4 | Derived/Audit | Ranked 9-dimension match snapshot & outcomes |
+| MatchScore (`match_scores`) | M4 | Schema | Canonical M4 pair match snapshot schema |
+| MentorshipRequest (`mentorshiprequests`) | M5 | Workflow | Student-to-mentor request (`pending`/`accepted`/`declined`) |
+| Mentorship (`mentorships`) | M5 | Relationship | Active mentoring pairing (`active`/`completed`/`terminated`) |
+| Session (`sessions`) / MentorSession (`mentorsessions`) / MentorSessionSlot (`mentorsessionslots`) | M6 | Scheduling | Dual-layer sessions & 5-min unique overlap slots |
+| Goal (`goals`) / Action (`actions`) | M7 | Relationship | Goals, 3-ledger tasks (`linkedMenteeId`), & +20 pt gamification |
+| Feedback (`feedback`) | M7 | Historical | Post-session ratings (1–5) & 24h window feedback |
+| EngagementSnapshot (`engagement_snapshots`) | M8 | Time-series | Health snapshots (`thriving`/`healthy`/`at_risk`/`stalled`) |
+| Message (`messages`) & SharedNote (`sharednotes`) | M9 | Communication | Bilateral chat w/ edit/delete tombstones & shared notes |
+| Broadcast (`broadcasts`) | M9 | Broadcast | Mentor cohort announcements & embedded `poll.votes[]` |
+| Grievance (`grievances`) & OfficerBroadcast (`officer_broadcasts`) | M10 / Gov | Governance | Appeals/grievance threads & officer pop-up notices |
+| JobPost (`jobposts`) & JobReferralRequest (`jobreferralrequests`) | Jobs | Opportunity | Verified alumni job board (TTL) & referral requests |
+| SupportTicket, SupportMessage, SystemAlert, PlatformSetting, EmailDispatchLog, ApiLatencyMetric, LoadTestRun, SystemLog | Admin / Ops | Operational | Admin-officer support, alerts, budgets, telemetry, & 30d logs |
+| PlacementOutcome, ProgrammeConfiguration, AuditEntry/AuditLog, OutboxEvent | M10 / Cross | Governance | Outcomes, versioned policy, immutable audit trail, & outbox schema |
 
 ---
 
@@ -227,29 +256,40 @@ requirements.
 The uniqueness requirement is enforced by a unique index on
 `institutions.code`.
 
-## 5.2 User
+## 5.2 User (`users`)
+
+Implemented in [`src/lib/models/User.ts`](../src/lib/models/User.ts) with an automatic `pre("find" | "findOne" | "countDocuments")` hook (`excludeDeletedUsers`) that excludes `isDeleted: true` documents by default.
 
 | Field | Type | Required | Notes |
 |---|---|---:|---|
 | `_id` | ObjectId | Yes | Primary identifier |
-| `institutionId` | ObjectId | Yes | Tenant scope |
-| `externalIdentityId` | String | Yes | University SSO identity |
-| `role` | String | Yes | Application role |
-| `status` | String | Yes | `active` / `inactive` |
-| `createdAt` | Date | Yes | Creation |
-| `updatedAt` | Date | Yes | Update |
+| `email` | String | Yes | Unique, lowercase, trimmed |
+| `password` | String | Yes | `bcryptjs` hash (`select: false`) |
+| `name`, `designation`, `avatarUrl`, `bannerUrl` | String | No | Identity & Cloudinary/avatar URLs |
+| `role` | String | Yes | Default: `"student"` (see role enum below) |
+| `institutionId` | String | No | Tenant scope string (e.g. `"INST-001"`) |
+| `twoFactorEnabled` / `twoFactorSecret` | Boolean / String | No | Admin TOTP enrollment (`twoFactorSecret` has `select: false`) |
+| `verificationStatus` / `isVerified` | String / Boolean | No | `pending`, `verified`, `rejected` |
+| `mustChangePassword` | Boolean | No | Forces first-login password rotation for Admin-provisioned officers |
+| `isSuspended`, `suspendedAt`, `suspendedReason` | Boolean / Date / String | No | Immediate account suspension by System Admin |
+| `lastLoginAt`, `createdByAdminId` | Date / ObjectId | No | Admin audit attribution & activity |
+| `terminationStatus` | String | No | `"none"` (default) \| `"pending_termination"` (7-day grace window) |
+| `terminationReason`, `terminationRequestedAt`, `terminationScheduledFor`, `terminationRequestedBy` | String / Date / ObjectId | No | 7-day officer termination tracking |
+| `terminationAppealSubmitted`, `terminationAppealText`, `terminationAppealAt` | Boolean / String / Date | No | Formal `/account-notice` appeal metadata |
+| `studentProfile` / `mentorProfile` | Object | No | Embedded profile caches synchronized with standalone collections |
+| `isDeleted` | Boolean | No | Soft-delete flag (default `false`) |
+| `createdAt`, `updatedAt` | Date | Yes | Timestamps |
 
-Role values:
+Role values (`UserRole`):
 
 ```text
 student
+alumni
 alumni_mentor
 alumni_relations_officer
 placement_officer
 administrator
 ```
-
-**Constraint:** `(institutionId, externalIdentityId)` shall be unique.
 
 ---
 
@@ -312,30 +352,25 @@ to the verification workflow. VerificationRequest history is retained;
 new decisions create an auditable state change rather than overwriting
 the original submission evidence.
 
-## 6.3 VerificationDocument
+## 6.3 VerificationDocument (`verification_documents`)
 
 | Field | Type | Required | Notes |
 |---|---|---:|---|
 | `_id` | ObjectId | Yes | Primary identifier |
-| `institutionId` | ObjectId | Yes | Tenant scope |
-| `verificationRequestId` | ObjectId | Yes | Parent request |
-| `objectKey` | String | Yes | Private object-storage reference |
-| `fileName` | String | Yes | Submitted file name |
-| `declaredContentType` | String | Yes | Caller declaration |
-| `detectedContentType` | String | No | Server-detected type after upload |
-| `sizeBytes` | Number | Yes | Validated object size |
+| `institutionId` | String | No | Tenant scope (default `"INST-001"`) |
+| `verificationRequestId` | ObjectId | No | Parent `VerificationRequest._id` |
+| `userId` | ObjectId | Yes | Applicant `User._id` |
+| `documentType` | String | No | `"institutional_id_proof"`, `"additional_document"`, or `"live_face_capture"` (live webcam frame) |
+| `objectKey` | String | Yes | Cloudinary `public_id` or fallback key |
+| `fileName`, `fileUrl` | String | Yes | Uploaded filename and Cloudinary HTTPS URL (or bounded data-URI fallback) |
+| `declaredContentType`, `detectedContentType` | String | No | MIME metadata |
+| `sizeBytes` | Number | No | Validated byte size |
 | `status` | String | Yes | `pending_upload`, `validating`, `approved`, `rejected` |
-| `validationMessage` | String | No | Sanitized validation result |
-| `uploadedAt` | Date | No | Upload completion |
-| `validatedAt` | Date | No | Validation completion |
-| `scannedAt` | Date | No | Malware-scan completion |
-| `createdAt` | Date | Yes | Creation |
-| `updatedAt` | Date | Yes | Update |
+| `validationMessage` | String | No | Validation detail |
+| `uploadedAt`, `validatedAt`, `scannedAt` | Date | No | Lifecycle timestamps |
+| `createdAt`, `updatedAt` | Date | Yes | Timestamps |
 
-Uploaded objects remain quarantined and unavailable to reviewers until
-server-side size, magic-byte/MIME, and malware checks succeed. The object
-storage adapter owns binary access; MongoDB stores only metadata and the
-private object reference.
+Verification proofs are uploaded via Cloudinary (`src/lib/cloudinary.ts`) and kept separate from student-facing projections.
 
 ## 6.4 ExpertiseTag
 
@@ -354,17 +389,20 @@ Controlled taxonomy is preferred over duplicated free-form values.
 
 # 7. M2 — Capacity and Availability
 
-## 7.1 MentorCapacity
+## 7.1 MentorCapacity (`mentorcapacities`)
 
-| Field | Type | Required |
-|---|---|---:|
-| `_id` | ObjectId | Yes |
-| `institutionId` | ObjectId | Yes |
-| `alumnusId` | ObjectId | Yes |
-| `maxConcurrentMentees` | Number | Yes |
-| `activeMentees` | Number | Yes |
-| `acceptingNewMentees` | Boolean | Yes |
-| `updatedAt` | Date | Yes |
+| Field | Type | Required | Notes |
+|---|---|---:|---|
+| `_id` | ObjectId | Yes | Primary identifier |
+| `mentorId` | ObjectId | Yes | Unique ref `User._id` |
+| `maxMentees` | Number | Yes | Maximum concurrent mentees (`min: 0`) |
+| `activeMentees` | Number | No | Current active count (`default: 0`) |
+| `pendingReservations` | Number | No | Optional reservation count (`default: 0`) |
+| `acceptingRequests` | Boolean | No | Request acceptance toggle (`default: true`) |
+| `status` | String | No | `available`, `near_capacity`, `at_capacity`, `paused` |
+| `pauseSource` | String | No | `"officer"` \| `"mentor"` |
+| `pauseReason`, `pausedAt`, `pausedBy`, `pausedByName` | String / Date / ObjectId | No | Officer/mentor pause attribution |
+| `createdAt`, `updatedAt` | Date | Yes | Timestamps |
 
 Invariant:
 
@@ -472,80 +510,59 @@ Embedded sub-documents inside `StudentProfile.experience`:
 
 ---
 
-# 9. M4 — Matching
+# 9. M4 — Matching (`match_scores` & `recommendation_snapshots`)
 
-## 9.1 MatchScore
+## 9.1 RecommendationSnapshot (`recommendation_snapshots`) — Active M4 Output
+
+Persisted by `recommendMentors()` ([`src/lib/recommendation/engine.ts`](../src/lib/recommendation/index.ts)) and queried for auditability and outcome tracking:
 
 | Field | Type | Required | Notes |
 |---|---|---:|---|
 | `_id` | ObjectId | Yes | Primary identifier |
-| `institutionId` | ObjectId | Yes | Tenant scope |
-| `studentProfileId` | ObjectId | Yes | Student |
-| `alumnusId` | ObjectId | Yes | Candidate mentor |
-| `score` | Number | Yes | Ranking score |
-| `rank` | Number | Yes | Result rank |
-| `reasons` | Array[String] | Yes | Explanation |
-| `generatedAt` | Date | Yes | Calculation time |
-| `matchingVersion` | String | No | Configuration/version |
+| `requestId` | ObjectId | No | References `MentorshipGoalRequest._id` |
+| `studentId` | ObjectId | Yes | References student `User._id` |
+| `institutionId` | String | Yes | Tenant scope (default `"INST-001"`) |
+| `recommendedMentors` | Array[Object] | Yes | `{ mentorId, rank, finalScore, scoreBreakdown, reasons[] }` where `scoreBreakdown` records 9 dimensions: `semantic`, `skillCoverage`, `careerRelevance`, `interestAlignment`, `mentoringCapability`, `seniority`, `availability`, `reliability`, `rating` |
+| `selectedMentorId` | ObjectId | No | Chosen mentor if requested |
+| `requestOutcome` | String | Yes | `none`, `requested`, `accepted`, `rejected`, `session_completed`, `goal_achieved` |
+| `weightsUsed` | Map[Number] | Yes | Snapshot of factor weights used |
+| `generatedAt`, `createdAt`, `updatedAt` | Date | Yes | Timestamps |
 
-Matching is computed on demand. A stored match result is a derived snapshot and must not be the authoritative source for mentor eligibility or capacity.
+## 9.2 MatchScore (`match_scores`) & MentorshipGoalRequest (`mentorship_goal_requests`)
+
+- `MatchScore` preserves the canonical pair match snapshot schema (`studentProfileId`, `studentId`, `alumnusId`, `mentorId`, `score` `0–100`, `rank`, `reasons[]`, `matchingVersion`, `generatedAt`).
+- `MentorshipGoalRequest` stores structured student goal requests (`title`, `goal`, `needs[]`, `targetRole`, `targetIndustry`, `problemDescription`, `preferredMentoringStyle`, `preferredLanguage`, `meetingPreference`, `availabilitySchedule[]`, `status`: `active` \| `draft` \| `fulfilled` \| `archived`, `embedding[]`).
 
 ---
 
 # 10. M5 — Requests and Mentorship
 
-## 10.1 MentorshipRequest
+## 10.1 MentorshipRequest (`mentorshiprequests`)
 
-| Field | Type | Required |
-|---|---|---:|
-| `_id` | ObjectId | Yes |
-| `institutionId` | ObjectId | Yes |
-| `studentUserId` | ObjectId | Yes |
-| `mentorAlumnusId` | ObjectId | Yes |
-| `status` | String | Yes |
-| `message` | String | No |
-| `declineReason` | String | No |
-| `createdAt` | Date | Yes |
-| `expiresAt` | Date | Yes |
-| `respondedAt` | Date | No |
-| `respondedBy` | ObjectId | No |
+| Field | Type | Required | Notes |
+|---|---|---:|---|
+| `_id` | ObjectId | Yes | Primary identifier |
+| `studentId` | ObjectId | Yes | References student `User._id` |
+| `mentorId` | ObjectId | Yes | References mentor `User._id` |
+| `status` | String | Yes | `pending`, `accepted`, `declined` |
+| `message` | String | No | Student intro note |
+| `createdAt`, `updatedAt` | Date | Yes | Timestamps |
 
-Allowed lifecycle:
+A partial unique index on `{ studentId: 1, mentorId: 1 }` (`status: "pending"`) prevents duplicate pending requests between the same pair. *(Note: automated 14-day background request expiry sweep is deferred without an active BullMQ/cron worker.)*
 
-```text
-pending
- ├── accepted
- ├── declined
- └── expired
-```
+## 10.2 Mentorship (`mentorships`)
 
-Only pending requests may be accepted/declined; only unanswered pending requests may expire.
+| Field | Type | Required | Notes |
+|---|---|---:|---|
+| `_id` | ObjectId | Yes | Primary identifier |
+| `studentId` | ObjectId | Yes | References student `User._id` |
+| `mentorId` | ObjectId | Yes | References mentor `User._id` |
+| `startDate` | Date | Yes | Relationship activation timestamp |
+| `status` | String | Yes | `active`, `completed`, `terminated` |
+| `isDeleted` | Boolean | No | Soft-delete flag filtered via Mongoose `pre` hooks |
+| `createdAt`, `updatedAt` | Date | Yes | Timestamps |
 
-## 10.2 Mentorship
-
-| Field | Type | Required |
-|---|---|---:|
-| `_id` | ObjectId | Yes |
-| `institutionId` | ObjectId | Yes |
-| `studentUserId` | ObjectId | Yes |
-| `mentorAlumnusId` | ObjectId | Yes |
-| `sourceRequestId` | ObjectId | Yes |
-| `status` | String | Yes |
-| `startedAt` | Date | Yes |
-| `endedAt` | Date | No |
-| `createdAt` | Date | Yes |
-| `updatedAt` | Date | Yes |
-
-Suggested status:
-
-```text
-active
-ended
-```
-
-`sourceRequestId` establishes the request that created the relationship.
-
-Creation must be idempotent.
+Partial unique index `{ studentId: 1, mentorId: 1 }` (`status: "active"`) prevents duplicate active pairings.
 
 ---
 
@@ -568,15 +585,16 @@ The `Session` model records scheduled meetings between alumni mentors and studen
 | `title` | String | Yes | Session topic / agenda description |
 | `date` | Date | Yes | Scheduled date of session (UTC normalized, indexed) |
 | `time` | String | Yes | Session start time representation (e.g. `15:00` or `03:00 PM`) |
-| `durationMinutes` | Number | Yes | Dynamic session length in minutes (5 to 480 mins, default: 45) |
-| `location` | String | Yes | Alma video room URL (`https://meet.alma.edu/session/...`) or external link |
+| `durationMinutes` | Number | Yes | Session length in minutes (15 to 240 mins, default: 45) |
+| `location` | String | Yes | Meeting URL (Server Actions/modal may generate `https://meet.alma.edu/session/...` or external link) |
 | `status` | String | Yes | `scheduled`, `completed`, or `cancelled` (default: `scheduled`) |
+| `noteId` | ObjectId | No | Optional linked `SharedNote._id` |
 | `prerequisites` | Array[String] | No | Recommended student preparation items / agenda points |
 | `isDeleted` | Boolean | No | Soft-delete flag (default: false) |
 | `createdAt` | Date | Yes | Creation timestamp |
 | `updatedAt` | Date | Yes | Update timestamp |
 
-## 11.2 MentorSession Model (`mentorSessions`)
+## 11.2 MentorSession Model (`mentorsessions`)
 
 The `MentorSession` model provides rigorous temporal bounding (`startTime` to `endTime`) and multi-mentee Multikey referencing.
 
@@ -589,7 +607,7 @@ The `MentorSession` model provides rigorous temporal bounding (`startTime` to `e
 | `startTime` | Date | Yes | Exact meeting start time (UTC) |
 | `endTime` | Date | Yes | Computed server-side: `startTime + (durationMinutes * 60000)` |
 | `durationMinutes` | Number | Yes | Session length in minutes (15 to 240 mins) |
-| `meetingLink` | String | Yes | Verified video call URL (`meet.google.com`, `zoom.us`, `meet.alma.edu`, `8x8.vc`) |
+| `meetingLink` | String | Yes | Allow-listed HTTPS video URL enforced by `POST /api/sessions`: `meet.google.com`, `zoom.us`, `meet.jit.si`, or `8x8.vc` |
 | `status` | String | Yes | `scheduled`, `cancelled`, or `completed` (default: `scheduled`) |
 | `requestId` | String | No | Client-provided idempotency key for safe duplicate submission protection |
 | `createdAt` | Date | Yes | Creation timestamp |
@@ -669,9 +687,10 @@ The `Action` model represents concrete actionable items created either by studen
 | `dueDate` | Date | Yes | Mandatory target completion date |
 | `completed` | Boolean | Yes | Completion flag (default: false) |
 | `completedAt` | Date | No | Exact UTC timestamp of completion |
-| `studentId` | ObjectId | Yes | References `User._id` of student (indexed) |
+| `studentId` | ObjectId | No | References `User._id` of student (indexed) |
 | `mentorId` | ObjectId | No | References assigning mentor `User._id` (indexed for mentor-scoped isolation) |
 | `mentorshipId` | ObjectId | No | References specific `Mentorship._id` |
+| `linkedMenteeId` | ObjectId | No | Nullable `User._id` linking mentor-created tasks to a specific mentee |
 | `goalId` | ObjectId | No | Optional reference to overarching `Goal._id` |
 | `addedBy` | String | Yes | Author role: `"student"` or `"mentor"` (default: `"student"`) |
 | `status` | String | Yes | Lifecycle status: `"active"` or `"archived"` (default: `"active"`) |
@@ -731,45 +750,40 @@ Shared notes allow mentors to publish guidance notes, code review comments, and 
 | `createdAt` | Date | Yes | Timestamp (filtered strictly: `createdAt >= Mentorship.startDate`) |
 | `updatedAt` | Date | Yes | Update timestamp |
 
-## 12.4 Feedback Model (`feedbacks`)
+## 12.4 Feedback Model (`feedback`)
 
 | Field | Type | Required | Notes |
 |---|---|---:|---|
 | `_id` | ObjectId | Yes | Primary identifier |
-| `institutionId` | ObjectId | No | Tenant isolation identifier |
+| `institutionId` | String | No | Tenant isolation identifier (default `"INST-001"`) |
+| `mentorId` | ObjectId | No | References rated mentor `User._id` (indexed) |
 | `mentorshipId` | ObjectId | Yes | References `Mentorship._id` |
+| `sessionId` | ObjectId | No | References `Session._id` (partial unique `{ sessionId: 1, submittedBy: 1 }`) |
 | `submittedBy` | ObjectId | Yes | References `User._id` |
 | `submittedByRole` | String | Yes | `"student"` or `"mentor"` |
-| `rating` | Number | Yes | Numeric rating (1 to 5 integer scale) |
+| `rating` | Number | Yes | Numeric rating (1 to 5 scale) |
 | `comments` | String | No | Qualitative written feedback |
+| `aspects` | Object | No | `{ preparation, punctuality, guidanceQuality, actionability }` (1–5) |
 | `submittedAt` | Date | Yes | Submission timestamp |
 
 ---
 
-# 13. M8 — Engagement
+# 13. M8 — Engagement (`engagement_snapshots`)
 
 ## 13.1 EngagementSnapshot
 
-| Field | Type | Required |
-|---|---|---:|
-| `_id` | ObjectId | Yes |
-| `institutionId` | ObjectId | Yes |
-| `mentorshipId` | ObjectId | Yes |
-| `status` | String | Yes |
-| `lastMeaningfulActivityAt` | Date | No |
-| `assessedAt` | Date | Yes |
-| `criteriaVersion` | String | No |
-| `nudgeIssuedAt` | Date | No |
-
-Suggested status:
-
-```text
-healthy
-at_risk
-inactive
-```
-
-The exact engagement thresholds remain configurable and are not hard-coded into the schema.
+| Field | Type | Required | Notes |
+|---|---|---|---|
+| `_id` | ObjectId | Yes | Primary identifier |
+| `institutionId` | String | No | Tenant scope (default `"INST-001"`) |
+| `mentorshipId` | ObjectId | Yes | References `Mentorship._id` |
+| `status` | String | Yes | `thriving` \| `healthy` \| `at_risk` \| `stalled` |
+| `score` | Number | No | Health score |
+| `lastMeaningfulActivityAt` | Date | No | Latest session/activity timestamp |
+| `daysSinceLastActivity` | Number | No | Computed inactivity duration |
+| `criteriaVersion` | String | No | Default `"v1.0"` |
+| `nudgeIssuedAt` | Date | No | Last nudge timestamp (cooldown guard) |
+| `assessedAt` | Date | Yes | Assessment timestamp |
 
 ---
 
@@ -799,10 +813,12 @@ The `Message` model supports bilateral, real-time communication scoped strictly 
 
 ## 14.2 Real-Time WebSocket Infrastructure (Pusher)
 
-Alma delivers sub-millisecond bilateral message dispatch via Pusher WebSockets with graceful HTTP long-polling fallback:
-- **Private Channel Naming:** `private-mentorship-${mentorshipId}`
-- **Event Names:** `new-message`, `message-edited`, `message-deleted`
-- **Security Boundary:** Channel authorization requires an active session cookie and enforces that `requestUser._id` equals either `mentorship.studentId` or `mentorship.mentorId`. Third parties cannot subscribe to or listen on private channels.
+Alma delivers bilateral message, support, and ops dispatch via Pusher Channels with HTTP fallback:
+- **Private Channels (`POST /api/pusher/auth`):**
+  - `private-chat-${mentorshipId}`: `new-message`, `message-edited`, `message-deleted` (authorized strictly for active bilateral `studentId`/`mentorId`).
+  - `private-support-${ticketId}`: officer–admin support ticket replies (authorized for `isAdminRole` or owning `isOfficerRole`).
+  - `private-admin-ops`: admin operational telemetry (authorized strictly for `isAdminRole`).
+- **Cohort Broadcast Channel:** `mentor-broadcast-${mentorId}` (dispatched via `broadcastToMentorChannel()` for announcements and poll updates).
 
 ## 14.3 Privacy & Contact Detail Shielding (Invariant 2)
 
@@ -816,39 +832,21 @@ Sent messages are editable only within an institution-configured time window:
 - After the window elapses, the server rejects edit mutations with an HTTP 400 error.
 - Deletions are soft (`isDeleted: true`); UI shows `"This message was deleted"` and attachments are purged.
 
-## 14.5 Mentor Broadcasts & Community Polling
+## 14.5 Mentor Broadcasts & Community Polling (`broadcasts`)
 
-Mentors can dispatch broadcast announcements or interactive community polls to all their active mentees simultaneously.
+Mentors dispatch announcements and single/multi-choice community polls via `src/actions/broadcast.ts` stored in the **`Broadcast`** collection (`broadcasts`), with ballots stored inside an embedded **`poll.votes[]`** array updated atomically via MongoDB `$pull` / `$push`:
 
-### 14.5.1 BroadcastMessage Model (`broadcastMessages`)
 | Field | Type | Required | Notes |
 |---|---|---:|---|
 | `_id` | ObjectId | Yes | Primary identifier |
-| `mentorId` | ObjectId | Yes | References author mentor `User._id` (indexed) |
-| `type` | String | Yes | `"announcement"` or `"poll"` |
-| `title` | String | Yes | Broadcast topic or poll question |
-| `content` | String | No | Detailed announcement body |
-| `pollOptions` | Array[Object] | No | Array of `{ text: string, votes: number }` |
-| `allowMultipleVotes` | Boolean | No | Allows selecting multiple poll options |
-| `pollExpiresAt` | Date | No | Optional ballot closing date |
-| `isDeleted` | Boolean | Yes | Soft-delete flag (default: false) |
-| `createdAt` | Date | Yes | Creation timestamp |
-| `updatedAt` | Date | Yes | Update timestamp |
+| `mentorId` | ObjectId | Yes | References author mentor `User._id` (indexed `{ mentorId: 1, createdAt: -1 }`) |
+| `institutionId` | String | No | Tenant scope (default `"INST-001"`) |
+| `content` | String | No | Announcement body (max 5000 chars) |
+| `pinned` | Boolean | No | Pin toggle (`default: false`) |
+| `poll` | Object | No | Nullable embedded poll: `{ question, options: [{ id, text }], allowMultipleAnswers, showVotersToMentees, isClosed, votes: [{ studentId, optionIds[], votedAt }] }` |
+| `createdAt`, `updatedAt` | Date | Yes | Timestamps |
 
-### 14.5.2 PollVote Model (`pollVotes`)
-| Field | Type | Required | Notes |
-|---|---|---:|---|
-| `_id` | ObjectId | Yes | Primary identifier |
-| `broadcastId` | ObjectId | Yes | References parent `BroadcastMessage._id` (indexed) |
-| `studentId` | ObjectId | Yes | References voting student `User._id` (indexed) |
-| `selectedOptionIndices`| Array[Number] | Yes | Zero-based indices of chosen options |
-| `createdAt` | Date | Yes | Ballot submission timestamp |
-
-**Unique Voting Constraint:**
-```javascript
-PollVoteSchema.index({ broadcastId: 1, studentId: 1 }, { unique: true });
-```
-Prevents ballot stuffing by ensuring each student votes at most once per poll.
+Polls are closed manually via `poll.isClosed` rather than scheduled expiry workers, and `showVotersToMentees` defaults to `false` for mentee ballot privacy.
 
 ---
 
@@ -945,37 +943,33 @@ idempotent, and an event is marked `dispatched` only after successful
 submission to the background queue. Event payloads must not contain
 unnecessary personal or restricted contact data.
 
-## 15.3 AuditEntry
+## 15.5 AuditEntry / AuditLog Model (`audit_entries`)
 
-| Field | Type | Required |
-|---|---|---:|
-| `_id` | ObjectId | Yes |
-| `institutionId` | ObjectId | Yes |
-| `actorUserId` | ObjectId | Yes |
-| `action` | String | Yes |
-| `targetType` | String | Yes |
-| `targetId` | ObjectId | Yes |
-| `before` | Object | No |
-| `after` | Object | No |
-| `timestamp` | Date | Yes |
-| `ipAddress` | String | No |
-| `metadata` | Object | No |
-
-Audit entries are append-only and must not contain unnecessary personal information.
-
-## 15.5 AuditLog Model (`auditLogs`) — Mandatory Officer Justification Trail
-
-Alma implements an immutable audit log collection specifically recording privileged officer operations, verification decisions, and relationship terminations. Every mutation requires a mandatory, non-empty justification reason.
+`AuditEntry` (re-exported with alias `AuditLog` in `src/lib/models/Analytics.ts`) records immutable compliance events for officer verification reviews, capacity overrides, mentorship/account terminations, and admin lifecycle actions:
 
 | Field | Type | Required | Notes |
 |---|---|---:|---|
 | `_id` | ObjectId | Yes | Primary identifier |
-| `officerId` | ObjectId | Yes | References executing officer / user `User._id` (indexed) |
-| `actionType` | String | Yes | `"approve_verification"`, `"reject_verification"`, `"override_capacity"`, `"terminate_mentorship"` |
-| `targetId` | String | Yes | Identifier of target verification request, user, or mentorship |
-| `reason` | String | Yes | Mandatory non-empty justification reason string (trimmed, min 3 chars) |
-| `metadata` | Object | No | Contextual audit metadata (e.g. mentor name, graduation year, prior status) |
-| `createdAt` | Date | Yes | Immutable creation timestamp |
+| `institutionId` | String | No | Tenant scope (default `"INST-001"`) |
+| `actorId` | ObjectId | No | Executing actor `User._id` (indexed) |
+| `actorRole` | String | No | Role at time of action |
+| `action` | String | Yes | Audited action identifier |
+| `resource` | String | Yes | Target resource type (indexed with `institutionId`) |
+| `resourceId` | String | No | Target record identifier |
+| `details` | Mixed | No | Contextual justification / before-after payload |
+| `ipAddress`, `userAgent` | String | No | Request provenance |
+| `timestamp`, `createdAt` | Date | Yes | Immutable creation timestamp (`updatedAt: false`) |
+
+---
+
+# 15A. Governance, Job Board & Admin Operations Schemas
+
+| Domain | Collections | Model Source | Key Schemas & Rules |
+|---|---|---|---|
+| **Governance & Appeals** | `grievances`, `officer_broadcasts` | `Grievance.ts`, `OfficerBroadcast.ts` | `Grievance`: `category` (`mentor_misconduct`, `student_misconduct`, `pause_dispute`, `termination_appeal`, `platform_issue`, `other`), `status` (`open`, `under_review`, `resolved`, `dismissed`), threaded `messages[]`. `OfficerBroadcast`: `targetAudience` (`alumni`, `mentees`, `both`), `priority`, `acknowledgedBy[]`. |
+| **Alumni Job & Referral Board** | `jobposts`, `jobreferralrequests` | `JobPost.ts` | `JobPost`: TTL index on `expiresAt` (`expireAfterSeconds: 0`), `offersReferral`, `referralLimit`. `JobReferralRequest`: unique `{ jobPostId: 1, studentId: 1 }`, `status` (`pending`, `referred`, `declined`). |
+| **Admin Ops & Observability** | `support_tickets`, `support_messages`, `system_alerts`, `platform_settings`, `email_dispatch_logs`, `api_latency_metrics`, `load_test_runs`, `system_logs` | `AdminOps.ts`, `SystemLog.ts` | 7-day TTL on `api_latency_metrics`; 30-day TTL on `system_logs`; 90-day TTL on `email_dispatch_logs`; deduplicated `SystemAlert.fingerprint`; `LoadTestRun` percentile metrics (`p50Ms`, `p95Ms`, `p99Ms`). |
+| **FastAPI ML Vector Store** | SQLite `profiles` (`backend/data/alma_profiles.db`) | `backend/app/db.py` | Stores synced mentor text hashes, `BAAI/bge-small-en-v1.5` 384-d embeddings, and normalized profile metadata for Stage 1 vector search. |
 
 ---
 
@@ -984,199 +978,114 @@ Alma implements an immutable audit log collection specifically recording privile
 ```mermaid
 erDiagram
     INSTITUTION ||--o{ USER : contains
-    INSTITUTION ||--o{ ALUMNUS : scopes
-    USER ||--o| ALUMNUS : has
-    INSTITUTION ||--o{ STUDENT_PROFILE : scopes
+    USER ||--o| ALUMNI_PROFILE : has
     USER ||--o| STUDENT_PROFILE : has
-
-    ALUMNUS ||--o{ VERIFICATION_REQUEST : submits
+    USER ||--o| MENTOR_CAPACITY : owns
+    USER ||--o{ VERIFICATION_REQUEST : submits
     VERIFICATION_REQUEST ||--o{ VERIFICATION_DOCUMENT : contains
-    ALUMNUS ||--o| MENTOR_CAPACITY : owns
-    ALUMNUS ||--o{ AVAILABILITY_WINDOW : defines
-    ALUMNUS }o--o{ EXPERTISE_TAG : has
-
-    STUDENT_PROFILE ||--o{ CAREER_GOAL : contains
-
-    STUDENT_PROFILE ||--o{ MATCH_SCORE : receives
-    ALUMNUS ||--o{ MATCH_SCORE : candidate
-
-    USER ||--o{ MENTORSHIP_REQUEST : sends
-    ALUMNUS ||--o{ MENTORSHIP_REQUEST : receives
-    MENTORSHIP_REQUEST ||--o| MENTORSHIP : creates
-
-    USER ||--o{ MENTORSHIP : student
-    ALUMNUS ||--o{ MENTORSHIP : mentor
-    MENTORSHIP ||--o{ SESSION : has
-    MENTORSHIP ||--o{ GOAL : has
-    GOAL ||--o{ ACTION_ITEM : contains
-    MENTORSHIP ||--o{ FEEDBACK : receives
-    MENTORSHIP ||--o{ ENGAGEMENT_SNAPSHOT : assessed
-    MENTORSHIP ||--o{ MESSAGE : contains
-    USER ||--o{ BROADCAST_MESSAGE : creates
-    BROADCAST_MESSAGE ||--o{ POLL_VOTE : collects
-    USER ||--o{ POLL_VOTE : submits
-    USER ||--o{ AUDIT_LOG : audits
-
-    INSTITUTION ||--o{ PLACEMENT_OUTCOME : records
-    USER ||--o{ PLACEMENT_OUTCOME : has
-    INSTITUTION ||--o{ PROGRAMME_CONFIGURATION : configures
-
-    INSTITUTION ||--o{ AUDIT_ENTRY : scopes
-    USER ||--o{ AUDIT_ENTRY : performs
-    INSTITUTION ||--o{ OUTBOX_EVENT : scopes
+    USER ||--o{ MENTORSHIP_GOAL_REQUEST : creates
+    MENTORSHIP_GOAL_REQUEST ||--o{ RECOMMENDATION_SNAPSHOT : ranks
+    USER ||--o{ MENTORSHIP_REQUEST : sends_or_receives
+    USER ||--o{ MENTORSHIP : participates
+    MENTORSHIP ||--o{ SESSION : schedules
+    USER ||--o{ MENTOR_SESSION : books
+    MENTOR_SESSION ||--o{ MENTOR_SESSION_SLOT : reserves
+    MENTORSHIP ||--o{ GOAL : tracks
+    GOAL ||--o{ ACTION : breaks_down
+    MENTORSHIP ||--o{ FEEDBACK : rates
+    MENTORSHIP ||--o{ ENGAGEMENT_SNAPSHOT : assesses
+    MENTORSHIP ||--o{ MESSAGE : messages
+    USER ||--o{ BROADCAST : publishes_polls
+    USER ||--o{ GRIEVANCE : appeals_or_reports
+    USER ||--o{ OFFICER_BROADCAST : announces
+    USER ||--o{ JOB_POST : posts
+    JOB_POST ||--o{ JOB_REFERRAL_REQUEST : receives
+    USER ||--o{ SUPPORT_TICKET : opens
+    SUPPORT_TICKET ||--o{ SUPPORT_MESSAGE : threads
+    INSTITUTION ||--o{ AUDIT_ENTRY : audits
 ```
 
 ## Relationship Summary
 
 ```text
 Institution
- └── Users
-
-User
- ├── StudentProfile
- └── Alumnus
-
-Alumnus
- ├── VerificationRequest(s)
- ├── MentorCapacity
- ├── AvailabilityWindow(s)
- ├── ExpertiseTag(s)
- ├── MentorshipRequest(s)
- └── Mentorship(s)
-
-StudentProfile
- ├── CareerGoal(s)
- ├── MatchScore(s)
- └── MentorshipRequest(s)
-
-Mentorship
- ├── Session(s)
- ├── Goal(s)
- │    └── ActionItem(s)
- ├── Feedback(s)
- ├── EngagementSnapshot(s)
- └── Message(s)
+ ├── Users (6 roles across Student / Mentor / Officer / Admin portals)
+ ├── VerificationRequest(s) -> VerificationDocument(s) (id_proof, extra, live_face_capture)
+ ├── Mentorship(s) -> Message(s), SharedNote(s), Goal(s)/Action(s), Feedback, EngagementSnapshot
+ ├── MentorSession(s) -> MentorSessionSlot(s) (5-min unique overlap lock)
+ ├── Broadcast(s) (w/ embedded poll.votes[]) & OfficerBroadcast(s)
+ ├── Grievance(s), JobPost(s) -> JobReferralRequest(s)
+ └── SupportTicket(s) -> SupportMessage(s), SystemAlert(s), SystemLog(s), ApiLatencyMetric(s)
 ```
 
 ---
 
 # 17. Indexes and Query Strategy
 
-Indexes are designed from actual query patterns.
+Indexes are defined directly in Mongoose schemas (`src/lib/models/`):
 
-## 17.1 Core indexes
+## 17.1 Core Indexes
 
 ```text
 institutions
   { code: 1 } UNIQUE
 
 users
-  { institutionId: 1, externalIdentityId: 1 } UNIQUE
+  { email: 1 } UNIQUE
+  { role: 1, isVerified: 1, verificationStatus: 1, institutionId: 1 }
 
-alumni
-  { institutionId: 1, userId: 1 } UNIQUE
-  { institutionId: 1, verificationStatus: 1 }
-  { institutionId: 1, expertiseTagIds: 1 }
+studentprofiles / alumniprofiles (`MentorProfile`, `AlumniProfile`)
+  { userId: 1 } UNIQUE
 
 verification_requests
   { institutionId: 1, status: 1, submittedAt: -1 }
-  { institutionId: 1, alumnusId: 1, submittedAt: -1 }
+  { userId: 1, createdAt: -1 }
 
-verification_documents
-  { institutionId: 1, verificationRequestId: 1, status: 1 }
+expertise_tags
+  { institutionId: 1, name: 1 } UNIQUE
 
-mentor_capacities
-  { institutionId: 1, alumnusId: 1 } UNIQUE
+mentorcapacities
+  { mentorId: 1 } UNIQUE
+  { mentorId: 1, acceptingRequests: 1, status: 1 }
 
-availability_windows
-  { institutionId: 1, alumnusId: 1, startAt: 1 }
-
-student_profiles
-  { institutionId: 1, userId: 1 } UNIQUE
-
-career_goals
-  { institutionId: 1, studentProfileId: 1, status: 1 }
-
-match_scores
-  { institutionId: 1, studentProfileId: 1, rank: 1 }
-  { institutionId: 1, alumnusId: 1, generatedAt: -1 }
-
-mentorship_requests
-  { institutionId: 1, mentorAlumnusId: 1, status: 1, createdAt: -1 }
-  { institutionId: 1, studentUserId: 1, status: 1, createdAt: -1 }
-  { institutionId: 1, status: 1, expiresAt: 1 }
+mentorshiprequests
+  { studentId: 1, mentorId: 1 } UNIQUE PARTIAL (status = "pending")
+  { mentorId: 1, status: 1, createdAt: -1 }
+  { studentId: 1, status: 1, createdAt: -1 }
 
 mentorships
-  { institutionId: 1, mentorAlumnusId: 1, status: 1 }
-  { institutionId: 1, studentUserId: 1, status: 1 }
-  { institutionId: 1, sourceRequestId: 1 } UNIQUE
+  { studentId: 1, mentorId: 1 } UNIQUE PARTIAL (status = "active")
 
-sessions
-  { institutionId: 1, mentorshipId: 1, startAt: 1 }
-  { mentorId: 1 }
-  { menteeId: 1 }
-  { date: 1 }
-  { isAllMentees: 1 }
-
-mentor_sessions
+mentorsessions & mentorsessionslots
   { mentorId: 1, status: 1, startTime: 1, endTime: 1 }
   { menteeIds: 1, startTime: 1 } (Multikey)
-  { mentorId: 1, requestId: 1 } UNIQUE (sparse partial index)
-
-mentor_session_slots (Overlap Guard)
-  { mentorId: 1, slot: 1 } UNIQUE
-
-goals
-  { institutionId: 1, mentorshipId: 1, status: 1 }
-  { studentId: 1 }
-
-actions (Sub-Tasks)
-  { studentId: 1, mentorId: 1 }
-  { studentId: 1, status: 1 }
-  { dueDate: 1 }
-
-shared_notes
-  { mentorId: 1 }
-  { mentorshipId: 1 }
+  { mentorId: 1, requestId: 1 } UNIQUE PARTIAL (requestId string)
+  { mentorId: 1, slot: 1 } UNIQUE (`MentorSessionSlot`)
 
 feedback
-  { institutionId: 1, mentorshipId: 1, submittedAt: -1 }
+  { sessionId: 1, submittedBy: 1 } UNIQUE PARTIAL (sessionId exists)
+  { mentorId: 1, submittedByRole: 1 }
 
-engagement_snapshots
-  { institutionId: 1, mentorshipId: 1, assessedAt: -1 }
+messages & broadcasts
+  { mentorshipId: 1, createdAt: -1 } (`Message`)
+  { mentorId: 1, createdAt: -1 } (`Broadcast`)
 
-messages
-  { mentorshipId: 1, createdAt: -1 } (Compound reverse-chronological)
-  { senderId: 1 }
+jobposts & jobreferralrequests
+  { expiresAt: 1 } TTL (expires: 0) (`JobPost`)
+  { jobPostId: 1, studentId: 1 } UNIQUE (`JobReferralRequest`)
 
-auth_refresh_tokens
-  { tokenHash: 1 }
-  { family: 1 }
-  { expiresAt: 1 } (TTL index, expires: 0)
+authrefreshtokens / authratelimits / authemailotps
+  { expiresAt: 1 } / { resetAt: 1 } TTL (expires: 0)
+  { key: 1 } UNIQUE (`AuthRateLimit`)
 
-auth_rate_limits
-  { key: 1 } UNIQUE
-  { resetAt: 1 } (TTL index, expires: 0)
-
-auth_email_otps
-  { email: 1 }
-  { expiresAt: 1 } (TTL index, expires: 0)
+system_logs / api_latency_metrics / email_dispatch_logs / load_test_runs
+  { createdAt: 1 } TTL (30d `system_logs`, 7d `api_latency_metrics`, 90d `email_dispatch_logs`)
+  { route: 1, createdAt: -1 } (`ApiLatencyMetric`)
+  { fingerprint: 1 } UNIQUE (`SystemAlert`)
 
 audit_entries
-  { institutionId: 1, targetType: 1, targetId: 1, timestamp: -1 }
-  { institutionId: 1, actorUserId: 1, timestamp: -1 }
-
-outbox_events
-  { institutionId: 1, deduplicationKey: 1 } UNIQUE
-  { institutionId: 1, status: 1, availableAt: 1 }
-
-programme_configurations
-  { institutionId: 1, version: 1 } UNIQUE
-  { institutionId: 1, effectiveFrom: -1 }
-
-placement_outcomes
-  { institutionId: 1, studentUserId: 1, occurredAt: -1 }
-  { institutionId: 1, sourceSystem: 1, externalReference: 1 }
+  { institutionId: 1, timestamp: -1 }
+  { actorId: 1, timestamp: -1 }
 ```
 
 ## 17.2 Search
@@ -1498,14 +1407,12 @@ The following items remain intentionally open because the upstream PRD/SRS/HLD/P
 | Field | Value |
 |---|---|
 | Document | Database Design & Entity–Relationship Model |
-| Project | P11 — Alumni Mentorship and Career Network |
-| Version | 1.0 |
-| Status | Foundation Draft |
-| Database | MongoDB 7+ |
-| ODM | Mongoose |
+| Project | P11 — Alumni Mentorship and Career Network (Alma) |
+| Version | 1.1 |
+| Status | Implemented Production Baseline (`ayush` / `0ce264f`) |
+| Database | MongoDB 7+ (+ SQLite `alma_profiles.db`) |
+| ODM | Mongoose (`^9.11.4` — 18 schema files, 45 model registrations) |
 | Architecture | Track J — Path J1 |
-| Product Baseline | P11 PRD v1.0 |
-| System Baseline | P11 SRS v1.0 |
-| Architecture Baseline | P11 HLD v1.0 |
+| Product / System / Arch Baselines | `docs/PRD.md`, `docs/SRS.md`, `docs/System_Architecture.md` |
 | Project Source | `docs/P11_Project_Source.md` — P11 source extract |
 | Engineering Standard | CES |

@@ -14,8 +14,8 @@ Rather than hitting MongoDB on every page transition, keystroke, or auth check, 
 flowchart TB
     Browser["Browser Client"]
     LS["Layer 1: localStorage<br/>Drafts & Recently Viewed Tray (0ms, 0 API calls)"]
-    Cookies["Layer 2: HTTP Cookies<br/>access_token (7d JWT), refresh_token (30d), csrf_token"]
-    RouterCache["Layer 3: Next.js App Router & Request Cache<br/>staleTimes (180s), React.cache(), unstable_cache (3600s)"]
+    Cookies["Layer 2: HTTP Cookies<br/>access_token (7d JWT), refresh_token (30d), csrf_token, admin_2fa_challenge"]
+    RouterCache["Layer 3: Next.js App Router & Request Cache<br/>staleTimes (180s dyn / 300s stat), React.cache(), unstable_cache (3600s)"]
     MemCache["Layer 4: Process In-Memory Maps<br/>verifiedTokenCache (60s), Redis fallback memoryStore"]
     Redis["Layer 5: Upstash Serverless Redis<br/>Caches, Rate Limits, Ephemeral OTPs, Mutex Locks"]
     Mongo["Authoritative Storage: MongoDB<br/>Persistent Domain Collections"]
@@ -31,21 +31,21 @@ flowchart TB
 ### Why Multi-Layering Matters
 1. **Protects MongoDB from Repeated Cold Queries:** Heavy aggregations (officer analytics, student 12-month momentum, mentor directory assembly) are served from Upstash Redis and Next.js caches instead of scanning multiple collections on every view.
 2. **Prevents Over-Booking Race Conditions:** Redis single-threaded `SET NX EX` locks serialize concurrent mentorship requests and acceptances before MongoDB writes occur, enforcing **Invariant 1 (Mentor Capacity Never Exceeded)**.
-3. **Eliminates Auth Database Lookups on Every Request:** `access_token` JWT cookies paired with `verifiedTokenCache` let [`src/proxy.ts`](../src/proxy.ts) verify role permissions at the request boundary without querying MongoDB.
-4. **Zero-Latency Perceived UX:** Client router caching (`staleTimes: 180`) makes tab switching instant, while `localStorage` protects unsent intro notes and chat drafts without server roundtrips.
-5. **Graceful Fault Tolerance:** Every Redis helper in [`src/lib/redis.ts`](../src/lib/redis.ts) enforces a `120ms` timeout, a 5-minute circuit breaker, and automatic fallback to local in-memory maps and MongoDB.
+3. **Eliminates Auth Database Lookups on Edge Routing:** `access_token` JWT cookies paired with `verifiedTokenCache` let [`src/proxy.ts`](../src/proxy.ts) enforce 4-portal isolation (`student`, `mentor`, `officer`, `admin`) at the request boundary without querying MongoDB. *(Layout components and protected endpoints also perform live MongoDB checks via `verifySessionUser()` / `requireAuthenticatedDbUser()`.)*
+4. **Zero-Latency Perceived UX:** Client router caching (`staleTimes: { dynamic: 180, static: 300 }`) makes tab switching instant, while `localStorage` protects unsent intro notes, chat drafts, and recently viewed mentors without server roundtrips.
+5. **Graceful Fault Tolerance:** Every Redis helper in [`src/lib/redis.ts`](../src/lib/redis.ts) enforces a `1200ms` default `REDIS_NETWORK_TIMEOUT_MS` timeout, a `2`-failure / `300s` circuit breaker, and automatic fallback to local in-memory maps and MongoDB.
 
 ---
 
 ## 2. Layer 5 — Upstash Redis (`src/lib/redis.ts`)
 
-Alma uses the stateless HTTP/REST `@upstash/redis` client initialized in [`src/lib/redis.ts`](../src/lib/redis.ts#L97-L116). Because it runs over HTTP rather than persistent TCP sockets, it avoids serverless connection-pool exhaustion and cold-start socket hangs.
+Alma uses the stateless HTTP/REST `@upstash/redis` client initialized in [`src/lib/redis.ts`](../src/lib/redis.ts). Because it runs over HTTP rather than persistent TCP sockets, it avoids serverless connection-pool exhaustion and cold-start socket hangs.
 
 ### 2.1 Resilience: Timeout, Circuit Breaker & In-Memory Fallback
-Inside [`src/lib/redis.ts`](../src/lib/redis.ts#L13-L91):
-- **Fail-Fast Timeout (`REDIS_NETWORK_TIMEOUT_MS = 120`):** `withTimeout()` races every Redis call against a `120ms` timer so a slow or unreachable Redis endpoint never stalls user requests.
+Inside [`src/lib/redis.ts`](../src/lib/redis.ts):
+- **Fail-Fast Timeout (`REDIS_NETWORK_TIMEOUT_MS = 1200` default):** `withTimeout()` races every Redis call against the configured timeout (`Number(process.env.REDIS_NETWORK_TIMEOUT_MS) || 1200`) so a slow or unreachable Redis endpoint never stalls user requests.
 - **Circuit Breaker (`CIRCUIT_BREAKER_RESET_MS = 300_000`):** After `2` consecutive failures (`recordFailure()`), Redis calls pause for **5 minutes**, logging a warning and routing reads/writes to process-local `memoryStore`, `memoryRateLimits`, and `memoryLocks` until the half-open probe succeeds.
-- **Local Mirroring:** `getCached()` and `setCached()` mirror hot entries into `memoryStore` (with a `60s` local read mirror on cache hits and automatic cleanup when size exceeds `2000` keys) for sub-millisecond repeated lookups inside the same runtime instance.
+- **Fallback Mirroring:** `setCached()` writes to both `memoryStore` (bounded at `2000` entries) and Upstash Redis, while `getCached()` prefers Upstash Redis when available and reads `memoryStore` only when Redis is unconfigured, circuit-open, or failing (preventing cross-instance stale reads).
 
 ---
 
@@ -53,19 +53,19 @@ Inside [`src/lib/redis.ts`](../src/lib/redis.ts#L13-L91):
 
 | Feature | Exact Redis Key | Default TTL | Read / Write / Invalidation Locations |
 | :--- | :--- | :--- | :--- |
-| **Verified Mentor Directory Cache** | `mentors:base_directory` | `600s` (10 min) | Read & populated in [`getBaseMentorDirectory()`](../src/lib/dal.ts#L69-L192); invalidated via [`invalidateMentorDirectoryCache()`](../src/lib/dal.ts#L197-L199) in [`src/actions/mentorship.ts`](../src/actions/mentorship.ts#L833) & [`src/actions/officer.ts`](../src/actions/officer.ts#L709) |
-| **Officer Institutional Dashboard Cache** | `officer:dashboard:${institutionId}` | `180s` (3 min) | Read & populated in [`getOfficerDashboardData()`](../src/actions/officer.ts#L138-L152) / [`setCached`](../src/actions/officer.ts#L442); invalidated on verification decisions, nudges, user status updates, feedback ratings, and terminations in [`src/actions/officer.ts`](../src/actions/officer.ts#L709), [`src/actions/feedback.ts`](../src/actions/feedback.ts#L318), and [`src/actions/mentorship.ts`](../src/actions/mentorship.ts#L1126) |
-| **Student 12-Month Analytics Cache** | `analytics:student:${studentId}` | `900s` (15 min) | Read & populated in [`fetchStudent12MonthAnalytics()`](../src/lib/utils/analytics.ts#L60-L309); invalidated via [`invalidateStudentAnalyticsCache()`](../src/lib/utils/analytics.ts#L316-L318) |
-| **Ephemeral Email OTPs** | `otp:${purpose}:${email}` | `600s` (10 min) | [`storeRedisOtp()` / `verifyRedisOtp()` / `deleteRedisOtp()`](../src/lib/redis.ts#L222-L337); called in [`send-otp`](../src/app/api/v1/auth/send-otp/route.ts#L58), [`verify-otp`](../src/app/api/v1/auth/verify-otp/route.ts#L31), [`login-otp`](../src/app/api/v1/auth/login-otp/route.ts), and [`reset-password`](../src/app/api/v1/auth/reset-password/route.ts) |
-| **Auth Rate Limiting** | `ratelimit:${key}` | `120s` (2 min) | [`checkRedisRateLimit()` / `resetRedisRateLimit()`](../src/lib/redis.ts#L343-L385), orchestrated by [`checkRateLimit()` / `resetRateLimit()`](../src/lib/auth-security.ts#L86-L148) with MongoDB [`AuthRateLimit`](../src/lib/models/Auth.ts#L51-L124) fallback |
-| **Distributed Mentor Capacity Mutex** | `lock:mentor:request:${mentorId}` | `2s` (auto-expiry) | [`acquireMentorLock()` / `releaseMentorLock()`](../src/lib/redis.ts#L391-L480); guards [`POST /api/v1/mentorships/request`](../src/app/api/v1/mentorships/request/route.ts#L63), [`POST /api/v1/mentorships/accept`](../src/app/api/v1/mentorships/accept/route.ts#L54), and [`src/actions/mentorship.ts`](../src/actions/mentorship.ts#L101) |
+| **Verified Mentor Directory Cache** | `mentors:base_directory:v2:${scope}` *(default `scope = institutionId` or `"all"`)* | `600s` (10 min) | Read & populated in [`getBaseMentorDirectory()`](../src/lib/dal.ts) with in-flight coalescing; invalidated via `invalidateMentorDirectoryCache()` in `mentorship.ts`, `officer.ts`, `feedback.ts`, `profile.ts` |
+| **Officer Institutional Dashboard Cache** | `officer:dashboard:${institutionId}` | `180s` (3 min) | Read & populated in [`getOfficerDashboardData()`](../src/actions/officer.ts); invalidated on verification decisions, nudges, user status updates, feedback ratings, and terminations |
+| **Student 12-Month Analytics Cache** | `analytics:student:${studentId}` | `900s` (15 min) | Read & populated in [`fetchStudent12MonthAnalytics()`](../src/lib/utils/analytics.ts); invalidated via `invalidateStudentAnalyticsCache()` |
+| **Ephemeral Email OTPs & Admin 2FA** | `otp:${purpose}:${email}` | `600s` (`300s` for `admin-2fa`) | `storeRedisOtp()` / `verifyRedisOtp()` / `deleteRedisOtp()` in [`src/lib/redis.ts`](../src/lib/redis.ts); called in `send-otp`, `verify-otp`, `login-otp`, `reset-password`, and `admin-auth.ts` (`admin-2fa`) |
+| **Auth Rate Limiting** | `ratelimit:${key}` | `120s` (2 min) | `checkRedisRateLimit()` / `resetRedisRateLimit()`, orchestrated by `checkRateLimit()` / `resetRateLimit()` in [`src/lib/auth-security.ts`](../src/lib/auth-security.ts) with MongoDB `AuthRateLimit` fallback |
+| **Distributed Mentor Capacity Mutex** | `lock:mentor:request:${mentorId}` | `2s` (auto-expiry) | `acquireMentorLock()` / `releaseMentorLock()`; guards `POST /api/v1/mentorships/request`, `POST /api/v1/mentorships/accept`, and `src/actions/mentorship.ts` |
 
 ---
 
 ### 2.3 How Each Redis Workload Improves the Project
 
 #### A. Mentor Directory & Analytics Caching (Cache-Aside Pattern)
-- **Mentor Directory ([`src/lib/dal.ts`](../src/lib/dal.ts#L76-L192)):** Queries across `User`, `MentorCapacity` (`$expr: { $lt: ["$activeMentees", "$maxMentees"] }`), and `AlumniProfile` are collapsed into a sanitized `CachedMentorBase[]` array (preserving **Invariant 2** by excluding contact details) and stored at `mentors:base_directory` for `10` minutes.
+- **Mentor Directory ([`src/lib/dal.ts`](../src/lib/dal.ts)):** Queries across `User`, `MentorCapacity` (`$expr: { $lt: ["$activeMentees", "$maxMentees"] }`), and `AlumniProfile`/`MentorProfile` are collapsed into a sanitized `CachedMentorBase[]` array (preserving **Invariant 2** by excluding contact details) and stored under institution-scoped key `mentors:base_directory:v2:${scope}` for `10` minutes (`30s` negative cache if empty). Uses in-flight request coalescing (`__almaDirectoryInflight`) to prevent cache-miss stampedes.
 - **Officer Dashboard ([`src/actions/officer.ts`](../src/actions/officer.ts#L133-L445)):** Offloads multi-collection institutional counts, capacity breakdowns, feedback averages, recent pairings, and audit logs under `officer:dashboard:${institutionId}` for `3` minutes.
 - **Student Momentum Analytics ([`src/lib/utils/analytics.ts`](../src/lib/utils/analytics.ts#L60-L318)):** Caches the 12-month `$dateToString` MongoDB aggregation pipeline (`80%` mentor task weight / `20%` student task weight) at `analytics:student:${studentId}` for `15` minutes.
 
@@ -119,25 +119,26 @@ sequenceDiagram
 | **`verifiedTokenCache`** | [`src/lib/token-verify.ts`](../src/lib/token-verify.ts#L18-L61) | `60s` valid / `10s` invalid (`Map`, max `2000` entries) | Caches decoded `VerifiedTokenPayload` from `jwtVerify()`, skipping repeated Web Crypto signature verification across rapid navigation requests in [`src/proxy.ts`](../src/proxy.ts). |
 | **`React.cache()` Memoization** | [`src/lib/dal.ts`](../src/lib/dal.ts#L14-L51) | Per-server-request | Deduplicates `getCachedUser`, `getCachedStudentProfile`, `getCachedMentorProfile`, `getCachedPendingRequestsCount`, and `getCachedActiveMentorships` when both a Layout and Page query the same record in one render pass. |
 | **`unstable_cache`** | [`src/lib/utils/analytics.ts`](../src/lib/utils/analytics.ts#L324-L330) | `3600s` (1 hour) | Wraps `fetchStudent12MonthAnalytics()` under Next.js data cache tag `["analytics", "student-analytics"]`. |
-| **Client Router `staleTimes`** | [`next.config.ts`](../next.config.ts#L13-L17) | `180s` (`dynamic` & `static`) | Enables 0ms client-side tab switching between visited routes in Next.js 16 (invalidated on mutations via `revalidatePath()` / `router.refresh()`), paired with `optimizePackageImports: ["lucide-react", "recharts"]`. |
+| **Client Router `staleTimes`** | [`next.config.ts`](../next.config.ts) | `dynamic: 180s`, `static: 300s` | Enables 0ms client-side tab switching between visited routes in Next.js 16 (invalidated on mutations via `revalidatePath()` / `router.refresh()`), paired with `optimizePackageImports: ["lucide-react", "recharts"]`. |
 
 ---
 
-## 4. Layer 2 — HTTP Cookies (Auth, Token Rotation & CSRF)
+## 4. Layer 2 — HTTP Cookies (Auth, Token Rotation, Admin 2FA & CSRF)
 
 Alma uses HTTP cookies cleanly separated by security boundary (`HttpOnly` for tokens vs. JS-readable double-submit token for CSRF):
 
 | Cookie Name | Flags & Attributes | Lifetime | Issued / Updated In | Verified / Cleared In |
 | :--- | :--- | :--- | :--- | :--- |
-| **`access_token`** | `HttpOnly; SameSite=Lax; Path=/` (+ `Secure` in prod) | **7 days** (`604,800s`) | [`POST /api/v1/auth/login`](../src/app/api/v1/auth/login/route.ts#L74-L80), [`register`](../src/app/api/v1/auth/register/route.ts#L405), [`refresh`](../src/app/api/v1/auth/refresh/route.ts#L46-L52), [`authCookies()`](../src/lib/app-tokens.ts#L136-L142) | Verified statelessly in [`src/proxy.ts`](../src/proxy.ts#L67-L124), [`extractAuthenticatedUser()`](../src/lib/app-tokens.ts#L165-L190), [`currentUser()`](../src/lib/auth-security.ts#L64-L70), and Server Actions. Cleared on logout or invalid-token redirect. |
-| **`refresh_token`** | `HttpOnly; SameSite=Lax; Path=/` (+ `Secure` in prod) | **30 days** (`2,592,000s`) | [`login`](../src/app/api/v1/auth/login/route.ts#L82-L88), [`register`](../src/app/api/v1/auth/register/route.ts#L413), rotated in [`refresh`](../src/app/api/v1/auth/refresh/route.ts#L54-L60) | Read & rotated in [`rotateRefreshToken()`](../src/lib/app-tokens.ts#L59-L109) (backed by `AuthRefreshToken` family replay detection); revoked in [`POST /api/v1/auth/logout`](../src/app/api/v1/auth/logout/route.ts#L20-L59). |
-| **`csrf_token`** | `SameSite=Lax; Path=/` (+ `Secure` in prod; **not** `HttpOnly`) | Session | [`GET /api/v1/me`](../src/app/api/v1/me/route.ts#L13-L16) (also echoed in `X-CSRF-Token` header) | Checked on mutating HTTP requests (`POST`, `PUT`, `PATCH`, `DELETE`) by [`checkCsrf()`](../src/lib/auth-security.ts#L56-L61) using `timingSafeEqual` against the `x-csrf-token` header + `checkOrigin()`. |
-| **`better-auth.session_token`** | `HttpOnly; SameSite=Lax; Path=/` | Managed by Better Auth (`7d` in [`auth.ts`](../src/lib/auth.ts#L40)) | Better Auth adapter ([`src/lib/auth.ts`](../src/lib/auth.ts)) | Explicitly cleared alongside `access_token` & `refresh_token` in [`clearResponseAuthCookies()`](../src/lib/token-verify.ts#L121-L135) and [`logout`](../src/app/api/v1/auth/logout/route.ts#L61-L68). |
+| **`access_token`** | `HttpOnly; SameSite=Lax; Path=/` (+ `Secure` in prod/HTTPS) | **7 days** (`604,800s`) | `POST /api/v1/auth/login`, `register`, `login-otp`, `admin-verify-2fa`, `refresh`, `authCookies()` | Verified in `src/proxy.ts`, `requireAuthenticatedDbUser()`, `verifySessionUser()`, `currentUser()`. Cleared on logout, `/api/v1/auth/clear-session`, or invalid/cross-role redirects. |
+| **`refresh_token`** | `HttpOnly; SameSite=Lax; Path=/` (+ `Secure` in prod/HTTPS) | **30 days** (`2,592,000s`) | `login`, `register`, `admin-verify-2fa`, rotated in `refresh` | Rotated with SHA-256 family replay detection in `rotateRefreshToken()`; revoked in `logout` & `clear-session`. |
+| **`admin_2fa_challenge`** | `HttpOnly; SameSite=Lax; Path=/` (+ `Secure` in prod/HTTPS) | **5 minutes** (`300s`) | `issueAdmin2faChallengeResponse()` on Admin password login | Verified & cleared in `POST /api/v1/auth/admin-verify-2fa` and `clearResponseAuthCookies()`. |
+| **`csrf_token`** | `SameSite=Lax; Path=/` (+ `Secure` in prod/HTTPS; **not** `HttpOnly`) | Session | `GET /api/v1/me` (also echoed in `X-CSRF-Token` header) | Verified via `timingSafeEqual` on `checkRequest` / `requireRole` routes; cleared by `clearResponseAuthCookies()`. |
+| **`better-auth.*` & `__Secure-better-auth.*`** (`session_token`, `session_data`, `two_factor`) | `HttpOnly; SameSite=Lax; Path=/` | Managed by Better Auth (`7d` in `src/lib/auth.ts`) | Better Auth adapter & `twoFactor` plugin | Both standard and `__Secure-` prefixed variants cleared on logout, `clear-session`, and `redirectToLoginWithCleanCookies()`. |
 
 ### How Cookies Improve Performance & Reliability
-- **0ms Public Page Fast-Path:** In [`src/proxy.ts`](../src/proxy.ts#L113-L115), public marketing routes (`/`, `/features`, `/how-it-works`, `/journey/*`, etc.) skip JWT parsing entirely.
-- **Stateless Edge Role Dispatching:** Protected routes (`/student/*`, `/mentor/*`, `/officer/*`, `/dashboard`) inspect `access_token` via Web Crypto (`jose`) + `verifiedTokenCache` without querying MongoDB.
-- **Redirect-Loop Prevention:** If an `access_token` is expired, malformed, or fails signature checks, [`redirectToLoginWithCleanCookies()`](../src/lib/token-verify.ts#L141-L153) purges all auth cookies in the redirect response so `/login` never bounces back into a loop.
+- **0ms Public Page Fast-Path:** In [`src/proxy.ts`](../src/proxy.ts), public marketing routes (`/`, `/features`, `/how-it-works`, `/journey/*`, etc.) skip JWT parsing entirely.
+- **Strict 4-Portal Dispatching:** Protected routes (`/student/*`, `/mentor/*`, `/officer/*`, `/admin/*`, `/dashboard`) inspect `access_token` via Web Crypto (`jose`) + `verifiedTokenCache` without querying MongoDB.
+- **Redirect-Loop Prevention:** Invalid/expired tokens or cross-portal visits trigger [`redirectToLoginWithCleanCookies()`](../src/lib/token-verify.ts) or `GET /api/v1/auth/clear-session`, purging all auth & Better Auth cookies so `/login` never bounces back into a loop.
 
 ---
 
@@ -160,7 +161,7 @@ All Redis TTLs, rate limits, and lock retry timings are centrally validated with
 | Environment Variable | Default | Purpose |
 | :--- | :--- | :--- |
 | `UPSTASH_REDIS_REST_URL` / `UPSTASH_REDIS_REST_TOKEN` | `""` | Upstash REST endpoint & bearer token (if unset, falls back cleanly to in-memory/MongoDB) |
-| `REDIS_MENTORS_CACHE_TTL_SECONDS` | `600` | TTL for `mentors:base_directory` |
+| `REDIS_MENTORS_CACHE_TTL_SECONDS` | `600` | TTL for `mentors:base_directory:v2:${scope}` |
 | `REDIS_OFFICER_DASHBOARD_CACHE_TTL_SECONDS` | `180` | TTL for `officer:dashboard:${institutionId}` |
 | `REDIS_STUDENT_ANALYTICS_CACHE_TTL_SECONDS` | `900` | TTL for `analytics:student:${studentId}` |
 | `REDIS_OTP_TTL_SECONDS` | `600` | TTL for `otp:${purpose}:${email}` |

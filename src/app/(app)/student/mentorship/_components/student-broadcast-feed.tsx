@@ -7,7 +7,6 @@ import {
   Lock,
   Loader2,
   Megaphone,
-  Radio,
 } from "lucide-react";
 import {
   fetchBroadcastsAction,
@@ -116,24 +115,18 @@ export function StudentBroadcastFeed({ mentorId, mentorName }: StudentBroadcastF
             <Volume2 className="w-5 h-5 text-amber-700" />
           </div>
           <div>
-            <div className="flex items-center gap-2">
-              <h3 className="text-sm sm:text-base font-bold text-stone-900 leading-snug">
-                Mentor Announcements &amp; Polls
-              </h3>
-              <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-semibold bg-amber-50 text-amber-800 border border-amber-200/70">
-                Broadcast Stream
-              </span>
-            </div>
+            <h3 className="text-sm sm:text-base font-bold text-stone-900 leading-snug">
+              Mentor Announcements &amp; Polls
+            </h3>
             <p className="text-xs text-stone-500 mt-0.5">
               Official group updates and interactive polls published by {mentorName}.
             </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-stone-50 border border-stone-200 text-[11px] text-stone-600 font-medium">
-          <Radio className="w-3.5 h-3.5 text-amber-600 animate-pulse" />
-          <span className="hidden sm:inline">Live Sync</span>
-        </div>
+        <span className="text-xs text-stone-500 font-medium hidden sm:inline">
+          Updates feed
+        </span>
       </div>
 
       {/* Broadcast Feed Timeline */}

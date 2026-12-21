@@ -11,6 +11,7 @@ import {
 } from "@/lib/dal";
 import { MentorHeader } from "./_components/mentor-header";
 import { MentorVerificationPending } from "./_components/mentor-verification-pending";
+import { ChatDrawerProvider } from "@/components/shared/chat-drawer";
 
 export const dynamic = "force-dynamic";
 
@@ -130,7 +131,7 @@ export default async function MentorLayout({
   // If alumni is NOT verified, restrict access and show Verification Pending Screen
   if (!isVerified) {
     return (
-      <div className="min-h-screen flex flex-col bg-background text-stone-900">
+      <div className="min-h-screen flex flex-col text-deep">
         <MentorVerificationPending
           user={{
             id: mentorId,
@@ -147,12 +148,18 @@ export default async function MentorLayout({
 
   // Once verified, full mentor workspace is rendered!
   return (
-    <div className="min-h-screen flex flex-col bg-background text-stone-900">
-      <MentorHeader
-        user={{ name: mentorName, avatarUrl }}
-        pendingRequestsCount={pendingRequestsCount}
-      />
-      <main className="flex-1 py-8 px-4 sm:px-6">{children}</main>
-    </div>
+    <ChatDrawerProvider>
+      <div className="min-h-screen flex flex-col text-deep">
+        <MentorHeader
+          user={{ name: mentorName, avatarUrl }}
+          pendingRequestsCount={pendingRequestsCount}
+        />
+        <main className="flex-1 py-6 sm:py-8">
+          <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-10">
+            {children}
+          </div>
+        </main>
+      </div>
+    </ChatDrawerProvider>
   );
 }

@@ -318,6 +318,7 @@ export async function createTaskAction(data: {
   description?: string;
   studentId?: string;
   mentorId?: string;
+  linkedMenteeId?: string;
   goalId?: string;
   mentorshipId?: string;
   addedBy?: "student" | "mentor";
@@ -330,6 +331,8 @@ export async function createTaskAction(data: {
     dueDate: string;
     completed: boolean;
     addedBy: "student" | "mentor";
+    linkedMenteeId?: string;
+    linkedMenteeName?: string;
   };
   error?: string;
 }> {
@@ -353,6 +356,8 @@ export async function createTaskAction(data: {
 
     let resolvedStudentId: string | undefined;
     let resolvedMentorId: string | undefined;
+    let resolvedLinkedMenteeId: string | undefined;
+    let resolvedLinkedMenteeName: string | undefined;
     let resolvedAddedBy: "student" | "mentor";
 
     if (isCallerMentor) {
@@ -372,6 +377,20 @@ export async function createTaskAction(data: {
           return { success: false, error: "Forbidden: Student is not in your active mentorship cohort." };
         }
         resolvedStudentId = data.studentId;
+      } else if (data.linkedMenteeId && mongoose.Types.ObjectId.isValid(data.linkedMenteeId)) {
+        const { Mentorship } = await import("@/lib/models/Mentorship");
+        const hasPairing = await Mentorship.findOne({
+          mentorId: new mongoose.Types.ObjectId(userId),
+          studentId: new mongoose.Types.ObjectId(data.linkedMenteeId),
+          status: "active",
+        })
+          .populate("studentId", "name")
+          .lean();
+        if (hasPairing) {
+          resolvedLinkedMenteeId = data.linkedMenteeId;
+          const studentRef = hasPairing.studentId as unknown as { name?: string } | null;
+          resolvedLinkedMenteeName = studentRef?.name;
+        }
       }
     } else {
       // Students can only create personal tasks for themselves
@@ -388,6 +407,7 @@ export async function createTaskAction(data: {
       dueDate: parseDueDate(data.dueDate),
       studentId: resolvedStudentId,
       mentorId: resolvedMentorId,
+      linkedMenteeId: resolvedLinkedMenteeId,
       goalId: data.goalId && mongoose.Types.ObjectId.isValid(data.goalId) ? data.goalId : undefined,
       mentorshipId: data.mentorshipId && mongoose.Types.ObjectId.isValid(data.mentorshipId) ? data.mentorshipId : undefined,
       addedBy: resolvedAddedBy,
@@ -409,6 +429,8 @@ export async function createTaskAction(data: {
         dueDate: newTask.dueDate.toISOString(),
         completed: newTask.completed,
         addedBy: newTask.addedBy,
+        linkedMenteeId: resolvedLinkedMenteeId,
+        linkedMenteeName: resolvedLinkedMenteeName,
       },
     };
   } catch (err: unknown) {
@@ -430,6 +452,7 @@ export async function updateTaskAction(
     title: string;
     dueDate: string;
     description?: string;
+    linkedMenteeId?: string | null;
   }
 ): Promise<{
   success: boolean;
@@ -440,6 +463,8 @@ export async function updateTaskAction(
     dueDate: string;
     completed: boolean;
     addedBy: "student" | "mentor";
+    linkedMenteeId?: string;
+    linkedMenteeName?: string;
   };
   error?: string;
 }> {
@@ -489,6 +514,26 @@ export async function updateTaskAction(
     if (data.description !== undefined) {
       task.description = data.description.trim();
     }
+    let resolvedLinkedMenteeName: string | undefined;
+    if (isMentorOwner && data.linkedMenteeId !== undefined) {
+      if (data.linkedMenteeId && mongoose.Types.ObjectId.isValid(data.linkedMenteeId)) {
+        const { Mentorship } = await import("@/lib/models/Mentorship");
+        const hasPairing = await Mentorship.findOne({
+          mentorId: new mongoose.Types.ObjectId(userId),
+          studentId: new mongoose.Types.ObjectId(data.linkedMenteeId),
+          status: "active",
+        })
+          .populate("studentId", "name")
+          .lean();
+        if (hasPairing) {
+          task.linkedMenteeId = new mongoose.Types.ObjectId(data.linkedMenteeId);
+          const studentRef = hasPairing.studentId as unknown as { name?: string } | null;
+          resolvedLinkedMenteeName = studentRef?.name;
+        }
+      } else {
+        task.linkedMenteeId = undefined;
+      }
+    }
     await task.save();
 
     revalidatePath("/student/dashboard");
@@ -504,6 +549,8 @@ export async function updateTaskAction(
         dueDate: task.dueDate.toISOString(),
         completed: task.completed,
         addedBy: task.addedBy,
+        linkedMenteeId: task.linkedMenteeId ? String(task.linkedMenteeId) : undefined,
+        linkedMenteeName: resolvedLinkedMenteeName,
       },
     };
   } catch (err: unknown) {

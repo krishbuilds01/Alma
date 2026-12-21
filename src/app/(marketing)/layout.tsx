@@ -9,6 +9,7 @@ import {
 } from "@/lib/token-verify";
 import { MarketingNavbar } from "@/components/marketing/navbar";
 import { MarketingFooter } from "@/components/marketing/footer";
+import { StationeryBackdrop } from "@/components/marketing/stationery-backdrop";
 
 export default async function MarketingLayout({
   children,
@@ -32,9 +33,10 @@ export default async function MarketingLayout({
   }
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#F8FAFF] relative selection:bg-[#DBEAFE] selection:text-[#1E3A8A]">
+    <div className="min-h-screen flex flex-col alma-light-canvas text-deep relative overflow-x-clip selection:bg-primary-200 selection:text-deep">
+      <StationeryBackdrop />
       <MarketingNavbar userDashboardUrl={userDashboardUrl} />
-      <div className="flex-1 flex flex-col">{children}</div>
+      <div className="flex-1 flex flex-col relative z-10">{children}</div>
       <MarketingFooter />
     </div>
   );

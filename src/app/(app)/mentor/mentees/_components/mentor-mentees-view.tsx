@@ -4,15 +4,7 @@ import React, { useState, useEffect } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import {
-  Users,
-  ArrowRight,
-  Plus,
-  ExternalLink,
-  CheckCircle2,
-  BarChart3,
-  UserMinus,
-} from "lucide-react";
+import { CheckCircle2 } from "lucide-react";
 import { StudentCareerProfileViewData } from "@/actions/profile";
 import { StudentCareerProfileModal } from "../../requests/_components/student-career-profile-modal";
 import { AddMenteeTaskModal } from "./add-mentee-task-modal";
@@ -21,6 +13,7 @@ import {
   MenteeReportData,
 } from "./mentee-report-modal";
 import { TerminateMentorshipModal } from "@/components/shared/terminate-mentorship-modal";
+import { useChatDrawer } from "@/components/shared/chat-drawer";
 
 export interface ActiveMenteeItem {
   id: string; // student user id
@@ -37,10 +30,17 @@ export interface ActiveMenteeItem {
 
 interface MentorMenteesViewProps {
   mentees: ActiveMenteeItem[];
+  embedded?: boolean;
+  onGoToRequests?: () => void;
 }
 
-export function MentorMenteesView({ mentees: initialMentees }: MentorMenteesViewProps) {
+export function MentorMenteesView({
+  mentees: initialMentees,
+  embedded = false,
+  onGoToRequests,
+}: MentorMenteesViewProps) {
   const router = useRouter();
+  const chatDrawer = useChatDrawer();
   const [menteesList, setMenteesList] = useState(initialMentees);
   // Modal states
   const [selectedMenteeForProfile, setSelectedMenteeForProfile] =
@@ -78,31 +78,30 @@ export function MentorMenteesView({ mentees: initialMentees }: MentorMenteesView
   };
 
   return (
-    <div className="max-w-5xl mx-auto space-y-8">
+    <div className={embedded ? "space-y-6" : "max-w-[1440px] mx-auto space-y-8"}>
       {/* Page Header */}
-      <div>
-        <span className="uppercase tracking-widest text-[10px] font-semibold text-primary-600 font-mono">
-          ACTIVE RELATIONSHIPS
-        </span>
-        <h1 className="text-2xl sm:text-3xl font-bold font-serif text-stone-900 mt-1">
-          Your Mentees
-        </h1>
-        <p className="text-xs sm:text-sm text-stone-500 mt-1">
-          Manage your ongoing student mentorships, assign structured sub-tasks, and review student career dossiers.
-        </p>
-      </div>
+      {!embedded && (
+        <div className="alma-enter pb-6 border-b border-[#E6DDD0]">
+          <h1 className="text-3xl sm:text-4xl font-semibold font-serif text-deep tracking-tight">
+            Your Mentees
+          </h1>
+          <p className="text-sm text-body mt-1.5">
+            Manage your ongoing student mentorships, assign structured sub-tasks, and review student career dossiers.
+          </p>
+        </div>
+      )}
 
       {/* Floating Success Banner */}
       {toastNotification && (
-        <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs flex items-center justify-between shadow-xs animate-fadeIn">
+        <div className="alma-step-enter p-4 rounded-xl bg-[#FAF4EC] border border-[#E6DDD0] text-deep text-xs flex items-center justify-between shadow-xs">
           <div className="flex items-center gap-2.5">
-            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+            <CheckCircle2 className="w-4 h-4 text-primary-600 shrink-0" />
             <span className="font-semibold">{toastNotification}</span>
           </div>
           <button
             type="button"
             onClick={() => setToastNotification(null)}
-            className="text-emerald-700 hover:text-emerald-900 font-bold ml-3 cursor-pointer"
+            className="text-muted hover:text-deep font-bold ml-3 cursor-pointer"
           >
             &times;
           </button>
@@ -110,8 +109,8 @@ export function MentorMenteesView({ mentees: initialMentees }: MentorMenteesView
       )}
 
       {menteesList.length > 0 ? (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {menteesList.map((m) => {
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+          {menteesList.map((m, idx) => {
             const initials = m.name
               .split(" ")
               .map((p) => p[0])
@@ -126,118 +125,156 @@ export function MentorMenteesView({ mentees: initialMentees }: MentorMenteesView
             });
 
             return (
-              <div
+              <article
                 key={m.id}
-                className="bg-white rounded-2xl border border-stone-200/90 p-5 shadow-xs flex flex-col justify-between hover:border-stone-300 hover:shadow-sm transition-all"
+                className="alma-enter alma-card-interactive bg-white rounded-2xl border border-[#E6DDD0] p-6 sm:p-7 shadow-[0_1px_2px_rgba(34,20,43,0.03)] flex flex-col justify-between gap-5"
+                style={{ "--stagger": `${idx * 45}ms` } as React.CSSProperties}
               >
-                {/* Clickable Mentee Info Header (Opens Full Career Dossier) */}
-                <div
-                  onClick={() => setSelectedMenteeForProfile(m)}
-                  className="flex items-start justify-between cursor-pointer group"
-                  title="Click to view verified student career dossier"
-                >
-                  <div className="flex items-center gap-3.5 min-w-0">
-                    <div className="relative w-11 h-11 rounded-full overflow-hidden bg-primary-600/10 text-primary-600 font-bold flex items-center justify-center text-xs border border-stone-200 shadow-2xs shrink-0 group-hover:scale-105 transition-transform">
+                {/* Header: Identity + Quick Dossier Trigger */}
+                <div className="flex items-start justify-between gap-4">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedMenteeForProfile(m)}
+                    className="flex items-center gap-4 min-w-0 flex-1 text-left group cursor-pointer"
+                    title="Open career profile"
+                  >
+                    <div className="relative w-12 h-12 rounded-xl overflow-hidden bg-[#EFE7DA] text-deep font-serif font-semibold flex items-center justify-center text-sm border border-[#E6DDD0] shrink-0">
                       {m.avatarUrl ? (
                         <Image
                           src={m.avatarUrl}
                           alt={m.name}
                           fill
                           className="object-cover"
-                          sizes="44px"
+                          sizes="48px"
                         />
                       ) : (
                         <span>{initials}</span>
                       )}
                     </div>
                     <div className="min-w-0">
-                      <div className="flex items-center gap-2">
-                        <h3 className="font-bold text-stone-900 text-sm truncate group-hover:text-primary-600 transition-colors">
-                          {m.name}
-                        </h3>
-                        <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-mono font-semibold shrink-0">
-                          Active
-                        </span>
-                      </div>
-                      <p className="text-xs text-stone-500 truncate mt-0.5">
-                        {m.major || "Computer Science"} &bull; Class of {m.graduationYear || 2026}
+                      <h3 className="text-lg font-semibold font-serif text-deep leading-snug truncate group-hover:text-primary-700 transition-colors">
+                        {m.name}
+                      </h3>
+                      <p className="text-xs text-body truncate mt-0.5">
+                        {m.major || "Computer Science"} &middot; Class of{" "}
+                        {m.graduationYear || 2026}
                       </p>
-                      <p className="text-[11px] text-stone-400 font-mono mt-0.5">
-                        Paired on {pairedDate}
+                      <p className="text-[11px] text-muted mt-0.5 tabular-nums">
+                        Paired {pairedDate}
                       </p>
                     </div>
-                  </div>
+                  </button>
 
-                  <div className="flex items-center gap-1 text-[11px] font-semibold text-stone-400 group-hover:text-primary-600 transition-colors shrink-0 ml-2 pt-1">
-                    <span className="hidden sm:inline">Career Profile</span>
-                    <ExternalLink className="w-3.5 h-3.5" />
+                  <Link
+                    href={`/mentor/chat?mentorshipId=${m.mentorshipId}&menteeId=${m.id}`}
+                    onClick={(e) => {
+                      if (
+                        chatDrawer &&
+                        !e.metaKey &&
+                        !e.ctrlKey &&
+                        !e.shiftKey &&
+                        !e.altKey
+                      ) {
+                        e.preventDefault();
+                        chatDrawer.openChat({
+                          mentorshipId: m.mentorshipId,
+                          menteeId: m.id,
+                        });
+                      }
+                    }}
+                    className="min-h-[40px] px-4 py-1.5 rounded-full bg-deep hover:bg-plum text-white text-xs font-medium inline-flex items-center transition-colors shrink-0"
+                  >
+                    Chat
+                  </Link>
+                </div>
+
+                {/* Slim Progress Strip */}
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="text-muted tabular-nums">
+                      {m.report.completedTasks}/{m.report.totalTasks} milestones &middot;{" "}
+                      {m.report.completedSessions}{" "}
+                      {m.report.completedSessions === 1 ? "session" : "sessions"}
+                    </span>
+                    <span className="font-medium text-deep tabular-nums">
+                      {m.report.completionRate}%
+                    </span>
+                  </div>
+                  <div className="h-1 w-full rounded-full bg-[#EFE7DA] overflow-hidden">
+                    <div
+                      className="h-full bg-primary-600 rounded-full transition-[width] duration-500 ease-out"
+                      style={{ width: `${m.report.completionRate}%` }}
+                    />
                   </div>
                 </div>
 
-                {/* Card Action Bar: Add Task, Report & Message */}
-                <div className="mt-4 pt-3 border-t border-stone-100 flex items-center justify-between text-xs">
-                  <div className="flex items-center gap-2">
+                {/* Calm Editorial Action Bar */}
+                <div className="pt-4 border-t border-[#EFE7DA] flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div className="flex flex-wrap items-center gap-4">
                     <button
                       type="button"
-                      onClick={() => setSelectedMenteeForTask(m)}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-stone-200 hover:border-stone-300 hover:bg-stone-50 text-stone-700 font-semibold transition-colors shadow-2xs cursor-pointer"
+                      onClick={() => setSelectedMenteeForProfile(m)}
+                      className="min-h-[40px] inline-flex items-center font-medium text-primary-700 hover:text-deep transition-colors cursor-pointer"
                     >
-                      <Plus className="w-3.5 h-3.5 text-primary-600" />
-                      <span>Add Task</span>
+                      Career profile
                     </button>
 
                     <button
                       type="button"
                       onClick={() => setSelectedMenteeForReport(m)}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-stone-200 hover:border-stone-300 hover:bg-stone-50 text-stone-700 font-semibold transition-colors shadow-2xs cursor-pointer"
-                      title="View student task completion rate & personal sessions report"
+                      className="min-h-[40px] inline-flex items-center font-medium text-primary-700 hover:text-deep transition-colors cursor-pointer"
                     >
-                      <BarChart3 className="w-3.5 h-3.5 text-primary-600" />
-                      <span>Report</span>
+                      Progress report
                     </button>
 
                     <button
                       type="button"
-                      onClick={() => setSelectedMenteeForRemoval(m)}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-stone-200 hover:border-rose-300 hover:bg-rose-50/60 text-stone-600 hover:text-rose-700 font-semibold transition-colors shadow-2xs cursor-pointer group"
-                      title={`Remove ${m.name} from your mentees`}
+                      onClick={() => setSelectedMenteeForTask(m)}
+                      className="min-h-[40px] inline-flex items-center font-medium text-deep hover:text-primary-700 transition-colors cursor-pointer"
                     >
-                      <UserMinus className="w-3.5 h-3.5 text-stone-400 group-hover:text-rose-600 transition-colors" />
-                      <span>Remove</span>
+                      + Assign task
                     </button>
                   </div>
 
-                  <Link
-                    href={`/mentor/chat?mentorshipId=${m.mentorshipId}&menteeId=${m.id}`}
-                    className="text-primary-600 hover:text-primary-700 font-semibold flex items-center gap-1 cursor-pointer"
+                  <button
+                    type="button"
+                    onClick={() => setSelectedMenteeForRemoval(m)}
+                    className="min-h-[40px] inline-flex items-center text-muted hover:text-rose-700 font-medium transition-colors cursor-pointer"
                   >
-                    <span>Message</span>
-                    <ArrowRight className="w-3.5 h-3.5" />
-                  </Link>
+                    Remove
+                  </button>
                 </div>
-              </div>
+              </article>
             );
           })}
         </div>
       ) : (
         /* Empty State */
-        <div className="bg-white rounded-2xl border border-stone-200 p-8 text-center max-w-lg mx-auto shadow-xs">
-          <div className="w-12 h-12 rounded-full bg-primary-600/10 text-primary-600 flex items-center justify-center mx-auto mb-3">
-            <Users className="w-6 h-6" />
-          </div>
-          <h3 className="text-base font-bold text-stone-900 font-serif mb-1">
+        <div className="alma-enter bg-white rounded-2xl border border-[#E6DDD0] p-8 sm:p-10 text-center space-y-3 shadow-[0_1px_2px_rgba(34,20,43,0.03)]">
+          <h3 className="text-lg font-semibold font-serif text-deep">
             No active mentees yet
           </h3>
-          <p className="text-xs text-stone-500 mb-6">
+          <p className="text-xs text-body max-w-md mx-auto leading-relaxed">
             When students send intro requests and you accept them, their profiles, task checklists, and mentorship timelines will appear here.
           </p>
-          <Link
-            href="/mentor/requests"
-            className="inline-flex items-center gap-1.5 px-4 py-2 bg-primary-600 text-white text-xs font-semibold rounded-lg hover:bg-primary-700 transition-colors"
-          >
-            <span>Check pending requests</span>
-            <ArrowRight className="w-3.5 h-3.5" />
-          </Link>
+          <div className="pt-2">
+            {onGoToRequests ? (
+              <button
+                type="button"
+                onClick={onGoToRequests}
+                className="px-5 py-2.5 bg-primary-600 text-white text-xs font-medium rounded-full hover:bg-primary-700 transition-colors cursor-pointer"
+              >
+                Check pending requests
+              </button>
+            ) : (
+              <Link
+                href="/mentor/requests"
+                className="inline-block px-5 py-2.5 bg-primary-600 text-white text-xs font-medium rounded-full hover:bg-primary-700 transition-colors"
+              >
+                Check pending requests
+              </Link>
+            )}
+          </div>
         </div>
       )}
 
