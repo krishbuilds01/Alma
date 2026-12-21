@@ -50,13 +50,11 @@ export default function RegisterPage() {
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
 
-  // Student profile fields state
   const [fullName, setFullName] = useState("");
   const [careerInterests, setCareerInterests] = useState("");
   const [rolesExploring, setRolesExploring] = useState("");
   const [industriesCurious, setIndustriesCurious] = useState("");
 
-  // Alumni profile fields state
   const [institutionalId, setInstitutionalId] = useState("");
   const [graduationYear, setGraduationYear] = useState("");
   const [currentRole, setCurrentRole] = useState("");

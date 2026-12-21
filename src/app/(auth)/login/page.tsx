@@ -44,7 +44,6 @@ export default function LoginPage() {
     "student"
   );
 
-  // Admin mandatory 2FA challenge state
   const [admin2faMethod, setAdmin2faMethod] = useState<"totp" | "email_otp">("email_otp");
   const [admin2faEmail, setAdmin2faEmail] = useState("");
   const [admin2faCode, setAdmin2faCode] = useState("");
@@ -53,23 +52,19 @@ export default function LoginPage() {
   // Login method tab: "password" or "otp"
   const [loginMethod, setLoginMethod] = useState<"password" | "otp">("password");
 
-  // Form field states
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
 
-  // OTP Login states
   const [loginOtpStep, setLoginOtpStep] = useState<1 | 2>(1);
   const [loginOtp, setLoginOtp] = useState("");
 
-  // Forgot Password states
   const [forgotStep, setForgotStep] = useState<1 | 2>(1);
   const [forgotOtp, setForgotOtp] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [showNewPassword, setShowNewPassword] = useState(false);
 
-  // UI state
   const [errorMessage, setErrorMessage] = useState("");
   const [successMessage, setSuccessMessage] = useState("");
   const [isLoading, setIsLoading] = useState(false);

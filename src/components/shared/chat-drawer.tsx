@@ -5,8 +5,10 @@ import React, {
   useCallback,
   useContext,
   useEffect,
+  useRef,
   useState,
 } from "react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { X, Maximize2, AlertCircle } from "lucide-react";
 import {
@@ -15,8 +17,20 @@ import {
   type ChatDrawerDataResponse,
   type ChatMessageItem,
 } from "@/actions/chat";
-import { MentorChatWorkspace } from "@/app/(app)/mentor/chat/_components/mentor-chat-workspace";
-import { StudentChatView } from "@/app/(app)/student/mentorship/[mentorId]/chat/_components/student-chat-view";
+const MentorChatWorkspace = dynamic(
+  () =>
+    import("@/app/(app)/mentor/chat/_components/mentor-chat-workspace").then(
+      (m) => m.MentorChatWorkspace
+    ),
+  { ssr: false }
+);
+const StudentChatView = dynamic(
+  () =>
+    import(
+      "@/app/(app)/student/mentorship/[mentorId]/chat/_components/student-chat-view"
+    ).then((m) => m.StudentChatView),
+  { ssr: false }
+);
 import { ModalPortal } from "./modal-portal";
 
 export interface OpenChatOptions {
@@ -51,11 +65,16 @@ export function ChatDrawerProvider({
     { success: true }
   > | null>(null);
 
-  // Student switcher inside drawer if multiple paired mentors
   const [selectedStudentMentorshipId, setSelectedStudentMentorshipId] =
     useState<string | null>(null);
   const [studentMessagesByMentorship, setStudentMessagesByMentorship] =
     useState<Record<string, ChatMessageItem[]>>({});
+  const [loadingStudentMentorshipId, setLoadingStudentMentorshipId] =
+    useState<string | null>(null);
+  const [studentThreadError, setStudentThreadError] = useState<string | null>(
+    null
+  );
+  const studentSelectSeqRef = useRef(0);
 
   const loadData = useCallback(async (opts: OpenChatOptions) => {
     setIsLoading(true);
@@ -128,14 +147,28 @@ export function ChatDrawerProvider({
   }, [isOpen]);
 
   const handleSelectStudentMentorship = async (mentorshipId: string) => {
+    const seq = ++studentSelectSeqRef.current;
     setSelectedStudentMentorshipId(mentorshipId);
-    if (!studentMessagesByMentorship[mentorshipId]) {
+    setStudentThreadError(null);
+    if (studentMessagesByMentorship[mentorshipId]) return;
+    setLoadingStudentMentorshipId(mentorshipId);
+    try {
       const msgRes = await fetchMessagesAction(mentorshipId);
       if (msgRes.success && msgRes.messages) {
         setStudentMessagesByMentorship((prev) => ({
           ...prev,
           [mentorshipId]: msgRes.messages!,
         }));
+      } else if (studentSelectSeqRef.current === seq) {
+        setStudentThreadError(msgRes.error || "Unable to load messages.");
+      }
+    } catch {
+      if (studentSelectSeqRef.current === seq) {
+        setStudentThreadError("Network error while loading messages.");
+      }
+    } finally {
+      if (studentSelectSeqRef.current === seq) {
+        setLoadingStudentMentorshipId(null);
       }
     }
   };
@@ -173,16 +206,13 @@ export function ChatDrawerProvider({
           aria-label="In-platform Messages"
           className="fixed inset-0 z-50 flex justify-end"
         >
-          {/* Left Half Frosted Blur Overlay covering background half-screen */}
           <div
             onClick={closeChat}
             aria-hidden="true"
             className="alma-backdrop-fade fixed inset-0 md:right-1/2 bg-deep/25 backdrop-blur-md cursor-pointer"
           />
 
-          {/* Right Half-Screen Slide-Over Chat Panel */}
           <div className="alma-drawer-right relative z-10 w-full md:w-1/2 h-full bg-[#FAF6F0] border-l border-[#E6DDD0] shadow-2xl flex flex-col">
-            {/* Drawer Header Strip */}
             <div className="bg-white border-b border-[#E6DDD0] px-5 py-3.5 flex items-center justify-between gap-3 shrink-0">
               <div className="min-w-0">
                 <h2 className="text-lg font-semibold font-serif text-deep leading-tight">
@@ -214,7 +244,6 @@ export function ChatDrawerProvider({
               </div>
             </div>
 
-            {/* Optional Multi-Mentor Selector for Students */}
             {drawerData?.role === "student" &&
               drawerData.mentorships.length > 1 && (
                 <div className="bg-white border-b border-[#E6DDD0] px-4 py-2 flex items-center gap-1.5 overflow-x-auto scrollbar-none shrink-0">
@@ -241,7 +270,6 @@ export function ChatDrawerProvider({
                 </div>
               )}
 
-            {/* Drawer Live Body */}
             <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
               {isLoading ? (
                 <div className="p-6 space-y-4 animate-pulse">
@@ -264,6 +292,38 @@ export function ChatDrawerProvider({
                   initialOfficerBroadcasts={drawerData.officerBroadcasts}
                   compactDrawer
                 />
+              ) : drawerData?.role === "student" &&
+                activeStudentMentorship &&
+                loadingStudentMentorshipId ===
+                  activeStudentMentorship.mentorshipId ? (
+                <div className="p-6 space-y-4 animate-pulse">
+                  <div className="h-10 w-2/3 rounded-xl bg-[#EFE7DA]" />
+                  <div className="h-24 w-full rounded-2xl bg-[#EFE7DA]/75" />
+                  <div className="h-24 w-4/5 ml-auto rounded-2xl bg-[#EFE7DA]/75" />
+                </div>
+              ) : drawerData?.role === "student" &&
+                activeStudentMentorship &&
+                studentThreadError &&
+                !studentMessagesByMentorship[
+                  activeStudentMentorship.mentorshipId
+                ] ? (
+                <div className="m-6 p-4 rounded-2xl bg-rose-50 border border-rose-200 text-rose-800 text-xs space-y-3">
+                  <p className="flex items-start gap-2.5">
+                    <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                    <span>{studentThreadError}</span>
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleSelectStudentMentorship(
+                        activeStudentMentorship.mentorshipId
+                      )
+                    }
+                    className="px-4 py-1.5 rounded-full bg-white border border-rose-200 font-medium cursor-pointer"
+                  >
+                    Retry
+                  </button>
+                </div>
               ) : drawerData?.role === "student" && activeStudentMentorship ? (
                 <StudentChatView
                   key={activeStudentMentorship.mentorshipId}

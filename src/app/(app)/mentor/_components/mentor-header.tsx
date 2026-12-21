@@ -76,7 +76,6 @@ export function MentorHeader({ user, pendingRequestsCount = 0 }: MentorHeaderPro
                   <Link
                     key={tab.href}
                     href={tab.href}
-                    prefetch={true}
                     aria-current={isActive ? "page" : undefined}
                     onClick={(e) => {
                       if (

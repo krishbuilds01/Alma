@@ -43,6 +43,45 @@ const STUDENT_STARTER_PROMPTS = [
   "Could we discuss career paths and next skills to focus on?",
 ];
 
+function isTempCopyOf(temp: ChatMessageItem, real: ChatMessageItem) {
+  return (
+    temp.id.startsWith("temp-") &&
+    temp.senderId === real.senderId &&
+    (temp.content || "") === (real.content || "") &&
+    (temp.fileName || "") === (real.fileName || "") &&
+    new Date(real.createdAt).getTime() >= new Date(temp.createdAt).getTime() - 120000
+  );
+}
+
+function mergeIncomingMessage(
+  prev: ChatMessageItem[],
+  incoming: ChatMessageItem,
+  tempId?: string
+): ChatMessageItem[] {
+  if (prev.some((m) => m.id === incoming.id)) {
+    const next = prev.filter(
+      (m) => m.id !== tempId && !isTempCopyOf(m, incoming)
+    );
+    return next.length === prev.length ? prev : next;
+  }
+  const tempIdx = prev.findIndex(
+    (m) => m.id === tempId || isTempCopyOf(m, incoming)
+  );
+  if (tempIdx >= 0) {
+    const next = [...prev];
+    next[tempIdx] = { ...incoming, isUploading: false };
+    return next;
+  }
+  return [...prev, incoming];
+}
+
+function dropMatchedTemps(list: ChatMessageItem[]): ChatMessageItem[] {
+  const real = list.filter((m) => !m.id.startsWith("temp-"));
+  return list.filter(
+    (m) => !m.id.startsWith("temp-") || !real.some((r) => isTempCopyOf(m, r))
+  );
+}
+
 interface StudentChatViewProps {
   mentorshipId: string;
   mentor: {
@@ -67,6 +106,17 @@ export function StudentChatView({
   compactDrawer = false,
 }: StudentChatViewProps) {
   const [messages, setMessages] = useState<ChatMessageItem[]>(initialMessages);
+  const [syncedMentorshipId, setSyncedMentorshipId] = useState(mentorshipId);
+  if (syncedMentorshipId !== mentorshipId) {
+    setSyncedMentorshipId(mentorshipId);
+    setMessages(initialMessages);
+  }
+  useEffect(() => {
+    if (initialMessages.length === 0) return;
+    setMessages((prev) =>
+      dropMatchedTemps(mergePolledMessages(prev, initialMessages))
+    );
+  }, [initialMessages]);
   const [inputValue, setInputValue] = useState("");
   const [isSending, setIsSending] = useState(false);
   const [isConnected, setIsConnected] = useState(false);
@@ -81,16 +131,18 @@ export function StudentChatView({
   const unreadAnnouncements = officerBroadcasts.filter((item) => !item.isRead);
   const unreadAnnouncementCount = countUnreadAnnouncements(officerBroadcasts);
 
-  // Edit and Delete States
   const [editingMessage, setEditingMessage] = useState<{ id: string; text: string } | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const draftBackupRef = useRef<string>("");
+  const inputValueRef = useRef("");
+  useEffect(() => {
+    inputValueRef.current = inputValue;
+  }, [inputValue]);
 
   const [pendingAttachment, setPendingAttachment] =
     useState<PendingChatAttachment | null>(null);
   const [showCropModal, setShowCropModal] = useState(false);
 
-  // Escape key listener for edit mode
   useEffect(() => {
     const handleGlobalKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape" && editingMessage) {
@@ -106,7 +158,13 @@ export function StudentChatView({
     };
   }, [editingMessage]);
 
-  // Restore saved draft from localStorage on mount or mentorshipId change
+  useEffect(() => {
+    setEditingMessage(null);
+    setPendingAttachment(null);
+    setActionError(null);
+    setInputValue("");
+  }, [mentorshipId]);
+
   useEffect(() => {
     if (typeof window !== "undefined" && mentorshipId) {
       try {
@@ -115,7 +173,6 @@ export function StudentChatView({
           setInputValue(saved);
         }
       } catch {
-        // Ignore localStorage read errors
       }
     }
   }, [mentorshipId]);
@@ -131,14 +188,10 @@ export function StudentChatView({
           localStorage.removeItem(key);
         }
       } catch {
-        // Ignore localStorage quota
       }
     }
   };
 
-  // Auto-Sync & Pusher setup follows below
-
-  // PUSHER REAL-TIME WEBSOCKET SUBSCRIPTION & MEMORY LEAK CLEANUP
   useEffect(() => {
     const channelName = `private-chat-${mentorshipId}`;
     const pusher = getPusherClient();
@@ -159,12 +212,7 @@ export function StudentChatView({
     });
 
     channel.bind("new-message", (incoming: ChatMessageItem) => {
-      setMessages((prev) => {
-        if (prev.some((m) => m.id === incoming.id)) {
-          return prev;
-        }
-        return [...prev, incoming];
-      });
+      setMessages((prev) => mergeIncomingMessage(prev, incoming));
     });
 
     channel.bind("message-edited", (payload: { messageId: string; content: string; isEdited: boolean; editedAt: string }) => {
@@ -194,7 +242,6 @@ export function StudentChatView({
       );
     });
 
-    // MEMORY LEAK PREVENTION: Cleanup subscription on unmount or mentorshipId change
     return () => {
       channel.unbind_all();
       pusher.unsubscribe(channelName);
@@ -202,7 +249,6 @@ export function StudentChatView({
     };
   }, [mentorshipId]);
 
-  // AUTO-SYNC POLLING FALLBACK (Ensures instant sync when websocket is offline)
   useEffect(() => {
     let isMounted = true;
     const pollInterval = isConnected ? 12000 : 3500;
@@ -212,7 +258,7 @@ export function StudentChatView({
         .then((res) => {
           if (isMounted && res.success && res.messages) {
             const incomingMessages = res.messages;
-            setMessages((prev) => mergePolledMessages(prev, incomingMessages));
+            setMessages((prev) => dropMatchedTemps(mergePolledMessages(prev, incomingMessages)));
           }
         })
         .catch(() => {});
@@ -224,7 +270,6 @@ export function StudentChatView({
     };
   }, [mentorshipId, isConnected]);
 
-  // FILE ATTACHMENT SELECTION (Local first, upload on send)
   const stageAttachmentFile = (file: File) => {
     if (file.size > 10 * 1024 * 1024) {
       alert("File size exceeds 10MB limit.");
@@ -265,7 +310,6 @@ export function StudentChatView({
     };
   }, [pendingAttachment?.previewUrl]);
 
-  // EDIT & DELETE HANDLERS
   const handleStartEdit = (msg: ChatMessageItem) => {
     if (!isMessageWithinEditWindow(msg.createdAt)) {
       alert(`Messages can only be edited within ${CHAT_MESSAGE_EDIT_WINDOW_MINUTES} minutes of sending.`);
@@ -315,14 +359,35 @@ export function StudentChatView({
     }
   };
 
-  // OPTIMISTIC MESSAGE TRANSMISSION + UPLOAD
+  const restoreFailedSend = (
+    tempId: string,
+    content: string,
+    attachment: PendingChatAttachment | null
+  ) => {
+    setMessages((prev) => prev.filter((m) => m.id !== tempId));
+    if (!inputValueRef.current.trim()) {
+      handleInputChange(content);
+    }
+    if (attachment) {
+      setPendingAttachment((prev) =>
+        prev
+          ? prev
+          : {
+              ...attachment,
+              previewUrl: attachment.isImage
+                ? URL.createObjectURL(attachment.file)
+                : attachment.previewUrl,
+            }
+      );
+    }
+  };
+
   const handleSendMessage = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     if (isSending) return;
 
     const content = inputValue.trim();
 
-    // Handle Edit Submission
     if (editingMessage) {
       if (!content) {
         setActionError("Message cannot be empty. Please enter text or cancel editing.");
@@ -359,7 +424,6 @@ export function StudentChatView({
 
     const tempId = `temp-${Date.now()}`;
 
-    // 1. Instant Optimistic UI Update (Shows local preview immediately)
     const optimisticMessage: ChatMessageItem = {
       id: tempId,
       mentorshipId,
@@ -387,9 +451,7 @@ export function StudentChatView({
     try {
       let uploadedAttachmentData = undefined;
 
-      // 2. Upload to Cloudinary when User clicks Send
       if (attachment) {
-        // Automatically compress image client-side if oversized to prevent 413 / Next.js payload crashes
         const fileToUpload = attachment.isImage
           ? await compressChatImageFile(attachment.file)
           : attachment.file;
@@ -410,24 +472,19 @@ export function StudentChatView({
         };
       }
 
-      // 3. Transmit authoritative message to server database + Pusher broadcast
       const res = await sendMessageAction(mentorshipId, content, {
         fileAttachment: uploadedAttachmentData,
       });
 
       if (res.success && res.message) {
         const authoritative = res.message;
-        setMessages((prev) =>
-          prev.map((m) => (m.id === tempId ? { ...authoritative, isUploading: false } : m))
-        );
+        setMessages((prev) => mergeIncomingMessage(prev, authoritative, tempId));
       } else {
-        // Rollback on server rejection
-        setMessages((prev) => prev.filter((m) => m.id !== tempId));
+        restoreFailedSend(tempId, content, attachment);
         alert(res.error || "Failed to send message.");
       }
     } catch (err: unknown) {
-      // Rollback on network failure
-      setMessages((prev) => prev.filter((m) => m.id !== tempId));
+      restoreFailedSend(tempId, content, attachment);
       let msg = err instanceof Error ? err.message : "Network exception. Please check your connection.";
       if (msg.includes("441") || msg.includes("Server Components") || msg.includes("body")) {
         msg = "The image could not be uploaded (exceeded server payload limit or timed out). Please try selecting a smaller image.";
@@ -453,7 +510,6 @@ export function StudentChatView({
           : "alma-enter h-[calc(100vh-5rem)] flex flex-col bg-[#FAF6F0] rounded-2xl border border-[#E6DDD0] overflow-hidden shadow-[0_1px_2px_rgba(34,20,43,0.04)]"
       }
     >
-      {/* Clean Editorial Chat Header */}
       <header className="px-4 sm:px-5 py-3 bg-white border-b border-[#E6DDD0] flex items-center justify-between gap-3 shrink-0">
         <div className="flex items-center gap-3 min-w-0">
           {!compactDrawer && (
@@ -487,7 +543,6 @@ export function StudentChatView({
           </div>
         </div>
 
-        {/* Minimal Utility Actions */}
         <div className="flex items-center gap-1.5 shrink-0">
           <NextLink
             href="/student/mentorship"
@@ -529,7 +584,6 @@ export function StudentChatView({
         </div>
       </header>
 
-      {/* Compact Unread Office Announcement Strip */}
       {unreadAnnouncementCount > 0 && (
         <div className="alma-step-enter px-4 sm:px-5 py-2 bg-[#FAF4EC] border-b border-[#E6DDD0] flex items-center justify-between gap-3">
           <p className="text-xs text-deep truncate">
@@ -575,7 +629,6 @@ export function StudentChatView({
         onDismissError={() => setActionError(null)}
       />
 
-      {/* Interactive Crop Modal for Chat Images */}
       <ChatImageCropModal
         isOpen={showCropModal}
         file={pendingAttachment?.isImage ? pendingAttachment.file : null}

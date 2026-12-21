@@ -163,7 +163,6 @@ export function OfficerHeader({
       <Link
         key={tab.href}
         href={tab.href}
-        prefetch={true}
         aria-current={isActive ? "page" : undefined}
         onClick={() => setIsOversightOpen(false)}
         className={`px-3.5 py-1.5 rounded-full text-sm font-medium flex items-center gap-1.5 whitespace-nowrap shrink-0 relative transition-colors active:scale-[0.98] ${
@@ -290,7 +289,6 @@ export function OfficerHeader({
                 <Link
                   key={item.href}
                   href={item.href}
-                  prefetch={true}
                   role="menuitem"
                   onClick={() => setIsOversightOpen(false)}
                   className={`flex items-start justify-between gap-2.5 rounded-xl px-3 py-2.5 transition-colors ${

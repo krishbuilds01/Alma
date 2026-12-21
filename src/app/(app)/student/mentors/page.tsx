@@ -4,6 +4,7 @@ import {
   User as UserModel,
   StudentProfile as StudentProfileModel,
   MentorshipRequest as MentorshipRequestModel,
+  Mentorship as MentorshipModel,
 } from "@/lib/models";
 import { matchMentors, type MentorProfileMatchInput } from "@/lib/utils/matching";
 import { isMlCircuitOpen } from "@/lib/recommendation/embedding";
@@ -36,105 +37,6 @@ export const metadata = {
   title: "Mentor Discovery & Matching | Alma",
   description: "Discover verified alumni mentors recommended for your career goals.",
 };
-
-const DEMO_MENTORS: Mentor[] = [
-  {
-    id: "seed-mentor-1",
-    mentorId: "seed-mentor-1",
-    name: "Priya Nair",
-    company: "Stripe",
-    jobTitle: "Staff Software Engineer",
-    industry: "Financial Technology",
-    expertiseTags: ["Distributed Systems", "Go", "Kafka", "PostgreSQL", "System Design"],
-    capacity: { maxMentees: 5, activeMentees: 2, remainingSpots: 3 },
-    matchScore: 0.94,
-    matchRationale: "Strong fit for Financial Technology and Distributed Systems goals",
-  },
-  {
-    id: "seed-mentor-2",
-    mentorId: "seed-mentor-2",
-    name: "Vikram Malhotra",
-    company: "Amazon Web Services",
-    jobTitle: "Senior Cloud Architect",
-    industry: "Cloud Infrastructure",
-    expertiseTags: ["Cloud Infrastructure", "Kubernetes", "Docker", "DevOps", "AWS"],
-    capacity: { maxMentees: 5, activeMentees: 3, remainingSpots: 2 },
-    matchScore: 0.89,
-    matchRationale: "Experienced with Kubernetes architecture & cloud transition",
-  },
-  {
-    id: "seed-mentor-3",
-    mentorId: "seed-mentor-3",
-    name: "Ananya Roy",
-    company: "Uber",
-    jobTitle: "Principal Engineer",
-    industry: "Technology",
-    expertiseTags: ["Microservices", "Reliability", "TypeScript", "Next.js", "Go"],
-    capacity: { maxMentees: 4, activeMentees: 1, remainingSpots: 3 },
-    matchScore: 0.96,
-    matchRationale: "Aligned with your Next.js, TypeScript & Microservices pathway",
-  },
-  {
-    id: "seed-mentor-4",
-    mentorId: "seed-mentor-4",
-    name: "Dr. Aris Thorne",
-    company: "Google DeepMind",
-    jobTitle: "Staff AI Scientist",
-    industry: "Artificial Intelligence",
-    expertiseTags: ["Artificial Intelligence", "Machine Learning", "PyTorch", "Generative AI", "NLP"],
-    capacity: { maxMentees: 3, activeMentees: 1, remainingSpots: 2 },
-    matchScore: 0.92,
-    matchRationale: "Research & applied guidance for Generative AI and ML engineering",
-  },
-  {
-    id: "seed-mentor-5",
-    mentorId: "seed-mentor-5",
-    name: "Sarah Chen",
-    company: "Figma",
-    jobTitle: "Group Product Manager",
-    industry: "Product Management",
-    expertiseTags: ["Product Management", "Product Strategy", "User Research", "Agile Roadmap"],
-    capacity: { maxMentees: 4, activeMentees: 2, remainingSpots: 2 },
-    matchScore: 0.86,
-    matchRationale: "Industry expertise in tech product discovery and roadmap execution",
-  },
-  {
-    id: "seed-mentor-6",
-    mentorId: "seed-mentor-6",
-    name: "Marcus Rivera",
-    company: "Airbnb",
-    jobTitle: "Staff Product Designer",
-    industry: "Design",
-    expertiseTags: ["UI/UX Design", "Design Systems", "Figma", "User Experience", "Interaction Design"],
-    capacity: { maxMentees: 4, activeMentees: 1, remainingSpots: 3 },
-    matchScore: 0.88,
-    matchRationale: "Portfolio reviews and design systems guidance from design leader",
-  },
-  {
-    id: "seed-mentor-7",
-    mentorId: "seed-mentor-7",
-    name: "Maya Patel",
-    company: "CrowdStrike",
-    jobTitle: "Lead Security Architect",
-    industry: "Cybersecurity",
-    expertiseTags: ["Cybersecurity", "Cloud Security", "Threat Modeling", "Zero Trust", "Penetration Testing"],
-    capacity: { maxMentees: 5, activeMentees: 2, remainingSpots: 3 },
-    matchScore: 0.87,
-    matchRationale: "Direct mentorship for Cloud Security & InfoSec career pathways",
-  },
-  {
-    id: "seed-mentor-8",
-    mentorId: "seed-mentor-8",
-    name: "Kabir Mehta",
-    company: "Netflix",
-    jobTitle: "Principal Data Scientist",
-    industry: "Data Science",
-    expertiseTags: ["Data Science", "Recommendation Systems", "Python", "SQL", "Big Data"],
-    capacity: { maxMentees: 4, activeMentees: 2, remainingSpots: 2 },
-    matchScore: 0.91,
-    matchRationale: "Strong technical alignment with Data Science and Big Data stacks",
-  },
-];
 
 interface StudentUserDoc {
   name?: string;
@@ -177,14 +79,15 @@ export default async function StudentMentorsPage() {
     knowledgeGaps?: string[];
   } | null = null;
 
-  const [fetchedUser, fetchedProfile, pendingRequests, baseMentors] = await Promise.all([
-    studentUserId
-      ? (UserModel.findById(studentUserId)
+  const [fetchedUser, fetchedProfile, pendingRequests, activeMentorships, baseMentors] =
+    await Promise.all([
+      studentUserId
+        ? (UserModel.findById(studentUserId)
           .select("name institutionId studentProfile")
-          .lean() as Promise<StudentUserDoc | null>)
-      : Promise.resolve(null),
-    studentUserId
-      ? (StudentProfileModel.findOne({ userId: studentUserId }).lean() as Promise<{
+            .lean() as Promise<StudentUserDoc | null>)
+        : Promise.resolve(null),
+      studentUserId
+        ? (StudentProfileModel.findOne({ userId: studentUserId }).lean() as Promise<{
           targetIndustries?: string[];
           skillsToDevelop?: string[];
           skills?: string[];
@@ -195,15 +98,20 @@ export default async function StudentMentorsPage() {
           careerGoals?: string;
           bio?: string;
           knowledgeGaps?: string[];
-        } | null>)
-      : Promise.resolve(null),
-    studentUserId
-      ? MentorshipRequestModel.find({ studentId: studentUserId, status: "pending" })
-          .select("mentorId")
-          .lean()
-      : Promise.resolve([]),
-    getBaseMentorDirectory(studentInstitutionId),
-  ]);
+          } | null>)
+        : Promise.resolve(null),
+      studentUserId
+        ? MentorshipRequestModel.find({ studentId: studentUserId, status: "pending" })
+            .select("mentorId")
+            .lean()
+        : Promise.resolve([]),
+      studentUserId
+        ? MentorshipModel.find({ studentId: studentUserId, status: "active" })
+            .select("mentorId")
+            .lean()
+        : Promise.resolve([]),
+      getBaseMentorDirectory(studentInstitutionId),
+    ]);
 
   studentUser = fetchedUser;
   studentProfile = fetchedProfile;
@@ -238,6 +146,7 @@ export default async function StudentMentorsPage() {
   ];
 
   const pendingMentorIds = new Set(pendingRequests.map((r) => String(r.mentorId)));
+  const pairedMentorIds = new Set(activeMentorships.map((r) => String(r.mentorId)));
 
   const eligibleBaseMentors = studentUserId
     ? baseMentors.filter((m) => m.mentorId !== studentUserId)
@@ -353,43 +262,14 @@ export default async function StudentMentorsPage() {
     mentors = baseScoredMentors.map((m) => ({
       ...m,
       hasPendingRequest: pendingMentorIds.has(m.mentorId),
+      isPaired: pairedMentorIds.has(m.mentorId),
     }));
-  }
-
-  if (mentors.length === 0) {
-    const demoInputs: MentorProfileMatchInput[] = DEMO_MENTORS.map((m) => ({
-      mentorId: m.mentorId,
-      name: m.name,
-      institutionId: resolvedInstitutionId,
-      isVerified: true,
-      verificationStatus: "verified",
-      company: m.company,
-      jobTitle: m.jobTitle,
-      industry: m.industry,
-      expertiseTags: m.expertiseTags,
-      maxMentees: m.capacity?.maxMentees ?? 5,
-      activeMentees: m.capacity?.activeMentees ?? 0,
-      availability: "open",
-    }));
-    const scoredDemos = await matchMentors(studentMatchInput, demoInputs);
-    const scoredDemoMap = new Map(scoredDemos.map((s) => [s.mentorId, s]));
-
-    mentors = DEMO_MENTORS.map((m) => {
-      const scored = scoredDemoMap.get(m.mentorId);
-      return {
-        ...m,
-        matchScore: scored ? scored.score : m.matchScore,
-        matchRationale: scored?.rationale || m.matchRationale,
-        hasPendingRequest: pendingMentorIds.has(m.mentorId),
-      };
-    });
   }
 
   mentors.sort((a, b) => b.matchScore - a.matchScore);
 
   return (
     <div className="max-w-[1440px] mx-auto space-y-6">
-      {/* Page Header */}
       <div className="alma-enter pb-6 border-b border-[#E6DDD0]">
         <h1 className="text-3xl sm:text-4xl font-semibold font-serif text-deep tracking-tight">
           Discover Mentors
@@ -399,7 +279,6 @@ export default async function StudentMentorsPage() {
         </p>
       </div>
 
-      {/* Interactive Directory with Search, Filter & Modals */}
       <StudentMentorsDirectory
         initialMentors={mentors}
         studentFocusIndustry={studentTargets[0]}

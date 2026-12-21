@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useMemo, useEffect } from "react";
+import dynamic from "next/dynamic";
 import Image from "next/image";
 import Link from "next/link";
 import {
@@ -36,24 +37,41 @@ import {
   parseSessionInterval,
 } from "@/lib/utils/session-time";
 export { isTaskExpired };
-import {
-  ScheduleSessionModal,
-  ActiveMenteeOption,
-} from "../../_components/schedule-session-modal";
+import type { ActiveMenteeOption } from "../../_components/schedule-session-modal";
 import {
   MentorMenteesView,
-  ActiveMenteeItem,
+  type ActiveMenteeItem,
 } from "../../mentees/_components/mentor-mentees-view";
-import { AddMenteeTaskModal } from "../../mentees/_components/add-mentee-task-modal";
 import {
   MentorRequestsList,
-  PendingRequestItem,
+  type PendingRequestItem,
 } from "../../requests/_components/mentor-requests-list";
-import { StudentCareerProfileModal } from "../../requests/_components/student-career-profile-modal";
 import {
   MentorSessionsView,
-  MentorSessionItem,
+  type MentorSessionItem,
 } from "../../sessions/_components/mentor-sessions-view";
+
+const ScheduleSessionModal = dynamic(
+  () =>
+    import("../../_components/schedule-session-modal").then(
+      (m) => m.ScheduleSessionModal
+    ),
+  { ssr: false }
+);
+const AddMenteeTaskModal = dynamic(
+  () =>
+    import("../../mentees/_components/add-mentee-task-modal").then(
+      (m) => m.AddMenteeTaskModal
+    ),
+  { ssr: false }
+);
+const StudentCareerProfileModal = dynamic(
+  () =>
+    import("../../requests/_components/student-career-profile-modal").then(
+      (m) => m.StudentCareerProfileModal
+    ),
+  { ssr: false }
+);
 import { useChatDrawer } from "@/components/shared/chat-drawer";
 import { MultiStepModal } from "@/components/shared/multi-step-modal";
 import { SessionPrepChecklist } from "@/components/shared/session-prep-checklist";
@@ -1573,6 +1591,10 @@ export function MentorDashboardView({
             maxMenteesLimit={maxMenteesLimit}
             isIntakePaused={isIntakePaused}
             intakeLock={intakeLock}
+            onResolved={(requestId, outcome) => {
+              setRequestsList((prev) => prev.filter((r) => r.id !== requestId));
+              if (outcome === "accepted") setLiveActiveCount((c) => c + 1);
+            }}
           />
         </div>
       )}
@@ -1903,7 +1925,7 @@ export function MentorDashboardView({
                   }}
                   className="min-h-[44px] inline-flex items-center text-xs font-medium text-primary-700 hover:text-deep cursor-pointer"
                 >
-                  Review incoming requests ({pendingRequestsCount}) &rarr;
+                  Review incoming requests ({livePendingCount}) &rarr;
                 </button>
                 <Link
                   href="/mentor/profile"
@@ -1972,7 +1994,7 @@ export function MentorDashboardView({
           onAccept={() => handleInlineAcceptRequest(inspectingRequest)}
           onDecline={() => handleInlineDeclineRequest(inspectingRequest)}
           isProcessing={processingRequestId === inspectingRequest.id}
-          isAtCapacity={openSeats <= 0}
+          acceptDisabled={openSeats <= 0 || isIntakePaused || Boolean(intakeLock?.stoppedByOfficer)}
           acceptDisabledReason={
             intakeLock?.stoppedByOfficer
               ? "Intake stopped by officer"

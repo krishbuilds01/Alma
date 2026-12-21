@@ -41,7 +41,6 @@ export function ChatImageCropModal({
   const containerRef = useRef<HTMLDivElement>(null);
   const imageRef = useRef<HTMLImageElement>(null);
 
-  // Load selected file into data URL
   useEffect(() => {
     if (!isOpen || !file) {
       setImageSrc(null);
@@ -76,7 +75,6 @@ export function ChatImageCropModal({
 
   const cropBox = getCropBoxDimensions();
 
-  // Mouse pan handlers
   const handleMouseDown = (e: React.MouseEvent) => {
     e.preventDefault();
     setIsDragging(true);
@@ -98,7 +96,6 @@ export function ChatImageCropModal({
     setIsDragging(false);
   };
 
-  // Touch pan handlers
   const handleTouchStart = (e: React.TouchEvent) => {
     if (e.touches.length === 1) {
       setIsDragging(true);
@@ -120,7 +117,6 @@ export function ChatImageCropModal({
     [isDragging, dragStart]
   );
 
-  // Zoom helpers
   const handleZoomIn = () => setZoom((prev) => Math.min(3.5, prev + 0.25));
   const handleZoomOut = () => setZoom((prev) => Math.max(0.6, prev - 0.25));
   const handleRotate = () => setRotation((prev) => (prev + 90) % 360);

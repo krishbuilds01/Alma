@@ -49,7 +49,7 @@ export function StudentBroadcastFeed({ mentorId, mentorName }: StudentBroadcastF
 
   // Real-time Pusher WebSockets subscription
   useEffect(() => {
-    const channelName = `mentor-broadcast-${mentorId}`;
+    const channelName = `private-mentor-broadcast-${mentorId}`;
     const pusher = getPusherClient();
     if (!pusher) return;
 

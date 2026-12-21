@@ -63,7 +63,6 @@ export function AdminOfficersView({ initialOfficers, institutions }: AdminOffice
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
 
-  // Create officer form state
   const defaultInstCode =
     institutions.find((i) => i.code === "INST-001")?.code || institutions[0]?.code || "INST-001";
   const [name, setName] = useState("");
@@ -80,7 +79,6 @@ export function AdminOfficersView({ initialOfficers, institutions }: AdminOffice
   const [issuedCredentials, setIssuedCredentials] = useState<IssuedCredentialsNotice | null>(null);
   const [copiedField, setCopiedField] = useState<"email" | "password" | null>(null);
 
-  // Per-row action states
   const [busyOfficerId, setBusyOfficerId] = useState<string | null>(null);
   const [suspendTargetId, setSuspendTargetId] = useState<string | null>(null);
   const [suspendReason, setSuspendReason] = useState("");

@@ -48,7 +48,6 @@ export function CapacityWatchdog({ initialMentors }: CapacityWatchdogProps) {
   const [togglingId, setTogglingId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ type: "success" | "error"; text: string } | null>(null);
 
-  // Officer Pause Reason Modal state
   const [pauseModalMentor, setPauseModalMentor] = useState<MentorCapacityItem | null>(null);
   const [pauseReason, setPauseReason] = useState("");
   const [pauseModalError, setPauseModalError] = useState<string | null>(null);

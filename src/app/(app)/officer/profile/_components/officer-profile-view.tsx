@@ -82,9 +82,6 @@ interface OfficerProfileViewProps {
   recentActions: OfficerActionLog[];
 }
 
-// ----------------------------------------------------------------------------
-// Timestamp Formatter for My Administrative Action History
-// ----------------------------------------------------------------------------
 function formatAuditTimestamp(dateStr: string) {
   try {
     const d = new Date(dateStr);
@@ -129,32 +126,27 @@ export function OfficerProfileView({
   const [officer, setOfficer] = useState<OfficerProfileData>(initialOfficer);
   const [institution, setInstitution] = useState<InstitutionProfileData>(initialInstitution);
 
-  // Hidden native file input refs
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const bannerFileInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Modals state
   const [isPasswordModalOpen, setIsPasswordModalOpen] = useState(false);
   const [isNameModalOpen, setIsNameModalOpen] = useState(false);
   const [isInstitutionModalOpen, setIsInstitutionModalOpen] = useState(false);
 
-  // Password Modal form state
+  const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [passwordLoading, setPasswordLoading] = useState(false);
 
-  // Name Modal form state
   const [nameInput, setNameInput] = useState(officer.name);
   const [nameLoading, setNameLoading] = useState(false);
   const [designationInput, setDesignationInput] = useState(
     officer.designation || "Director of Alumni Relations & Mentorship Governance"
   );
 
-  // Upload loading states
   const [avatarLoading, setAvatarLoading] = useState(false);
   const [bannerLoading, setBannerLoading] = useState(false);
 
-  // Institution Modal form state
   const [instName, setInstName] = useState(institution.name);
   const [instLocation, setInstLocation] = useState(
     institution.officeLocation || "Administration Hall, Suite 402"
@@ -164,7 +156,6 @@ export function OfficerProfileView({
   );
   const [instLoading, setInstLoading] = useState(false);
 
-  // Feedback Toast
   const [feedback, setFeedback] = useState<{ type: "success" | "error"; text: string } | null>(
     null
   );
@@ -177,9 +168,6 @@ export function OfficerProfileView({
     .slice(0, 2)
     .toUpperCase() || "OF";
 
-  // --------------------------------------------------------------------------
-  // Laptop Avatar Upload Handler (FileReader + Client-Side Canvas Optimization)
-  // --------------------------------------------------------------------------
   const handleLaptopFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -248,9 +236,6 @@ export function OfficerProfileView({
     reader.readAsDataURL(file);
   };
 
-  // --------------------------------------------------------------------------
-  // Laptop Banner Upload Handler (FileReader + Client-Side Canvas Optimization)
-  // --------------------------------------------------------------------------
   const handleLaptopBannerUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -284,7 +269,6 @@ export function OfficerProfileView({
             throw new Error("Could not process banner on canvas.");
           }
 
-          // Calculate aspect ratio crop
           const imgAspect = img.width / img.height;
           const targetAspect = TARGET_WIDTH / TARGET_HEIGHT;
           let drawWidth = img.width;
@@ -331,9 +315,6 @@ export function OfficerProfileView({
     reader.readAsDataURL(file);
   };
 
-  // --------------------------------------------------------------------------
-  // Handle Officer Name Update
-  // --------------------------------------------------------------------------
   const handleSaveName = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!nameInput.trim()) {
@@ -362,9 +343,6 @@ export function OfficerProfileView({
     }
   };
 
-  // --------------------------------------------------------------------------
-  // Handle Password Update (Opened strictly on demand from Security card)
-  // --------------------------------------------------------------------------
   const handlePasswordSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (newPassword.length < 8) {
@@ -378,10 +356,11 @@ export function OfficerProfileView({
 
     setPasswordLoading(true);
     try {
-      const res = await updateOfficerPassword(newPassword);
+      const res = await updateOfficerPassword(currentPassword, newPassword);
       if (res.success) {
         setFeedback({ type: "success", text: "Your administrative password has been updated." });
         setIsPasswordModalOpen(false);
+        setCurrentPassword("");
         setNewPassword("");
         setConfirmPassword("");
       } else {
@@ -394,9 +373,6 @@ export function OfficerProfileView({
     }
   };
 
-  // --------------------------------------------------------------------------
-  // Handle Institution Details Update
-  // --------------------------------------------------------------------------
   const handleSaveInstitution = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!instName.trim()) {
@@ -432,7 +408,6 @@ export function OfficerProfileView({
 
   return (
     <div className="max-w-[1440px] mx-auto space-y-6">
-      {/* Hidden Native File Inputs for Laptop Upload */}
       <input
         ref={fileInputRef}
         type="file"
@@ -448,7 +423,6 @@ export function OfficerProfileView({
         onChange={handleLaptopBannerUpload}
       />
 
-      {/* Toast Notification */}
       {feedback && (
         <div
           className={`p-4 rounded-2xl border text-xs flex items-center justify-between transition-all animate-in fade-in ${
@@ -474,7 +448,6 @@ export function OfficerProfileView({
         </div>
       )}
 
-      {/* Top Breadcrumb Navigation */}
       <div>
         <Link
           href="/officer"
@@ -485,13 +458,7 @@ export function OfficerProfileView({
         </Link>
       </div>
 
-      {/* =====================================================================
-          CARD 1: EXECUTIVE HERO BANNER WITH OVERLAPPING AVATAR & IDENTITY
-          (Light white banner by default + change banner icon button; 
-           Name layout properly visible with no cuts/overlaps; right upload button removed)
-      ====================================================================== */}
       <section className="alma-enter bg-white rounded-2xl border border-[#E6DDD0] overflow-hidden shadow-[0_1px_2px_rgba(34,20,43,0.04)]">
-        {/* Banner Top Strip */}
         <div className="h-36 sm:h-48 bg-[#FAF4EC] border-b border-[#E6DDD0] relative overflow-hidden">
           {officer.bannerUrl ? (
             <Image
@@ -506,13 +473,11 @@ export function OfficerProfileView({
             <div className="absolute inset-0 bg-gradient-to-r from-[#FAF6F0] via-white to-[#FAF4EC] flex items-center justify-between px-8" />
           )}
 
-          {/* Top Right: Role Pill & Small Change Banner Icon Button */}
           <div className="absolute top-4 right-4 sm:right-6 flex items-center gap-2.5 z-10">
             <span className="hidden sm:inline-flex px-3 py-1 rounded-lg text-xs font-semibold bg-white/95 text-deep border border-[#E6DDD0]">
               Alumni Relations Officer
             </span>
 
-            {/* Small icon button to change banner */}
             <button
               type="button"
               onClick={() => bannerFileInputRef.current?.click()}
@@ -530,11 +495,9 @@ export function OfficerProfileView({
           </div>
         </div>
 
-        {/* Profile Card Body: Name UI Layout is cleanly visible and spacious */}
         <div className="px-6 sm:px-8 pb-7 pt-3 relative">
           <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-5">
             <div className="flex flex-col sm:flex-row sm:items-start gap-5">
-            {/* Overlapping Laptop Photo Upload */}
               <div className="relative group shrink-0 -mt-16 sm:-mt-20">
               <div
                 onClick={() => fileInputRef.current?.click()}
@@ -563,7 +526,6 @@ export function OfficerProfileView({
                 )}
               </div>
 
-              {/* Laptop File Trigger Badge */}
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
@@ -575,14 +537,12 @@ export function OfficerProfileView({
               </button>
             </div>
 
-            {/* Officer Identity & Name Container: Completely visible on white card with proper hierarchy */}
               <div className="pt-2 sm:pt-4 flex-1 min-w-0 space-y-1">
               <div className="flex items-center gap-2.5 flex-wrap">
                 <h1 className="text-2xl sm:text-3xl font-bold font-serif tracking-tight text-stone-900 leading-tight">
                   {officer.name}
                 </h1>
 
-                {/* Edit Name Button */}
                 <button
                   type="button"
                   onClick={() => {
@@ -610,7 +570,6 @@ export function OfficerProfileView({
             </div>
           </div>
 
-          {/* Single Edit Button on Right Bottom Corner */}
           <div className="self-end shrink-0 pb-1 pt-1 sm:pt-0">
             <button
               type="button"
@@ -635,9 +594,6 @@ export function OfficerProfileView({
         </div>
       </section>
 
-      {/* =====================================================================
-          CARD 2: LIFETIME GOVERNANCE IMPACT
-      ====================================================================== */}
       <section className="bg-white rounded-3xl border border-stone-200/90 p-6 sm:p-8 shadow-xs space-y-6">
         <div className="flex items-center gap-3">
           <span className="w-9 h-9 rounded-xl bg-stone-100 text-stone-700 flex items-center justify-center shrink-0">
@@ -687,9 +643,6 @@ export function OfficerProfileView({
         </div>
       </section>
 
-      {/* =====================================================================
-          CARD 3: INSTITUTIONAL AFFILIATION & CAMPUS OFFICE (EDITABLE)
-      ====================================================================== */}
       <section className="bg-white rounded-2xl border border-[#E6DDD0] p-6 sm:p-8 shadow-[0_1px_2px_rgba(34,20,43,0.04)] space-y-6">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-3">
@@ -767,9 +720,6 @@ export function OfficerProfileView({
         </p>
       </section>
 
-      {/* =====================================================================
-          CARD 4: ADMINISTRATIVE AUTHORITY SCOPE & PRIVILEGES
-      ====================================================================== */}
       <section className="bg-white rounded-3xl border border-stone-200/90 p-6 sm:p-8 shadow-xs space-y-6">
         <div className="flex items-center gap-3">
           <span className="w-9 h-9 rounded-xl bg-stone-100 text-stone-700 flex items-center justify-center shrink-0">
@@ -827,9 +777,6 @@ export function OfficerProfileView({
         </div>
       </section>
 
-      {/* =====================================================================
-          CARD 5: SECURITY & CREDENTIALS (PASSWORD CHANGED STRICTLY ON-DEMAND HERE)
-      ====================================================================== */}
       <section className="bg-white rounded-3xl border border-stone-200/90 p-6 sm:p-8 shadow-xs space-y-6">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="flex items-center gap-3">
@@ -844,7 +791,6 @@ export function OfficerProfileView({
             </div>
           </div>
 
-          {/* Change Password Button (Dedicated location) */}
           <button
             type="button"
             onClick={() => setIsPasswordModalOpen(true)}
@@ -884,9 +830,6 @@ export function OfficerProfileView({
         </div>
       </section>
 
-      {/* =====================================================================
-          CARD 6: AUDIT HISTORY BY THIS OFFICER (IMPROVED TIMESTAMP UI)
-      ====================================================================== */}
       <section className="bg-white rounded-3xl border border-stone-200/90 p-6 sm:p-8 shadow-xs space-y-6">
         <div className="flex items-center justify-between">
           <div>
@@ -964,7 +907,6 @@ export function OfficerProfileView({
                     )}
                   </div>
 
-                  {/* Improved Timestamp UI Pill */}
                   <div
                     className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-stone-100/80 border border-stone-200/70 text-stone-600 text-xs font-medium shrink-0 shadow-2xs self-start"
                     title={auditTime.full}
@@ -981,9 +923,6 @@ export function OfficerProfileView({
         )}
       </section>
 
-      {/* =====================================================================
-          MODAL 1: CHANGE PASSWORD (Opened strictly on demand)
-      ====================================================================== */}
       {isPasswordModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-stone-900/40 backdrop-blur-xs animate-in fade-in duration-200">
           <div className="relative w-full max-w-md bg-white rounded-3xl border border-stone-200 shadow-xl overflow-hidden p-6 space-y-4">
@@ -1007,6 +946,21 @@ export function OfficerProfileView({
             </div>
 
             <form onSubmit={handlePasswordSubmit} className="space-y-4 pt-2">
+              <div>
+                <label className="block text-xs font-medium text-stone-700 mb-1.5">
+                  Current Password
+                </label>
+                <input
+                  type="password"
+                  value={currentPassword}
+                  onChange={(e) => setCurrentPassword(e.target.value)}
+                  placeholder="Enter current password"
+                  autoComplete="current-password"
+                  required
+                  className="w-full bg-white border border-stone-200 rounded-xl px-3.5 py-2.5 text-xs text-stone-900 placeholder:text-stone-400 focus:outline-none focus:ring-2 focus:ring-primary-600/15 focus:border-stone-400"
+                />
+              </div>
+
               <div>
                 <label className="block text-xs font-medium text-stone-700 mb-1.5">
                   New Password
@@ -1045,7 +999,7 @@ export function OfficerProfileView({
                 </button>
                 <button
                   type="submit"
-                  disabled={passwordLoading || !newPassword}
+                  disabled={passwordLoading || !currentPassword || !newPassword}
                   className="px-5 py-2 rounded-xl bg-stone-900 hover:bg-stone-800 text-white text-xs font-semibold shadow-xs transition-all flex items-center gap-1.5 disabled:opacity-50"
                 >
                   {passwordLoading && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
@@ -1057,9 +1011,6 @@ export function OfficerProfileView({
         </div>
       )}
 
-      {/* =====================================================================
-          MODAL 2: EDIT OFFICER NAME
-      ====================================================================== */}
       {isNameModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-stone-900/40 backdrop-blur-xs animate-in fade-in duration-200">
           <div className="relative w-full max-w-md bg-white rounded-3xl border border-stone-200 shadow-xl overflow-hidden p-6 space-y-4">
@@ -1133,9 +1084,6 @@ export function OfficerProfileView({
         </div>
       )}
 
-      {/* =====================================================================
-          MODAL 3: EDIT INSTITUTION DETAILS (Name, Office, Hours)
-      ====================================================================== */}
       {isInstitutionModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-stone-900/40 backdrop-blur-xs animate-in fade-in duration-200">
           <div className="relative w-full max-w-md bg-white rounded-3xl border border-stone-200 shadow-xl overflow-hidden p-6 space-y-4">

@@ -42,19 +42,16 @@ export function AdminSecurityView({ admin }: AdminSecurityViewProps) {
   const router = useRouter();
   const [twoFactorEnabled, setTwoFactorEnabled] = useState(admin.twoFactorEnabled);
 
-  // TOTP Enrollment state
   const [pendingSecret, setPendingSecret] = useState<string | null>(null);
   const [pendingOtpauthUrl, setPendingOtpauthUrl] = useState<string | null>(null);
   const [totpCode, setTotpCode] = useState("");
   const [enrolling, setEnrolling] = useState(false);
   const [copiedKey, setCopiedKey] = useState<"secret" | "uri" | null>(null);
 
-  // Disable TOTP state
   const [disablePassword, setDisablePassword] = useState("");
   const [disabling, setDisabling] = useState(false);
   const [totpNotice, setTotpNotice] = useState<{ type: "ok" | "err"; text: string } | null>(null);
 
-  // Admin password rotation state
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");

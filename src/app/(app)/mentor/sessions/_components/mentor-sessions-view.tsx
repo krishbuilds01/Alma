@@ -21,7 +21,7 @@ import {
   getAttachmentViewUrl,
   getAttachmentDownloadUrl,
 } from "@/lib/chat-attachments";
-import { isSessionUpcoming } from "@/lib/utils/session-time";
+import { isSessionUpcoming, parseSessionInterval } from "@/lib/utils/session-time";
 import { ModalPortal } from "@/components/shared/modal-portal";
 
 export interface MentorMenteeOption {
@@ -77,8 +77,6 @@ export function MentorSessionsView({
   const [updatingSessionId, setUpdatingSessionId] = useState<string | null>(null);
   const [statusError, setStatusError] = useState<string | null>(null);
   const [successBanner, setSuccessBanner] = useState<string | null>(null);
-
-  // Edit Materials Modal State (Editable up to 1 hr post-session)
   const [editingSession, setEditingSession] = useState<MentorSessionItem | null>(null);
   const [editNoteTitle, setEditNoteTitle] = useState("");
   const [editNoteContent, setEditNoteContent] = useState("");
@@ -111,8 +109,6 @@ export function MentorSessionsView({
         fileType?: string;
         fileSize?: number;
       } | undefined = undefined;
-
-      // 1. If mentor uploaded a new replacement file, upload to Cloudinary
       if (editNoteFile) {
         const formData = new FormData();
         formData.append("file", editNoteFile);
@@ -131,8 +127,6 @@ export function MentorSessionsView({
           fileSize: uploadRes.fileSize,
         };
       }
-
-      // 2. Call updateSessionMaterialsAction
       const updateRes = await updateSessionMaterialsAction({
         sessionId: editingSession.id,
         title: editNoteTitle.trim(),
@@ -149,8 +143,6 @@ export function MentorSessionsView({
         setIsSavingMaterials(false);
         return;
       }
-
-      // 3. Update in-memory session item so UI updates instantly
       const updatedNoteData = {
         id: updateRes.note.id,
         title: updateRes.note.title,
@@ -181,25 +173,25 @@ export function MentorSessionsView({
       setIsSavingMaterials(false);
     }
   };
-
-  // Copy meeting link helper
   const handleCopy = (sessionId: string, url: string) => {
     navigator.clipboard.writeText(url);
     setCopiedId(sessionId);
     setTimeout(() => setCopiedId(null), 2000);
   };
-
-  // Open shared multi-step schedule modal
   const handleOpenModal = () => {
     setIsModalOpen(true);
   };
-
-  // Mark Session Status (Supports both Session and MentorSession collections)
   const handleUpdateStatus = async (
     sessionId: string,
     newStatus: "completed" | "cancelled"
   ) => {
     if (updatingSessionId) return;
+    if (
+      newStatus === "cancelled" &&
+      !window.confirm("Cancel this session? The mentee will no longer see it as scheduled.")
+    ) {
+      return;
+    }
     setUpdatingSessionId(sessionId);
     setStatusError(null);
     try {
@@ -235,8 +227,6 @@ export function MentorSessionsView({
       setUpdatingSessionId(null);
     }
   };
-
-  // Filtered Sessions
   const sortedUpcoming = useMemo(() => {
     const nowMs = Date.now();
     return sessions
@@ -260,9 +250,6 @@ export function MentorSessionsView({
 
   return (
     <div className={embedded ? "space-y-6" : "max-w-[1440px] mx-auto space-y-8"}>
-      {/* =====================================================================
-          HEADER BAR & ACTIONS
-      ====================================================================== */}
       {!embedded && (
         <div className="alma-enter flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-6 border-b border-[#E6DDD0]">
           <div>
@@ -273,8 +260,6 @@ export function MentorSessionsView({
               Coordinate 1-on-1 check-ins, portfolio reviews, and mock interviews with your active mentees.
             </p>
           </div>
-
-          {/* Schedule Session Button */}
           <button
             type="button"
             onClick={handleOpenModal}
@@ -284,8 +269,6 @@ export function MentorSessionsView({
           </button>
         </div>
       )}
-
-      {/* Success Notification */}
       {successBanner && (
         <div className="alma-step-enter p-4 rounded-xl bg-[#FAF4EC] border border-[#E6DDD0] text-deep text-xs font-semibold flex items-center justify-between">
           <span>{successBanner}</span>
@@ -314,8 +297,6 @@ export function MentorSessionsView({
           </button>
         </div>
       )}
-
-      {/* Filter Underline Tabs */}
       <div className="flex items-center justify-between gap-4 border-b border-[#E6DDD0]">
         <div className="flex items-center gap-6 overflow-x-auto scrollbar-none">
           {(
@@ -354,10 +335,6 @@ export function MentorSessionsView({
           })}
         </div>
       </div>
-
-      {/* =====================================================================
-          SESSIONS LIST (Unified Editorial Surface)
-      ====================================================================== */}
       {displayedSessions.length > 0 ? (
         <div
           key={activeTab}
@@ -369,6 +346,11 @@ export function MentorSessionsView({
             const isCancelled = session.status === "cancelled";
             const sessionIsUpcoming = isSessionUpcoming(session);
             const needsWrapUp = !sessionIsUpcoming && session.status === "scheduled";
+            const hasStarted =
+              parseSessionInterval(session.date, session.time, session.durationMinutes)
+                .start.getTime() <= Date.now();
+            const canComplete = session.status === "scheduled" && hasStarted;
+            const canCancel = sessionIsUpcoming;
 
             const dayName = sessionDate.toLocaleDateString("en-US", { weekday: "short" });
             const dayNumber = sessionDate.toLocaleDateString("en-US", { day: "numeric" });
@@ -379,9 +361,7 @@ export function MentorSessionsView({
                 key={session.id}
                 className="p-5 sm:p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-5 hover:bg-[#FAF6F0]/35 transition-colors"
               >
-                {/* Left: Date Slip + Typography Details */}
                 <div className="flex items-start gap-4 sm:gap-5 min-w-0 flex-1">
-                  {/* Editorial Date Slip */}
                   <div className="w-16 py-2.5 px-2 rounded-xl bg-[#FAF6F0] flex flex-col items-center justify-center shrink-0 text-center">
                     <span className="text-[11px] font-medium uppercase tracking-wider text-primary-700 leading-tight">
                       {monthName}
@@ -421,8 +401,6 @@ export function MentorSessionsView({
                         </span>
                       )}
                     </div>
-
-                    {/* Clean Single Metadata Row */}
                     <p className="text-xs text-body leading-relaxed">
                       <span className="font-medium text-deep tabular-nums">
                         {session.time}
@@ -440,8 +418,6 @@ export function MentorSessionsView({
                         </>
                       ) : null}
                     </p>
-
-                    {/* Concise Materials & Links Row */}
                     <div className="flex flex-wrap items-center gap-x-4 gap-y-1 pt-0.5 text-xs">
                       {session.location && sessionIsUpcoming && (
                         <button
@@ -506,32 +482,19 @@ export function MentorSessionsView({
                     </div>
                   </div>
                 </div>
-
-                {/* Right: Clean Actions */}
                 <div className="flex flex-wrap items-center gap-2.5 self-start lg:self-center shrink-0">
-                  {sessionIsUpcoming && (
-                    <>
-                      <a
-                        href={session.location}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="min-h-[44px] px-4 py-2 rounded-full bg-deep hover:bg-plum text-white text-xs font-medium inline-flex items-center transition-colors"
-                      >
-                        Join video room
-                      </a>
-
-                      <button
-                        type="button"
-                        disabled={updatingSessionId === session.id}
-                        onClick={() => handleUpdateStatus(session.id, "completed")}
-                        className="min-h-[44px] px-4 py-2 rounded-full border border-[#E6DDD0] bg-white hover:bg-[#FAF6F0] disabled:opacity-50 text-xs font-medium text-deep transition-colors cursor-pointer"
-                      >
-                        {updatingSessionId === session.id ? "Saving..." : "Mark completed"}
-                      </button>
-                    </>
+                  {sessionIsUpcoming && session.location && (
+                    <a
+                      href={session.location}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="min-h-[44px] px-4 py-2 rounded-full bg-deep hover:bg-plum text-white text-xs font-medium inline-flex items-center transition-colors"
+                    >
+                      Join video room
+                    </a>
                   )}
 
-                  {needsWrapUp && (
+                  {canComplete && (
                     <button
                       type="button"
                       disabled={updatingSessionId === session.id}
@@ -539,6 +502,17 @@ export function MentorSessionsView({
                       className="min-h-[44px] px-4 py-2 rounded-full border border-[#E6DDD0] bg-white hover:bg-[#FAF6F0] disabled:opacity-50 text-xs font-medium text-deep transition-colors cursor-pointer"
                     >
                       {updatingSessionId === session.id ? "Saving..." : "Mark completed"}
+                    </button>
+                  )}
+
+                  {canCancel && (
+                    <button
+                      type="button"
+                      disabled={updatingSessionId === session.id}
+                      onClick={() => handleUpdateStatus(session.id, "cancelled")}
+                      className="min-h-[44px] px-4 py-2 rounded-full border border-[#E6DDD0] bg-white hover:bg-rose-50 hover:text-rose-700 disabled:opacity-50 text-xs font-medium text-body transition-colors cursor-pointer"
+                    >
+                      {updatingSessionId === session.id ? "Saving..." : "Cancel session"}
                     </button>
                   )}
                 </div>
@@ -581,8 +555,6 @@ export function MentorSessionsView({
           </div>
         </div>
       )}
-
-      {/* Shared Multi-Step Schedule Session Modal */}
       <ScheduleSessionModal
         isOpen={isModalOpen}
         onClose={() => setIsModalOpen(false)}
@@ -617,13 +589,10 @@ export function MentorSessionsView({
           }
         }}
       />
-
-      {/*MANAGE SESSION MATERIALS & PREPARATION NOTES MODAL*/}
       {editingSession && (
         <ModalPortal>
           <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-deep/35 backdrop-blur-sm">
           <div className="alma-pop-in bg-white rounded-2xl border border-[#E6DDD0] max-w-lg w-full p-6 sm:p-7 shadow-[0_24px_60px_-15px_rgba(34,20,43,0.22)] space-y-5">
-            {/* Modal Header */}
             <div className="flex items-start justify-between gap-4 pb-4 border-b border-[#EFE7DA]">
               <div className="space-y-1">
                 <h3 className="text-xl font-semibold font-serif text-deep leading-tight">
@@ -658,18 +627,13 @@ export function MentorSessionsView({
                 <X className="w-4 h-4" />
               </button>
             </div>
-
-            {/* Error Message */}
             {materialsModalError && (
               <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-center gap-2">
                 <AlertCircle className="w-4 h-4 shrink-0" />
                 <span>{materialsModalError}</span>
               </div>
             )}
-
-            {/* Form */}
             <form onSubmit={handleSaveMaterials} className="space-y-4">
-              {/* Note Title */}
               <div>
                 <label className="block text-xs font-semibold text-deep mb-1.5">
                   Materials title
@@ -682,8 +646,6 @@ export function MentorSessionsView({
                   className="w-full px-3.5 py-2.5 rounded-xl border border-[#E6DDD0] bg-[#FAF6F0] text-sm text-deep focus:bg-white focus:outline-none focus:border-primary-600 transition-colors"
                 />
               </div>
-
-              {/* Note Content */}
               <div>
                 <label className="block text-xs font-semibold text-deep mb-1.5">
                   Preparation guidance
@@ -696,14 +658,10 @@ export function MentorSessionsView({
                   className="w-full px-3.5 py-2.5 rounded-xl border border-[#E6DDD0] bg-[#FAF6F0] text-sm text-deep focus:bg-white focus:outline-none focus:border-primary-600 transition-colors resize-none"
                 />
               </div>
-
-              {/* File Attachment Section */}
               <div>
                 <label className="block text-xs font-semibold text-deep mb-1.5">
                   Attachment
                 </label>
-
-                {/* Hidden File Input */}
                 <input
                   ref={editFileInputRef}
                   type="file"
@@ -722,8 +680,6 @@ export function MentorSessionsView({
                   className="hidden"
                   accept=".pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.txt,.zip,.png,.jpg,.jpeg"
                 />
-
-                {/* Case 1: New file selected */}
                 {editNoteFile ? (
                   <div className="flex items-center justify-between p-3 rounded-xl bg-[#FAF6F0] border border-[#E6DDD0]">
                     <div className="flex items-center gap-2.5 overflow-hidden">
@@ -818,8 +774,6 @@ export function MentorSessionsView({
                   </button>
                 )}
               </div>
-
-              {/* Modal Buttons */}
               <div className="pt-4 border-t border-[#EFE7DA] flex items-center justify-between gap-3">
                 <button
                   type="button"

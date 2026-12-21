@@ -82,7 +82,6 @@ export function StudentHeader({ user }: StudentHeaderProps) {
                   <Link
                     key={tab.href}
                     href={tab.href}
-                    prefetch={true}
                     aria-current={isActive ? "page" : undefined}
                     className={`min-h-[44px] px-4 py-2 rounded-full text-sm font-medium inline-flex items-center whitespace-nowrap shrink-0 transition-colors active:scale-[0.98] ${
                       isActive

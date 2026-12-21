@@ -35,6 +35,8 @@ import {
   deleteMentorFeaturedWork,
 } from "@/actions/profile";
 
+const MAX_MENTEES = 5;
+
 export interface MentorProfileData {
   name: string;
   email?: string;
@@ -108,17 +110,13 @@ export function MentorProfileEditor({ initialData }: { initialData: MentorProfil
   useEffect(() => {
     setData(initialData);
   }, [initialData]);
-
-  // Editing headline / bio
   const [editingHeader, setEditingHeader] = useState(false);
   const [headlineInput, setHeadlineInput] = useState(data.headline || "");
   const [bioInput, setBioInput] = useState(data.bio || "");
-
-  // Editing capacity max limit
   const [editingCapacity, setEditingCapacity] = useState(false);
-  const [maxMenteesInput, setMaxMenteesInput] = useState<number>(data.maxMentees ?? 5);
-
-  // Modal states
+  const [maxMenteesInput, setMaxMenteesInput] = useState<number>(
+    Math.min(data.maxMentees ?? MAX_MENTEES, MAX_MENTEES)
+  );
   const [newSkill, setNewSkill] = useState("");
   const [showAddAreaModal, setShowAddAreaModal] = useState(false);
   const [areaForm, setAreaForm] = useState({ title: "", description: "", icon: "compass" });
@@ -144,8 +142,6 @@ export function MentorProfileEditor({ initialData }: { initialData: MentorProfil
     tags: "",
     link: "",
   });
-
-  // Banner & Avatar
   const handleBannerUpload = async (url: string, publicId?: string) => {
     setData((prev) => ({ ...prev, bannerUrl: url }));
     await updateBannerUrl(url, publicId);
@@ -155,8 +151,6 @@ export function MentorProfileEditor({ initialData }: { initialData: MentorProfil
     setData((prev) => ({ ...prev, avatarUrl: url }));
     await updateAvatarUrl(url, publicId);
   };
-
-  // Availability toggle: "open" (Accepting Mentees) <-> "stopped" (Stopped)
   const handleToggleAvailability = () => {
     if (data.intakeStoppedByOfficer) return;
     setProfileNotice(null);
@@ -173,18 +167,26 @@ export function MentorProfileEditor({ initialData }: { initialData: MentorProfil
       }
     });
   };
-
-  // Save max mentees limit
   const handleSaveCapacity = () => {
-    const validLimit = Math.max(1, Math.min(50, Math.floor(Number(maxMenteesInput))));
+    const validLimit = Math.max(
+      1,
+      Math.min(MAX_MENTEES, Math.floor(Number(maxMenteesInput)) || 1)
+    );
+    setMaxMenteesInput(validLimit);
+    setProfileNotice(null);
     startTransition(async () => {
-      await updateMentorProfile({ maxMentees: validLimit });
-      setData((prev) => ({ ...prev, maxMentees: validLimit }));
-      setEditingCapacity(false);
+      const res = await updateMentorProfile({ maxMentees: validLimit });
+      if (res?.success) {
+        setData((prev) => ({ ...prev, maxMentees: validLimit }));
+        setEditingCapacity(false);
+      } else {
+        setProfileNotice({
+          type: "error",
+          text: res?.error || "Unable to update your mentee limit.",
+        });
+      }
     });
   };
-
-  // Save headline & bio
   const handleSaveHeader = () => {
     startTransition(async () => {
       await updateMentorProfile({
@@ -199,8 +201,6 @@ export function MentorProfileEditor({ initialData }: { initialData: MentorProfil
       setEditingHeader(false);
     });
   };
-
-  // Skill handlers
   const handleAddSkill = (e: React.FormEvent) => {
     e.preventDefault();
     const clean = newSkill.trim();
@@ -225,8 +225,6 @@ export function MentorProfileEditor({ initialData }: { initialData: MentorProfil
       }));
     });
   };
-
-  // Mentorship Area handlers
   const handleAddArea = (e: React.FormEvent) => {
     e.preventDefault();
     if (!areaForm.title.trim()) return;
@@ -257,8 +255,6 @@ export function MentorProfileEditor({ initialData }: { initialData: MentorProfil
       }));
     });
   };
-
-  // Experience handlers
   const handleAddExperience = (e: React.FormEvent) => {
     e.preventDefault();
     if (!expForm.role.trim() || !expForm.company.trim()) return;
@@ -314,8 +310,6 @@ export function MentorProfileEditor({ initialData }: { initialData: MentorProfil
       }));
     });
   };
-
-  // Featured Work handlers
   const handleAddWork = (e: React.FormEvent) => {
     e.preventDefault();
     if (!workForm.title.trim()) return;
@@ -356,7 +350,6 @@ export function MentorProfileEditor({ initialData }: { initialData: MentorProfil
 
   return (
     <div className="max-w-[1440px] mx-auto space-y-6">
-      {/*HEADER HERO WITH BANNER & OVERLAPPING AVATAR*/}
       <section className="alma-enter bg-white rounded-2xl border border-[#E6DDD0] overflow-hidden shadow-[0_1px_2px_rgba(34,20,43,0.04)]">
         <div className="relative">
           <ImageUpload
@@ -394,8 +387,6 @@ export function MentorProfileEditor({ initialData }: { initialData: MentorProfil
                 </p>
               </div>
             </div>
-
-            {/* Availability Toggle & Public Link */}
             <div className="flex items-center gap-2">
               <button
                 type="button"
@@ -444,8 +435,6 @@ export function MentorProfileEditor({ initialData }: { initialData: MentorProfil
               </button>
             </div>
           )}
-
-          {/* Stopped Status Warning Banner */}
           {data.availability === "stopped" && data.intakeStoppedByOfficer && (
             <div className="mt-3 p-4 rounded-xl bg-rose-50 border border-rose-200/90 text-xs text-rose-950 space-y-2.5">
               <div className="flex items-start gap-2.5">
@@ -490,8 +479,6 @@ export function MentorProfileEditor({ initialData }: { initialData: MentorProfil
               </span>
             </div>
           )}
-
-          {/* Headline & Bio Row */}
           <div className="pt-2 border-t border-stone-100">
             {editingHeader ? (
               <div className="space-y-3 pt-2">
@@ -564,10 +551,7 @@ export function MentorProfileEditor({ initialData }: { initialData: MentorProfil
           </div>
         </div>
       </section>
-
-      {/*READ-ONLY STATS ROW*/}
       <section className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        {/* Active Mentees / Capacity */}
         <div className="bg-white rounded-2xl border border-stone-200/90 p-5 shadow-xs flex flex-col justify-between">
           <div className="flex items-center justify-between">
             <p className="text-xs font-medium text-stone-500 uppercase tracking-wider font-mono">
@@ -585,7 +569,7 @@ export function MentorProfileEditor({ initialData }: { initialData: MentorProfil
                   <p className="text-2xl font-bold text-stone-900">
                     {data.activeMentees ?? 0}{" "}
                     <span className="text-sm font-normal text-stone-400">
-                      / {data.maxMentees ?? 5} max
+                      / {Math.min(data.maxMentees ?? MAX_MENTEES, MAX_MENTEES)} max
                     </span>
                   </p>
                   <p className="text-[11px] text-stone-500 mt-0.5">
@@ -593,15 +577,15 @@ export function MentorProfileEditor({ initialData }: { initialData: MentorProfil
                       ? data.intakeStoppedByOfficer
                         ? "Status: Stopped by Officer (locked)"
                         : "Status: Stopped (hidden from search)"
-                      : (data.activeMentees ?? 0) >= (data.maxMentees ?? 5)
+                      : (data.activeMentees ?? 0) >= Math.min(data.maxMentees ?? MAX_MENTEES, MAX_MENTEES)
                       ? "At full capacity (no new requests allowed)"
-                      : `${(data.maxMentees ?? 5) - (data.activeMentees ?? 0)} mentee slot${((data.maxMentees ?? 5) - (data.activeMentees ?? 0)) > 1 ? "s" : ""} available`}
+                      : `${Math.min(data.maxMentees ?? MAX_MENTEES, MAX_MENTEES) - (data.activeMentees ?? 0)} mentee slot${Math.min(data.maxMentees ?? MAX_MENTEES, MAX_MENTEES) - (data.activeMentees ?? 0) > 1 ? "s" : ""} available`}
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={() => {
-                    setMaxMenteesInput(data.maxMentees ?? 5);
+                    setMaxMenteesInput(Math.min(data.maxMentees ?? MAX_MENTEES, MAX_MENTEES));
                     setEditingCapacity(true);
                   }}
                   className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-primary-700 bg-primary-50 hover:bg-primary-100 rounded-lg border border-primary-200/70 transition-colors cursor-pointer"
@@ -614,13 +598,13 @@ export function MentorProfileEditor({ initialData }: { initialData: MentorProfil
             ) : (
               <div className="space-y-2 pt-1">
                 <label className="block text-[11px] font-semibold text-stone-700 uppercase tracking-wider">
-                  Set Max Mentees Limit (1–50):
+                  Set Max Mentees Limit (1–{MAX_MENTEES}):
                 </label>
                 <div className="flex items-center gap-2">
                   <input
                     type="number"
                     min={1}
-                    max={50}
+                    max={MAX_MENTEES}
                     value={maxMenteesInput}
                     onChange={(e) => setMaxMenteesInput(Number(e.target.value))}
                     className="w-20 px-2.5 py-1.5 text-sm font-bold border border-stone-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500 bg-white"
@@ -650,8 +634,6 @@ export function MentorProfileEditor({ initialData }: { initialData: MentorProfil
             )}
           </div>
         </div>
-
-        {/* Total Sessions */}
         <div className="bg-white rounded-2xl border border-stone-200/90 p-5 shadow-xs flex items-center justify-between">
           <div>
             <p className="text-xs font-medium text-stone-500 uppercase tracking-wider font-mono">
@@ -668,8 +650,6 @@ export function MentorProfileEditor({ initialData }: { initialData: MentorProfil
             <Video className="w-6 h-6" />
           </div>
         </div>
-
-        {/* Average Rating */}
         <div className="bg-white rounded-2xl border border-stone-200/90 p-5 shadow-xs flex items-center justify-between">
           <div>
             <p className="text-xs font-medium text-stone-500 uppercase tracking-wider font-mono">
@@ -696,8 +676,6 @@ export function MentorProfileEditor({ initialData }: { initialData: MentorProfil
           </div>
         </div>
       </section>
-
-      {/*EXPERIENCE TIMELINE WITH CIRCULAR NODES & DYNAMIC DURATION*/}
       <section className="bg-white rounded-2xl border border-stone-200/90 p-6 shadow-xs">
         <div className="flex items-center justify-between mb-6">
           <div>
@@ -732,7 +710,6 @@ export function MentorProfileEditor({ initialData }: { initialData: MentorProfil
 
               return (
                 <div key={idx} className="relative group">
-                  {/* Circular Node */}
                   <div className="absolute -left-[31px] top-1.5 w-4 h-4 rounded-full bg-white border-2 border-primary-600 group-hover:scale-125 transition-transform" />
 
                   <div className="flex items-start justify-between gap-4">
@@ -745,16 +722,12 @@ export function MentorProfileEditor({ initialData }: { initialData: MentorProfil
                           <span className="text-stone-400 font-normal"> &bull; {exp.location}</span>
                         )}
                       </p>
-
-                      {/* Date & Calculated Duration */}
                       <p className="text-[11px] text-stone-500 font-mono mt-1 flex items-center gap-1.5">
                         <Clock className="w-3 h-3 text-stone-400" />
                         <span>{startStr} — {endStr}</span>
                         <span className="text-stone-300">&bull;</span>
                         <span className="text-primary-600 font-semibold">{duration}</span>
                       </p>
-
-                      {/* Bullets */}
                       {exp.bullets && exp.bullets.length > 0 && (
                         <ul className="mt-2 space-y-1 text-xs text-stone-600 list-disc list-inside">
                           {exp.bullets.map((b, bIdx) => (
@@ -764,8 +737,6 @@ export function MentorProfileEditor({ initialData }: { initialData: MentorProfil
                           ))}
                         </ul>
                       )}
-
-                      {/* Skills */}
                       {exp.skills && exp.skills.length > 0 && (
                         <div className="flex flex-wrap gap-1.5 mt-2.5">
                           {exp.skills.map((s, sIdx) => (
@@ -811,10 +782,7 @@ export function MentorProfileEditor({ initialData }: { initialData: MentorProfil
           </div>
         )}
       </section>
-
-      {/*MANAGEMENT CARDS: SKILLS, MENTORSHIP AREAS & FEATURED WORK*/}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
-        {/* 1. MENTORSHIP AREAS CARD */}
         <div className="bg-white rounded-2xl border border-stone-200/90 p-6 shadow-xs">
           <div className="flex items-center justify-between mb-4">
             <h2 className="text-lg font-semibold font-serif text-deep flex items-center gap-2">
@@ -879,8 +847,6 @@ export function MentorProfileEditor({ initialData }: { initialData: MentorProfil
             </div>
           )}
         </div>
-
-        {/* 2. SKILLS CARD */}
         <div className="bg-white rounded-2xl border border-stone-200/90 p-6 shadow-xs">
           <h2 className="text-lg font-semibold font-serif text-deep mb-3 flex items-center justify-between">
             <span>Skills & Expertise</span>
@@ -937,8 +903,6 @@ export function MentorProfileEditor({ initialData }: { initialData: MentorProfil
           )}
         </div>
       </div>
-
-      {/* 3. FEATURED WORK CARD */}
       <section className="bg-white rounded-2xl border border-stone-200/90 p-6 shadow-xs">
         <div className="flex items-center justify-between mb-4">
           <h2 className="text-lg font-semibold font-serif text-deep flex items-center gap-2">
@@ -1027,8 +991,6 @@ export function MentorProfileEditor({ initialData }: { initialData: MentorProfil
           </div>
         )}
       </section>
-
-      {/*MODALS: ADD AREA, ADD EXPERIENCE, ADD WORK*/}
       {showAddAreaModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-stone-900/50 backdrop-blur-xs">
           <div className="bg-white rounded-2xl border border-stone-200 max-w-md w-full p-6 shadow-xl space-y-4">
