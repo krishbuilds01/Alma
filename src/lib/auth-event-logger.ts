@@ -18,7 +18,7 @@ export interface AuthEventInput {
   kind: AuthEventKind;
   requestId?: string;
   actor?: { userId: string; role?: string; institutionId?: string };
-  method?: "password" | "email_otp" | "totp" | "access_token" | "refresh_token" | "better_auth";
+  method?: "password" | "email_otp" | "totp" | "access_token" | "refresh_token";
   reason?: string;
   error?: unknown;
 }

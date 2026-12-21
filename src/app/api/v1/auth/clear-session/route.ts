@@ -1,6 +1,5 @@
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
-import { getAuth } from "@/lib/auth";
 import { revokeRefresh } from "@/lib/app-tokens";
 import { clearResponseAuthCookies, getEffectiveRequestOrigin } from "@/lib/token-verify";
 import { verifyAccessToken } from "@/lib/token-verify";
@@ -39,21 +38,13 @@ async function runBestEffort(task: Promise<unknown>): Promise<boolean> {
 export async function GET(request: Request) {
   const requestId = getSafeRequestId(request.headers);
   let refreshToken: string | undefined;
-  let hasBetterAuthCookie = false;
 
   try {
     const cookieStore = await cookies();
     refreshToken = cookieStore.get("refresh_token")?.value;
-    hasBetterAuthCookie = Boolean(
-      cookieStore.get("better-auth.session_token")?.value ||
-        cookieStore.get("__Secure-better-auth.session_token")?.value
-    );
   } catch {
     const cookieHeader = request.headers.get("cookie") || "";
     refreshToken = cookieHeader.match(/(?:^|;\s*)refresh_token=([^;]+)/)?.[1];
-    hasBetterAuthCookie =
-      cookieHeader.includes("better-auth.session_token=") ||
-      cookieHeader.includes("__Secure-better-auth.session_token=");
   }
 
   const accessToken = request.headers.get("cookie")?.match(/(?:^|;\s*)access_token=([^;]+)/)?.[1];
@@ -72,12 +63,6 @@ export async function GET(request: Request) {
     }
   }
 
-  if (hasBetterAuthCookie) {
-    const signedOut = await runBestEffort(getAuth().api.signOut({ headers: request.headers }));
-    if (!signedOut) {
-      await recordAuthEvent({ kind: "logout_failed", requestId, actor, method: "better_auth", reason: "revocation_failed_or_timed_out" });
-    }
-  }
 
   const baseOrigin = getEffectiveRequestOrigin(request);
   const parsedRequestUrl = new URL(request.url, baseOrigin);

@@ -22,9 +22,10 @@ function getConfiguredTrustedHosts(): Set<string> {
       hosts.add(trimmed.toLowerCase());
     }
   }
-  if (process.env.BETTER_AUTH_URL) {
+  const appUrl = process.env.APP_URL || process.env.BETTER_AUTH_URL;
+  if (appUrl) {
     try {
-      hosts.add(new URL(process.env.BETTER_AUTH_URL).host.toLowerCase());
+      hosts.add(new URL(appUrl).host.toLowerCase());
     } catch {
     }
   }
@@ -114,7 +115,7 @@ export function getEffectiveRequestOrigin(request: Request): string {
 
 export function isSecureRequest(request?: Request): boolean {
   if (!request) {
-    return process.env.BETTER_AUTH_URL?.startsWith("https://") ?? true;
+    return (process.env.APP_URL || process.env.BETTER_AUTH_URL)?.startsWith("https://") ?? true;
   }
 
   const forwardedProto = request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim().toLowerCase();
@@ -126,10 +127,10 @@ export function isSecureRequest(request?: Request): boolean {
   } catch {
   }
 
-  const betterAuthUrl = process.env.BETTER_AUTH_URL;
-  if (betterAuthUrl?.startsWith("https://")) {
+  const appUrl = process.env.APP_URL || process.env.BETTER_AUTH_URL;
+  if (appUrl?.startsWith("https://")) {
     try {
-      const configuredHost = new URL(betterAuthUrl).host;
+      const configuredHost = new URL(appUrl).host;
       const incomingHost =
         request.headers.get("x-forwarded-host")?.split(",")[0]?.trim() ||
         request.headers.get("host")?.split(",")[0]?.trim();
@@ -148,13 +149,13 @@ export function shouldUseSecureCookies(request?: Request): boolean {
 }
 
 function getSecretKey(): Uint8Array {
-  const secret = process.env.BETTER_AUTH_SECRET;
+  const secret = process.env.AUTH_SECRET || process.env.BETTER_AUTH_SECRET;
   if (
     !secret ||
     (process.env.NODE_ENV === "production" &&
       (secret.length < 32 || secret === "default_development_secret_change_me"))
   ) {
-    throw new Error("BETTER_AUTH_SECRET is missing or invalid.");
+    throw new Error("AUTH_SECRET is missing or invalid.");
   }
   return new TextEncoder().encode(secret);
 }
@@ -211,7 +212,7 @@ export async function verifyAccessToken(token: string | undefined | null): Promi
   } catch {
     return null;
   }
-  const configuredIssuer = process.env.BETTER_AUTH_URL || "alma-network";
+  const configuredIssuer = process.env.APP_URL || process.env.BETTER_AUTH_URL || "alma-network";
 
   try {
     const { payload } = await jwtVerify(token, key, {

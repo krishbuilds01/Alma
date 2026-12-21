@@ -1,9 +1,8 @@
 import { cache } from "react";
 import { cookies } from "next/headers";
 import mongoose from "mongoose";
-import { connectDB, toPlainDatabaseError } from "@/lib/db";
+import { connectDB, db, toPlainDatabaseError } from "@/lib/db";
 import { verifyAccessToken } from "@/lib/token-verify";
-import { db } from "@/lib/auth";
 import { User, StudentProfile, MentorProfile, AlumniProfile, type IUser } from "@/lib/models/User";
 import { MentorshipRequest, Mentorship, MentorCapacity } from "@/lib/models/Mentorship";
 import { getCached, setCached, invalidateCache } from "@/lib/redis";

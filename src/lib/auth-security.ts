@@ -35,7 +35,7 @@ export function checkOrigin(request: Request) {
       })
   );
 
-  for (const envUrl of [process.env.BETTER_AUTH_URL, process.env.PRODUCTION_APP_URL]) {
+  for (const envUrl of [process.env.APP_URL || process.env.BETTER_AUTH_URL, process.env.PRODUCTION_APP_URL]) {
     if (!envUrl) continue;
     try {
       allowed.add(new URL(envUrl).origin);

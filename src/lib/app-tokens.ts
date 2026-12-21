@@ -4,7 +4,7 @@ import { SignJWT, jwtVerify } from "jose";
 import { ObjectId } from "mongodb";
 import { connectDB } from "@/lib/db";
 import { User, AuthRefreshToken } from "@/lib/models";
-import { db } from "@/lib/auth";
+import { db } from "@/lib/db";
 import {
   verifyAccessToken,
   clearResponseAuthCookies,
@@ -41,7 +41,7 @@ export async function signAdmin2faChallengeToken(payload: {
   })
     .setProtectedHeader({ alg: "HS256" })
     .setSubject(payload.id)
-    .setIssuer(process.env.BETTER_AUTH_URL || "alma-network")
+    .setIssuer(process.env.APP_URL || process.env.BETTER_AUTH_URL || "alma-network")
     .setAudience("admin-2fa-challenge")
     .setIssuedAt()
     .setExpirationTime("5m")
@@ -56,7 +56,7 @@ export async function verifyAdmin2faChallengeToken(
   }
   try {
     const { payload } = await jwtVerify(token, key(), {
-      issuer: process.env.BETTER_AUTH_URL || "alma-network",
+      issuer: process.env.APP_URL || process.env.BETTER_AUTH_URL || "alma-network",
       audience: "admin-2fa-challenge",
     });
     if (
@@ -79,13 +79,13 @@ export async function verifyAdmin2faChallengeToken(
 }
 
 const key = () => {
-  const secret = process.env.BETTER_AUTH_SECRET;
+  const secret = process.env.AUTH_SECRET || process.env.BETTER_AUTH_SECRET;
   if (
     !secret ||
     (process.env.NODE_ENV === "production" &&
       (secret.length < 32 || secret === "default_development_secret_change_me"))
   ) {
-    throw new Error("BETTER_AUTH_SECRET is missing or invalid.");
+    throw new Error("AUTH_SECRET is missing or invalid.");
   }
   return new TextEncoder().encode(secret);
 };
@@ -106,7 +106,7 @@ export async function signAccessToken(user: {
   })
     .setProtectedHeader({ alg: "HS256" })
     .setSubject(user.id)
-    .setIssuer(process.env.BETTER_AUTH_URL || "alma-network")
+    .setIssuer(process.env.APP_URL || process.env.BETTER_AUTH_URL || "alma-network")
     .setAudience("alumni-api")
     .setIssuedAt()
     .setExpirationTime("7d")
