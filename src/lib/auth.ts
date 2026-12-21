@@ -8,6 +8,13 @@ import { buildAlmaEmailHtml, buildEmailUrl, escapeHtml, sendAlmaEmail } from "@/
 const required = (key: string) => {
   const value = process.env[key];
   if (!value) throw new Error(`Missing environment variable: ${key}`);
+  if (
+    key === "BETTER_AUTH_SECRET" &&
+    process.env.NODE_ENV === "production" &&
+    (value.length < 32 || value === "default_development_secret_change_me")
+  ) {
+    throw new Error("BETTER_AUTH_SECRET is missing or invalid.");
+  }
   return value;
 };
 

@@ -770,8 +770,7 @@ export const UserSchema = new Schema<IUser>(
   }
 );
 
-// Compound indexes for rapid login lookups and mentor discovery queries
-UserSchema.index({ role: 1, isVerified: 1, verificationStatus: 1, isDeleted: 1 });
+UserSchema.index({ institutionId: 1, role: 1, isVerified: 1, verificationStatus: 1, isDeleted: 1 });
 UserSchema.index({ terminationStatus: 1, terminationScheduledFor: 1 });
 
 // Exclude soft-deleted users automatically

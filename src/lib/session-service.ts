@@ -1,13 +1,5 @@
 import type { IMentorSession } from "./models/MentorSession";
 
-// ============================================================================
-// MEETING LINK ALLOW-LIST & VALIDATOR
-// ============================================================================
-
-/**
- * Approved video conference providers for Alma.
- * Zoom supports root domain and any subdomains (e.g., org.zoom.us, us05web.zoom.us).
- */
 export const ALLOWED_MEETING_HOSTS = [
   "meet.google.com",
   "zoom.us",
@@ -31,7 +23,6 @@ export function validateMeetingLink(urlStr: string): { isValid: boolean; normali
 
   const trimmed = urlStr.trim();
 
-  // Reject dangerous protocols
   const lower = trimmed.toLowerCase();
   if (
     lower.startsWith("javascript:") ||
@@ -45,17 +36,14 @@ export function validateMeetingLink(urlStr: string): { isValid: boolean; normali
   try {
     const parsed = new URL(trimmed);
 
-    // Require https:
     if (parsed.protocol !== "https:") {
       return { isValid: false, error: "Meeting link must use secure https:// protocol" };
     }
 
-    // Reject userinfo / credentials in URL (e.g. https://user:pass@meet.google.com)
-    if (parsed.username || parsed.password) {
+    if (parsed.username || parsed.password || parsed.port) {
       return { isValid: false, error: "Meeting link cannot contain embedded credentials" };
     }
 
-    // Check host allow-list
     if (!isValidMeetingHost(parsed.hostname)) {
       return {
         isValid: false,
@@ -63,22 +51,14 @@ export function validateMeetingLink(urlStr: string): { isValid: boolean; normali
       };
     }
 
-    return { isValid: true, normalized: trimmed };
+    return { isValid: true, normalized: parsed.toString() };
   } catch {
     return { isValid: false, error: "Invalid URL format" };
   }
 }
 
-// ============================================================================
-// 5-MINUTE SLOT BUCKET GENERATOR (Layer 2 Race Condition Guard)
-// ============================================================================
-
-/** Time constant for 5-minute slot bucketing (in milliseconds). */
 const FIVE_MINUTES_MS = 5 * 60 * 1000;
 
-/**
- * Validates that a date is rounded to a 5-minute increment with zero seconds and milliseconds.
- */
 export function isFiveMinuteIncrement(date: Date): boolean {
   return (
     date.getUTCMinutes() % 5 === 0 &&
@@ -87,9 +67,6 @@ export function isFiveMinuteIncrement(date: Date): boolean {
   );
 }
 
-/**
- * Rounds a Date down or to nearest 5-minute increment.
- */
 export function roundToFiveMinutes(date: Date): Date {
   const ms = date.getTime();
   const roundedMs = Math.round(ms / FIVE_MINUTES_MS) * FIVE_MINUTES_MS;
@@ -98,10 +75,6 @@ export function roundToFiveMinutes(date: Date): Date {
   return rounded;
 }
 
-/**
- * Generates an array of Date objects representing 5-minute bucket starts
- * from startTime (inclusive) to endTime (exclusive).
- */
 export function generate5MinSlots(startTime: Date, durationMinutes: number): Date[] {
   const slots: Date[] = [];
   const startMs = startTime.getTime();
@@ -113,10 +86,6 @@ export function generate5MinSlots(startTime: Date, durationMinutes: number): Dat
 
   return slots;
 }
-
-// ============================================================================
-// PRIVACY & SERIALIZATION (Phase 6: 15-Minute Link Gate)
-// ============================================================================
 
 export interface SerializedMentorSession {
   id: string;
@@ -133,13 +102,6 @@ export interface SerializedMentorSession {
   updatedAt: string;
 }
 
-/**
- * Serializes a MentorSession document enforcing role-based privacy rules:
- * - Mentors always see the meeting link.
- * - Mentees only see the meeting link starting 15 minutes before session startTime.
- *   Prior to 15 minutes before startTime, meetingLink is null with a helpful notice.
- * - Non-participants receive null.
- */
 export function serializeSession(
   session: IMentorSession | (Record<string, unknown> & { _id: unknown }),
   viewerId: string,
@@ -164,7 +126,6 @@ export function serializeSession(
     viewerRoleLower === "admin";
   const isMentee = menteeIdStrs.includes(viewerId);
 
-  // If viewer is neither the mentor nor an included mentee, deny access
   if (!isMentor && !isMentee) {
     return null;
   }

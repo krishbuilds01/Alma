@@ -80,11 +80,16 @@ function serializeSettings(doc: Partial<IPlatformSetting> | null): SerializedPla
   };
 }
 
-/**
- * Loads global platform ops config (maintenance banner, email alerts toggle, quota budgets),
- * lazily initializing defaults if the document does not yet exist.
- */
+let settingsCache: { value: SerializedPlatformOpsSettings; expiresAt: number } | null = null;
+
+export function invalidatePlatformOpsSettingsCache(): void {
+  settingsCache = null;
+}
+
 export async function getPlatformOpsSettings(): Promise<SerializedPlatformOpsSettings> {
+  if (settingsCache && settingsCache.expiresAt > Date.now()) {
+    return settingsCache.value;
+  }
   await connectDB();
   let doc = await PlatformSetting.findOne({ key: "global_ops" }).lean();
   if (!doc) {
@@ -94,13 +99,11 @@ export async function getPlatformOpsSettings(): Promise<SerializedPlatformOpsSet
       { upsert: true, new: true }
     ).lean();
   }
-  return serializeSettings(doc);
+  const value = serializeSettings(doc);
+  settingsCache = { value, expiresAt: Date.now() + 60_000 };
+  return value;
 }
 
-/**
- * Raises or refreshes a deduplicated system alert in MongoDB and dispatches
- * a throttled Resend email to active administrators for critical events.
- */
 export async function raiseSystemAlert(input: {
   fingerprint: string;
   severity: SystemAlertSeverity;
@@ -238,13 +241,9 @@ export async function resolveAlertByFingerprint(fingerprint: string) {
   }
 }
 
-/**
- * Evaluates live operational thresholds (MongoDB quota, ML recommendation service, recent error bursts).
- */
 export async function evaluateOperationalAlerts() {
   const settings = await getPlatformOpsSettings();
 
-  // 1. MongoDB storage threshold (>80% of configured quota limit)
   try {
     await connectDB();
     const db = mongoose.connection.db;
@@ -289,7 +288,6 @@ export async function evaluateOperationalAlerts() {
     }
   }
 
-  // 3. Recent critical SystemLog error burst check (last 15 minutes)
   try {
     const fifteenMinAgo = new Date(Date.now() - 15 * 60 * 1000);
     const errorCount = await SystemLog.countDocuments({

@@ -1,6 +1,6 @@
+import { randomUUID } from "node:crypto";
 import { v2 as cloudinary } from "cloudinary";
 
-// Initialize Cloudinary configuration safely
 const cloudName =
   process.env.CLOUDINARY_CLOUD_NAME ||
   process.env.NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME;
@@ -21,11 +21,6 @@ if (cloudinaryUrl) {
   });
 }
 
-/**
- * Extracts public_id from standard Cloudinary delivery URLs.
- * e.g., https://res.cloudinary.com/cloud/image/upload/v12345/alma/avatars/u123.jpg
- * -> alma/avatars/u123
- */
 export function extractCloudinaryPublicId(url?: string): string | undefined {
   if (!url || typeof url !== "string") return undefined;
   if (!url.includes("cloudinary.com") && !url.includes("res.cloudinary.com")) {
@@ -38,17 +33,10 @@ export function extractCloudinaryPublicId(url?: string): string | undefined {
       return match[1];
     }
   } catch {
-    // Return undefined on parse error
   }
   return undefined;
 }
 
-/**
- * Step 2: Cloudinary Asset Purge Utility
- *
- * Executes Cloudinary Admin API destroy method to purge the old image
- * before saving a new one, preventing orphaned asset accumulation.
- */
 export async function purgeCloudinaryAsset(
   publicId?: string,
   resourceType: "image" | "raw" | "video" = "image"
@@ -58,8 +46,10 @@ export async function purgeCloudinaryAsset(
   }
 
   const cleanPublicId = publicId.trim();
+  if (!cleanPublicId.startsWith("alma_avatars/") && !cleanPublicId.startsWith("alma_banners/")) {
+    return { success: false, error: "Refusing to purge non-avatar/banner asset." };
+  }
 
-  // Avoid purging reserved, placeholder, or demo assets
   if (
     cleanPublicId.startsWith("demo") ||
     cleanPublicId === "placeholder" ||
@@ -110,10 +100,6 @@ export interface CloudinaryUploadResult {
   resource_type: string;
 }
 
-/**
- * Uploads a chat attachment buffer to Cloudinary folder 'alma_chat_attachments'.
- * Supports auto resource_type (images, PDFs, documents, text files, etc.).
- */
 export async function uploadChatAttachmentToCloudinary(
   buffer: Buffer,
   originalFilename: string
@@ -122,11 +108,7 @@ export async function uploadChatAttachmentToCloudinary(
     return { success: false, error: "Cloudinary credentials not configured." };
   }
 
-  const cleanBaseName =
-    originalFilename
-      .replace(/\.[^/.]+$/, "")
-      .replace(/[^a-zA-Z0-9_-]/g, "_")
-      .slice(0, 40) || "chat_asset";
+  void originalFilename;
 
   return new Promise((resolve) => {
     let settled = false;
@@ -141,7 +123,8 @@ export async function uploadChatAttachmentToCloudinary(
       {
         folder: "alma_chat_attachments",
         resource_type: "auto",
-        public_id: `${Date.now()}_${cleanBaseName}`,
+        public_id: randomUUID(),
+        overwrite: false,
       },
       (error, result) => {
         if (error || !result) {
@@ -169,7 +152,6 @@ export async function uploadChatAttachmentToCloudinary(
       try {
         uploadStream.destroy(new Error("Cloudinary upload timed out"));
       } catch {
-        // Ignore stream destroy error
       }
       finish({ success: false, error: "Upload timed out. Please try again." });
     }, 25_000);
@@ -184,12 +166,6 @@ export async function uploadChatAttachmentToCloudinary(
   });
 }
 
-
-/**
- * Uploads an alumni verification document (ID proof or additional certificate) to Cloudinary.
- * Stores in folder 'alma_verification_documents'.
- * Supports auto resource_type (images, PDFs, documents).
- */
 export async function uploadVerificationDocumentToCloudinary(
   buffer: Buffer,
   originalFilename: string
@@ -200,10 +176,6 @@ export async function uploadVerificationDocumentToCloudinary(
 
   const extMatch = originalFilename.match(/\.([a-zA-Z0-9]+)$/);
   const ext = extMatch ? '.' + extMatch[1].toLowerCase() : "";
-  const cleanBaseName = originalFilename
-    .replace(/\.[^/.]+$/, "")
-    .replace(/[^a-zA-Z0-9_-]/g, "_")
-    .slice(0, 40);
 
   return new Promise((resolve) => {
     let settled = false;
@@ -218,7 +190,8 @@ export async function uploadVerificationDocumentToCloudinary(
       {
         folder: "alma_verification_documents",
         resource_type: "auto",
-        public_id: Date.now() + '_' + cleanBaseName + ext,
+        public_id: randomUUID() + ext,
+        overwrite: false,
       },
       (error, result) => {
         if (error || !result) {
@@ -246,7 +219,6 @@ export async function uploadVerificationDocumentToCloudinary(
       try {
         uploadStream.destroy(new Error("Cloudinary verification upload timed out"));
       } catch {
-        // Ignore stream destroy error
       }
       finish({ success: false, error: "Verification upload timed out." });
     }, 25_000);

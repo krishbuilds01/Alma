@@ -22,7 +22,7 @@ const ALLOWED_INLINE_MIMES = new Set([
 function isAllowedStorageUrl(rawUrl: string): boolean {
   try {
     const parsed = new URL(rawUrl);
-    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return false;
+    if (parsed.protocol !== "https:") return false;
     const host = parsed.hostname.toLowerCase();
     return host === "res.cloudinary.com" || host.endsWith(".cloudinary.com");
   } catch {
@@ -69,19 +69,8 @@ function getMimeType(filename: string): string {
   }
 }
 
-/**
- * Proxy Route for Chat File Downloads & In-Browser Previews
- *
- * Route: GET /api/v1/chat/download?url=<fileUrl>&filename=<name>&inline=<true|false>
- *
- * Solves:
- * 1. Cloudinary free-tier "deny or ACL failure (401)" on PDFs and ZIPs by signing the request server-side.
- * 2. Cross-origin browser download restrictions by proxying from the same origin.
- * 3. Enforces user authentication and custom original filename headers.
- */
 export async function GET(request: NextRequest) {
   try {
-    // 1. Verify user authentication
     let token: string | undefined;
     try {
       const cookieStore = await cookies();
@@ -98,7 +87,6 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: "Invalid session" }, { status: 401 });
     }
 
-    // 2. Parse query parameters
     const searchParams = request.nextUrl.searchParams;
     const fileUrl = searchParams.get("url");
     const rawFilename = searchParams.get("filename") || "attachment";
@@ -108,14 +96,14 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: "Missing file URL" }, { status: 400 });
     }
 
-    if (!isAllowedStorageUrl(fileUrl)) {
+    const attachmentPublicId = extractCloudinaryPublicId(fileUrl);
+    if (!isAllowedStorageUrl(fileUrl) || !attachmentPublicId?.startsWith("alma_chat_attachments/")) {
       return NextResponse.json(
         { error: "Forbidden: Only authorized storage attachment URLs may be downloaded" },
         { status: 403 }
       );
     }
 
-    // 2B. Verify caller exists in DB and is an authorized participant of a mentorship/note owning this attachment
     await connectDB();
     const dbUser = await getUserById(String(payload.sub));
     if (
@@ -133,30 +121,28 @@ export async function GET(request: NextRequest) {
     const userObjId = new mongoose.Types.ObjectId(userId);
     const userMentorships = await Mentorship.find({
       $or: [{ studentId: userObjId }, { mentorId: userObjId }],
+      status: "active",
       isDeleted: { $ne: true },
     })
-      .select("_id mentorId status")
+      .select("_id mentorId studentId status")
       .lean();
 
     const mentorshipIds = userMentorships.map((m) => m._id);
-    const activeMentorIds = userMentorships
-      .filter((m) => m.status === "active")
-      .map((m) => m.mentorId);
-
     const [matchingMessage, matchingNote] = await Promise.all([
       mentorshipIds.length > 0
-        ? Message.findOne({ mentorshipId: { $in: mentorshipIds }, fileUrl }).select("_id").lean()
+        ? Message.findOne({ mentorshipId: { $in: mentorshipIds }, fileUrl, isDeleted: { $ne: true }, deletedAt: null }).select("_id").lean()
         : null,
-      SharedNote.findOne({
-        fileUrl,
-        $or: [
-          { mentorId: userObjId },
-          { menteeId: userObjId },
-          ...(activeMentorIds.length > 0 ? [{ mentorId: { $in: activeMentorIds }, isAllMentees: true }] : []),
-        ],
-      })
-        .select("_id")
-        .lean(),
+      userMentorships.length > 0
+        ? SharedNote.findOne({
+            fileUrl,
+            $or: userMentorships.flatMap((m) => [
+              { mentorId: m.mentorId, menteeId: m.studentId },
+              { mentorId: m.mentorId, isAllMentees: true },
+            ]),
+          })
+            .select("_id")
+            .lean()
+        : null,
     ]);
 
     if (!matchingMessage && !matchingNote) {
@@ -169,8 +155,7 @@ export async function GET(request: NextRequest) {
     const cleanFilename = rawFilename.replace(/["\r\n\\]/g, "_").trim() || "attachment";
     const fallbackMime = getMimeType(cleanFilename);
 
-    // 3. Handle Cloudinary delivery with signed authorization to bypass ACL restrictions
-    const publicId = extractCloudinaryPublicId(fileUrl);
+    const publicId = attachmentPublicId;
     let fetchTargetUrl = fileUrl;
 
     if (publicId) {
@@ -186,7 +171,6 @@ export async function GET(request: NextRequest) {
       const format = extMatch ? extMatch[1] : cleanFilename.split(".").pop() || "pdf";
 
       try {
-        // Generate signed private download URL using Cloudinary API Secret
         const signedUrl = cloudinary.utils.private_download_url(publicId, format, {
           resource_type: resourceType,
           type: "upload",
@@ -201,7 +185,6 @@ export async function GET(request: NextRequest) {
       }
     }
 
-    // 4. Fetch the file buffer from Cloudinary with bounded timeout and strict redirect handling
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 15_000);
     let upstreamRes: Response;
@@ -233,10 +216,8 @@ export async function GET(request: NextRequest) {
     const contentType = rawContentType || fallbackMime;
     const dispositionType = safeInline ? "inline" : "attachment";
 
-    // Encode filename for RFC 5987 compliance (supports non-ASCII characters & spaces)
     const contentDisposition = `${dispositionType}; filename="${cleanFilename}"; filename*=UTF-8''${encodeURIComponent(cleanFilename)}`;
 
-    // 5. Stream response directly to client with strict content-type & sandbox protections
     return new NextResponse(upstreamRes.body, {
       status: 200,
       headers: {

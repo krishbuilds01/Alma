@@ -1,13 +1,6 @@
-/**
- * Task utilities for categorization, deadline evaluation, and date formatting.
- */
 
 export type TaskCategory = "ongoing" | "completed" | "missed";
 
-/**
- * Checks if a task's deadline day has passed (the very next day at 00:00:00).
- * A task due on date D remains ongoing until D 23:59:59.999 local time.
- */
 export function isTaskExpired(dueDateInput: string | Date): boolean {
   if (!dueDateInput) return false;
   let dueDateStr: string;
@@ -32,9 +25,6 @@ export function isTaskExpired(dueDateInput: string | Date): boolean {
   return d.getTime() < startOfToday.getTime();
 }
 
-/**
- * Categorizes a task into "completed", "missed", or "ongoing".
- */
 export function getTaskStatus(task: { completed: boolean; dueDate: string | Date }): TaskCategory {
   if (task.completed) {
     return "completed";
@@ -45,9 +35,6 @@ export function getTaskStatus(task: { completed: boolean; dueDate: string | Date
   return "ongoing";
 }
 
-/**
- * Groups an array of tasks into ongoing, completed, and missed buckets.
- */
 export function categorizeTasks<T extends { completed: boolean; dueDate: string | Date }>(
   tasks: T[]
 ): {
@@ -74,9 +61,6 @@ export function categorizeTasks<T extends { completed: boolean; dueDate: string 
   return { ongoing, completed, missed, all: tasks };
 }
 
-/**
- * Formats an ISO or date string to YYYY-MM-DD for standard HTML input[type="date"].
- */
 export function formatDateForInput(dateStr: string): string {
   try {
     const d = new Date(dateStr);

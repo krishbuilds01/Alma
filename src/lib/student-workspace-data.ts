@@ -1,5 +1,5 @@
 import mongoose from "mongoose";
-import { connectDB } from "@/lib/db";
+import { connectDB, isDatabaseUnavailableError, toPlainDatabaseError } from "@/lib/db";
 import { Session, Mentorship, MentorshipRequest } from "@/lib/models/Mentorship";
 import { MentorSession } from "@/lib/models/MentorSession";
 import { MentorProfile } from "@/lib/models/User";
@@ -781,6 +781,7 @@ export async function loadStudentWorkspaceData(
     if (err && typeof err === "object" && "digest" in err) {
       throw err;
     }
+    if (isDatabaseUnavailableError(err)) throw toPlainDatabaseError(err);
     console.error("Error loading student workspace data:", err);
   }
 

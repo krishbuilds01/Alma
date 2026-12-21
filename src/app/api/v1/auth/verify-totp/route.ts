@@ -1,8 +1,10 @@
 import { z } from "zod";
+import mongoose from "mongoose";
 import { getAuth } from "@/lib/auth";
 import { authCookies, issueTokens } from "@/lib/app-tokens";
 import { checkOrigin, rateLimit } from "@/lib/auth-security";
-import { isDatabaseUnavailableError } from "@/lib/db";
+import { connectDB, isDatabaseUnavailableError } from "@/lib/db";
+import { User } from "@/lib/models";
 import { recordAuthEvent } from "@/lib/auth-event-logger";
 import { getSafeRequestId, logApiException } from "@/lib/api-error-logging";
 
@@ -23,12 +25,30 @@ export async function POST(request: Request) {
     }
     const data = await result.json();
     const user = data.user as { id: string; role?: string; institutionId?: string; email?: string };
-    const tokens = await issueTokens(user);
+    await connectDB();
+    const dbUser = await User.findOne({
+      $or: [
+        ...(mongoose.Types.ObjectId.isValid(user.id) ? [{ _id: user.id }] : []),
+        { email: user.email?.toLowerCase() },
+      ],
+    }).lean();
+    if (!dbUser || dbUser.isDeleted || dbUser.isSuspended) {
+      return Response.json({ error: "Authentication required" }, { status: 401 });
+    }
+    if (dbUser.mustChangePassword) {
+      return Response.json({ error: "Password change required" }, { status: 403 });
+    }
+    const tokens = await issueTokens({
+      id: String(dbUser._id),
+      email: dbUser.email,
+      role: dbUser.role,
+      institutionId: dbUser.institutionId,
+    });
     await recordAuthEvent({
       kind: "login_succeeded",
       requestId,
       method: "totp",
-      actor: { userId: user.id, role: user.role, institutionId: user.institutionId },
+      actor: { userId: String(dbUser._id), role: dbUser.role, institutionId: dbUser.institutionId },
     });
     const response = Response.json({ message: "Signed in." });
     for (const cookie of result.headers.getSetCookie()) response.headers.append("set-cookie", cookie);

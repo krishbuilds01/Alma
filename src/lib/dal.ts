@@ -7,20 +7,19 @@ import { db } from "@/lib/auth";
 import { User, StudentProfile, MentorProfile, AlumniProfile, type IUser } from "@/lib/models/User";
 import { MentorshipRequest, Mentorship, MentorCapacity } from "@/lib/models/Mentorship";
 import { getCached, setCached, invalidateCache } from "@/lib/redis";
-import { REDIS_MENTORS_CACHE_TTL_SECONDS } from "@/lib/config";
+import { MAX_MENTEES_PER_MENTOR, REDIS_MENTORS_CACHE_TTL_SECONDS } from "@/lib/config";
 import { purgeExpiredUserAccount } from "@/lib/utils/account-termination";
 
-/**
- * Request-scoped memoized data access layer for Next.js App Router (RSC).
- * Using React.cache() guarantees that if both Layout and Page call these
- * functions during the same server request, the database is queried only ONCE.
- */
 
 export const getCachedUser = cache(async (userId: string) => {
   if (!userId) return null;
   await connectDB();
   if (mongoose.Types.ObjectId.isValid(userId)) {
-    return User.findById(userId).lean();
+    return User.findById(userId)
+      .select(
+        "name email role institutionId avatarUrl isVerified verificationStatus isDeleted isSuspended mustChangePassword terminationStatus terminationReason terminationRequestedAt terminationScheduledFor terminationAppealSubmitted terminationAppealText terminationAppealAt studentProfile mentorProfile"
+      )
+      .lean();
   }
   const baUser = await db.collection("user").findOne({ _id: userId, isDeleted: { $ne: true } } as never);
   return baUser as (Omit<IUser, "_id" | "email"> & { _id: unknown; email?: string }) | null;
@@ -112,7 +111,7 @@ const getVerifiedSessionCore = cache(async (): Promise<VerifiedSessionUser | nul
   return {
     userId: String(user._id),
     role: String(user.role || ""),
-    institutionId: String(user.institutionId || "INST-001"),
+    institutionId: typeof user.institutionId === "string" ? user.institutionId : "",
     isVerified: Boolean(user.isVerified),
     verificationStatus: String(user.verificationStatus || "pending"),
     mustChangePassword: Boolean(user.mustChangePassword),
@@ -182,9 +181,7 @@ export const getCachedActiveMentorships = cache(async (studentId: string) => {
     .lean();
 });
 
-// ---------------------------------------------------------------------------
 // DISTRIBUTED MENTOR DIRECTORY CACHING (UPSTASH REDIS)
-// ---------------------------------------------------------------------------
 
 export interface CachedMentorSkill {
   name: string;
@@ -245,16 +242,17 @@ export function getMentorDirectoryVersion(): number {
   return globalForDal.__almaMentorDirectoryVersion ?? 1;
 }
 
-function getScopedDirectoryCacheKey(institutionId?: string): string {
-  const scope = institutionId && institutionId.trim() ? institutionId.trim() : "all";
-  return `${MENTORS_DIRECTORY_CACHE_KEY}:${scope}`;
+const INSTITUTION_ALIASES = ["INST-001", "Lovely Professional University"];
+
+function normalizeInstitutionId(institutionId?: string): string {
+  const id = institutionId?.trim() || "";
+  return !id || INSTITUTION_ALIASES.includes(id) ? "INST-001" : id;
 }
 
-/**
- * Retrieves the base verified alumni mentor directory.
- * Served from Upstash Redis (partitioned by institutionId) with in-flight stampede
- * coalescing; falls back to MongoDB on miss.
- */
+function getScopedDirectoryCacheKey(institutionId?: string): string {
+  return `${MENTORS_DIRECTORY_CACHE_KEY}:${normalizeInstitutionId(institutionId)}`;
+}
+
 export async function getBaseMentorDirectory(institutionId?: string): Promise<CachedMentorBase[]> {
   const cacheKey = getScopedDirectoryCacheKey(institutionId);
   if (!globalForDal.__almaDirectoryCacheKeys) {
@@ -262,7 +260,6 @@ export async function getBaseMentorDirectory(institutionId?: string): Promise<Ca
   }
   globalForDal.__almaDirectoryCacheKeys.add(cacheKey);
 
-  // 1. Check Upstash Redis cache
   const cached = await getCached<CachedMentorBase[]>(cacheKey);
   if (cached && Array.isArray(cached)) {
     return cached;
@@ -278,7 +275,6 @@ export async function getBaseMentorDirectory(institutionId?: string): Promise<Ca
   }
 
   const loadPromise = (async (): Promise<CachedMentorBase[]> => {
-    // 2. Fetch from MongoDB
     await connectDB();
 
     const userFilter: Record<string, unknown> = {
@@ -289,8 +285,16 @@ export async function getBaseMentorDirectory(institutionId?: string): Promise<Ca
       isSuspended: { $ne: true },
       terminationStatus: { $ne: "pending_termination" },
     };
-    if (institutionId && institutionId.trim()) {
-      userFilter.institutionId = institutionId.trim();
+    const scope = normalizeInstitutionId(institutionId);
+    if (scope === "INST-001") {
+      userFilter.$or = [
+        { institutionId: { $in: INSTITUTION_ALIASES } },
+        { institutionId: { $exists: false } },
+        { institutionId: null },
+        { institutionId: "" },
+      ];
+    } else {
+      userFilter.institutionId = scope;
     }
 
     // Strictly filter for alumni who are verified by an alumni officer
@@ -381,13 +385,15 @@ export async function getBaseMentorDirectory(institutionId?: string): Promise<Ca
       const isStopped =
         embedded?.availability === "stopped" ||
         embedded?.availability === "waitlist" ||
+        embedded?.availability === "paused" ||
         standalone?.availability === "stopped" ||
         standalone?.availability === "waitlist" ||
+        standalone?.availability === "paused" ||
         capacity.acceptingRequests === false;
 
       if (isStopped) return null;
 
-      const maxMentees = capacity.maxMentees ?? 1;
+      const maxMentees = Math.min(capacity.maxMentees ?? 1, MAX_MENTEES_PER_MENTOR);
       const activeMentees = capacity.activeMentees ?? 0;
       const pendingReservations = capacity.pendingReservations ?? 0;
       if (maxMentees <= 0 || activeMentees + pendingReservations >= maxMentees) return null;
@@ -487,7 +493,7 @@ export async function getBaseMentorDirectory(institutionId?: string): Promise<Ca
         maxMentees,
         activeMentees,
         pendingReservations,
-        institutionId: userDoc.institutionId || "INST-001",
+        institutionId: normalizeInstitutionId(userDoc.institutionId),
       };
     })
     .filter((m): m is CachedMentorBase => m !== null);
@@ -509,9 +515,6 @@ export async function getBaseMentorDirectory(institutionId?: string): Promise<Ca
   }
 }
 
-/**
- * Invalidates the base mentor directory cache (called when mentor status or capacity changes).
- */
 export async function invalidateMentorDirectoryCache(institutionId?: string): Promise<void> {
   globalForDal.__almaMentorDirectoryVersion = getMentorDirectoryVersion() + 1;
   const keys = new Set<string>([

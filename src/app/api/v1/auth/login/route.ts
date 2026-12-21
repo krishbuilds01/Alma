@@ -13,6 +13,7 @@ import { recordAuthEvent } from "@/lib/auth-event-logger";
 import { getSafeRequestId, logApiException } from "@/lib/api-error-logging";
 
 export const runtime = "nodejs";
+const DUMMY_HASH = bcrypt.hashSync("not-a-real-account-password", 10);
 
 const loginSchema = z
   .object({
@@ -48,7 +49,6 @@ export const POST = withRouteLatency("/api/v1/auth/login", "POST", async (reques
     const { email, password } = parsed.data;
     const normalizedEmail = email.toLowerCase().trim();
 
-    // Enforce 2-minute / 5-attempt rate limit prior to password verification
     const allowed = await checkRateLimit(normalizedEmail);
     if (!allowed) {
       await recordAuthEvent({ kind: "login_rate_limited", requestId, method: "password", reason: "account_limit" });
@@ -64,6 +64,13 @@ export const POST = withRouteLatency("/api/v1/auth/login", "POST", async (reques
       "+password +twoFactorSecret"
     );
     if (!user || !user.password) {
+      await bcrypt.compare(password, DUMMY_HASH);
+      await recordAuthEvent({ kind: "login_invalid_credentials", requestId, method: "password" });
+      return NextResponse.json({ error: "Invalid email or password" }, { status: 401 });
+    }
+
+    const passwordMatch = await bcrypt.compare(password, user.password);
+    if (!passwordMatch) {
       await recordAuthEvent({ kind: "login_invalid_credentials", requestId, method: "password" });
       return NextResponse.json({ error: "Invalid email or password" }, { status: 401 });
     }
@@ -85,13 +92,6 @@ export const POST = withRouteLatency("/api/v1/auth/login", "POST", async (reques
       );
     }
 
-    const passwordMatch = await bcrypt.compare(password, user.password);
-    if (!passwordMatch) {
-      await recordAuthEvent({ kind: "login_invalid_credentials", requestId, method: "password" });
-      return NextResponse.json({ error: "Invalid email or password" }, { status: 401 });
-    }
-
-    // Reset rate limit after valid primary credentials
     await resetRateLimit(normalizedEmail);
 
     const terminationCheck = await evaluateUserTerminationOnLogin(user);
@@ -145,7 +145,7 @@ export const POST = withRouteLatency("/api/v1/auth/login", "POST", async (reques
     });
 
     const secureCookie = shouldUseSecureCookies(request);
-    const SESSION_MAX_AGE = 7 * 24 * 60 * 60; // 7 days (604,800 seconds)
+    const SESSION_MAX_AGE = 7 * 24 * 60 * 60;
 
     response.cookies.set("access_token", accessToken, {
       httpOnly: true,

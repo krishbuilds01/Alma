@@ -12,10 +12,6 @@ import { broadcastToMentorChannel } from "@/lib/pusher-server";
 import { isMentorRole, isStudentRole } from "@/lib/token-verify";
 import { acquireMentorLock, releaseMentorLock } from "@/lib/redis";
 
-// ============================================================================
-// SERIALIZED DATA INTERFACES
-// ============================================================================
-
 export interface PollOptionItem {
   id: string;
   text: string;
@@ -84,14 +80,44 @@ async function getAuthenticatedUser(): Promise<{
   };
 }
 
-/**
- * Helper to serialize a MongoDB Broadcast document for a specific viewer (mentor or student).
- */
+type VoterLookup = {
+  users: Map<string, Record<string, unknown>>;
+  profiles: Map<string, Record<string, unknown>>;
+};
+
+async function loadVoters(ids: string[]): Promise<VoterLookup> {
+  const unique = [...new Set(ids)];
+  if (!unique.length) return { users: new Map(), profiles: new Map() };
+  const [users, profiles] = await Promise.all([
+    User.find({ _id: { $in: unique } })
+      .select("name studentProfile.avatarUrl studentProfile.major")
+      .lean(),
+    StudentProfile.find({ userId: { $in: unique } }).select("userId avatarUrl major").lean(),
+  ]);
+  return {
+    users: new Map(users.map((u) => [String(u._id), u as unknown as Record<string, unknown>])),
+    profiles: new Map(profiles.map((sp) => [String(sp.userId), sp as unknown as Record<string, unknown>])),
+  };
+}
+
+function sharedBroadcast(item: BroadcastItem): BroadcastItem {
+  if (!item.poll) return item;
+  return {
+    ...item,
+    poll: {
+      ...item.poll,
+      userVotedOptionIds: [],
+      options: item.poll.options.map((o) => ({ ...o, hasVoted: false })),
+    },
+  };
+}
+
 async function serializeBroadcast(
   doc: IBroadcast,
   currentUserId: string,
   mentorUser: Record<string, unknown> | null,
-  mentorProfile: Record<string, unknown> | null
+  mentorProfile: Record<string, unknown> | null,
+  prefetchedVoters?: VoterLookup
 ): Promise<BroadcastItem> {
   const isMentorViewer = String(doc.mentorId) === currentUserId;
   let serializedPoll: PollItem | null = null;
@@ -102,7 +128,6 @@ async function serializeBroadcast(
     const userVote = votes.find((v) => String(v.studentId) === currentUserId);
     const userVotedOptionIds = userVote?.optionIds || [];
 
-    // Count votes per option
     const optionCounts: Record<string, number> = {};
     for (const opt of doc.poll.options) {
       optionCounts[opt.id] = 0;
@@ -116,7 +141,6 @@ async function serializeBroadcast(
       }
     }
 
-    // Build option items with percentage
     const serializedOptions: PollOptionItem[] = doc.poll.options.map((opt) => {
       const count = optionCounts[opt.id] || 0;
       const pct = totalVotes > 0 ? Math.round((count / totalVotes) * 100) : 0;
@@ -129,23 +153,14 @@ async function serializeBroadcast(
       };
     });
 
-    // Populate voter breakdown for mentor (or students if showVotersToMentees is true)
     let votersByOption: Record<string, PollVoterItem[]> | undefined = undefined;
     const canSeeVoters = isMentorViewer || doc.poll.showVotersToMentees;
 
     if (canSeeVoters && totalVotes > 0) {
-      const voterStudentIds = votes.map((v) => v.studentId);
-      const [voterUsers, voterProfiles] = await Promise.all([
-        User.find({ _id: { $in: voterStudentIds } })
-          .select("name studentProfile.avatarUrl studentProfile.major")
-          .lean(),
-        StudentProfile.find({ userId: { $in: voterStudentIds } })
-          .select("userId avatarUrl major")
-          .lean(),
-      ]);
-
-      const userMap = new Map(voterUsers.map((u) => [String(u._id), u]));
-      const spMap = new Map(voterProfiles.map((sp) => [String(sp.userId), sp]));
+      const lookup =
+        prefetchedVoters || (await loadVoters(votes.map((v) => String(v.studentId))));
+      const userMap = lookup.users;
+      const spMap = lookup.profiles;
 
       votersByOption = {};
       for (const opt of doc.poll.options) {
@@ -162,7 +177,7 @@ async function serializeBroadcast(
           studentId: sid,
           name: (u?.name as string) || "Student Mentee",
           avatarUrl: (sp?.avatarUrl as string) || (embeddedSp.avatarUrl as string) || undefined,
-          major: (sp?.major as string) || (embeddedSp.major as string) || "Undergraduate",
+          major: (sp?.major as string) || (embeddedSp.major as string) || "",
           votedAt: v.votedAt ? new Date(v.votedAt).toISOString() : new Date().toISOString(),
         };
 
@@ -192,11 +207,11 @@ async function serializeBroadcast(
   return {
     id: String(doc._id),
     mentorId: String(doc.mentorId),
-    mentorName: (mentorUser?.name as string) || "Alumni Mentor",
+    mentorName: (mentorUser?.name as string) || "",
     mentorAvatarUrl:
       (mentorProfile?.avatarUrl as string) || (embeddedMp.avatarUrl as string) || undefined,
     mentorHeadline:
-      (mentorProfile?.headline as string) || (embeddedMp.headline as string) || "Verified Alumni Mentor",
+      (mentorProfile?.headline as string) || (embeddedMp.headline as string) || "",
     content: doc.content || "",
     poll: serializedPoll,
     pinned: Boolean(doc.pinned),
@@ -204,13 +219,6 @@ async function serializeBroadcast(
   };
 }
 
-// ============================================================================
-// SERVER ACTIONS
-// ============================================================================
-
-/**
- * Publishes a new broadcast message or poll to all active mentees of the mentor.
- */
 export async function createBroadcastAction(
   params: CreateBroadcastParams
 ): Promise<{ success: boolean; broadcast?: BroadcastItem; error?: string }> {
@@ -235,7 +243,6 @@ export async function createBroadcastAction(
       return { success: false, error: "Please enter an announcement message or create a poll." };
     }
 
-    // Validate poll if provided
     let pollPayload: IBroadcast["poll"] = null;
     if (params.poll) {
       const q = params.poll.question.trim();
@@ -268,14 +275,12 @@ export async function createBroadcastAction(
       };
     }
 
-    // Count active mentees for metadata
     const activeMenteesCount = await Mentorship.countDocuments({
       mentorId,
       status: "active",
       isDeleted: { $ne: true },
     });
 
-    // 1. Create Broadcast Document
     const newBroadcast = await Broadcast.create({
       mentorId: new mongoose.Types.ObjectId(mentorId),
       institutionId: auth.institutionId,
@@ -284,7 +289,6 @@ export async function createBroadcastAction(
       pinned: false,
     });
 
-    // 2. Log M10 Audit Event
     try {
       await AuditLog.create({
         institutionId: auth.institutionId,
@@ -306,7 +310,6 @@ export async function createBroadcastAction(
       console.warn("AuditLog creation error (non-fatal):", auditErr);
     }
 
-    // 3. Fetch mentor info for broadcast serialization
     const [mentorUser, mentorProfile] = await Promise.all([
       User.findById(mentorId).lean(),
       MentorProfile.findOne({ userId: mentorId }).lean(),
@@ -319,10 +322,8 @@ export async function createBroadcastAction(
       mentorProfile as Record<string, unknown> | null
     );
 
-    // 4. Dispatch WebSocket event to mentor broadcast channel
-    await broadcastToMentorChannel(mentorId, "new-broadcast", serialized);
+    await broadcastToMentorChannel(mentorId, "new-broadcast", sharedBroadcast(serialized));
 
-    // 5. Revalidate Next.js cache
     revalidatePath("/mentor/chat");
     revalidatePath("/student/mentorship");
 
@@ -336,12 +337,9 @@ export async function createBroadcastAction(
   }
 }
 
-/**
- * Fetches all broadcasts for a given mentor.
- * Caller must be the mentor or an active student mentee.
- */
 export async function fetchBroadcastsAction(
-  mentorId: string
+  mentorId: string,
+  limit = 50
 ): Promise<{ success: boolean; broadcasts?: BroadcastItem[]; activeMenteesCount?: number; error?: string }> {
   try {
     await connectDB();
@@ -357,7 +355,6 @@ export async function fetchBroadcastsAction(
     const currentUserId = auth.userId;
     const isMentor = currentUserId === mentorId && isMentorRole(auth.role);
 
-    // Security check: If caller is not the mentor, verify they are an active student mentee
     if (!isMentor) {
       if (!isStudentRole(auth.role)) {
         return { success: false, error: "Forbidden: Only the mentor or active student mentees can view broadcasts." };
@@ -375,19 +372,29 @@ export async function fetchBroadcastsAction(
     }
 
     const [broadcastDocs, activeMenteesCount, mentorUser, mentorProfile] = await Promise.all([
-      Broadcast.find({ mentorId }).sort({ createdAt: -1 }).lean(),
+      Broadcast.find({ mentorId })
+        .sort({ createdAt: -1 })
+        .limit(Math.max(1, Math.min(100, Math.floor(Number(limit) || 50))))
+        .lean(),
       Mentorship.countDocuments({ mentorId, status: "active", isDeleted: { $ne: true } }),
       User.findById(mentorId).lean(),
       MentorProfile.findOne({ userId: mentorId }).lean(),
     ]);
 
+    const voterIds = broadcastDocs.flatMap((doc) => {
+      const poll = (doc as unknown as IBroadcast).poll;
+      const canSee = isMentor || poll?.showVotersToMentees;
+      return poll && canSee ? poll.votes.map((v) => String(v.studentId)) : [];
+    });
+    const voters = await loadVoters(voterIds);
     const serializedList = await Promise.all(
       broadcastDocs.map((doc) =>
         serializeBroadcast(
           doc as unknown as IBroadcast,
           currentUserId,
           mentorUser as Record<string, unknown> | null,
-          mentorProfile as Record<string, unknown> | null
+          mentorProfile as Record<string, unknown> | null,
+          voters
         )
       )
     );
@@ -403,10 +410,6 @@ export async function fetchBroadcastsAction(
   }
 }
 
-/**
- * Submits or toggles a student's vote on an active poll.
- * Uses atomic MongoDB operations to eliminate race conditions.
- */
 export async function votePollAction(
   broadcastId: string,
   optionId: string
@@ -434,7 +437,6 @@ export async function votePollAction(
 
     const mentorId = String(broadcastDoc.mentorId);
 
-    // Verify student holds an active mentorship pairing with this mentor
     const activeMentorship = await Mentorship.findOne({
       mentorId,
       studentId,
@@ -446,42 +448,15 @@ export async function votePollAction(
       return { success: false, error: "Forbidden: Only active mentees can vote in this poll." };
     }
 
-    // Verify poll is not closed
     if (broadcastDoc.poll.isClosed) {
       return { success: false, error: "This poll has ended and is closed for responses." };
     }
 
-    // Verify option exists
     const targetOption = broadcastDoc.poll.options.find((o) => o.id === optionId);
     if (!targetOption) {
       return { success: false, error: "Invalid option selected." };
     }
 
-    const allowMultiple = Boolean(broadcastDoc.poll.allowMultipleAnswers);
-    const existingVote = broadcastDoc.poll.votes.find((v) => String(v.studentId) === studentId);
-    let updatedOptionIds: string[] = [];
-
-    if (!existingVote) {
-      updatedOptionIds = [optionId];
-    } else if (allowMultiple) {
-      if (existingVote.optionIds.includes(optionId)) {
-        // Toggle off
-        updatedOptionIds = existingVote.optionIds.filter((id) => id !== optionId);
-      } else {
-        // Add option
-        updatedOptionIds = [...existingVote.optionIds, optionId];
-      }
-    } else {
-      if (existingVote.optionIds.includes(optionId)) {
-        // Deselect single choice
-        updatedOptionIds = [];
-      } else {
-        // Switch choice
-        updatedOptionIds = [optionId];
-      }
-    }
-
-    // Concurrency-safe updates serialized per (broadcast, student) vote
     const voteLockKey = `poll:${broadcastId}:${studentId}`;
     const lockToken = await acquireMentorLock(voteLockKey, studentId);
     if (!lockToken) {
@@ -489,32 +464,56 @@ export async function votePollAction(
     }
 
     try {
-      // 1. Pull previous vote record
-      await Broadcast.updateOne(
+      const current = await Broadcast.findById(broadcastId).lean();
+      if (!current?.poll) return { success: false, error: "Poll not found." };
+      if (current.poll.isClosed) {
+        return { success: false, error: "This poll has ended and is closed for responses." };
+      }
+      if (!current.poll.options.some((o) => o.id === optionId)) {
+        return { success: false, error: "Invalid option selected." };
+      }
+      const existingVote = current.poll.votes.find((v) => String(v.studentId) === studentId);
+      let updatedOptionIds: string[];
+      if (!existingVote) {
+        updatedOptionIds = [optionId];
+      } else if (current.poll.allowMultipleAnswers) {
+        updatedOptionIds = existingVote.optionIds.includes(optionId)
+          ? existingVote.optionIds.filter((id) => id !== optionId)
+          : [...existingVote.optionIds, optionId];
+      } else {
+        updatedOptionIds = existingVote.optionIds.includes(optionId) ? [] : [optionId];
+      }
+      const studentObjectId = new mongoose.Types.ObjectId(studentId);
+      const result = await Broadcast.updateOne(
         { _id: broadcastId, "poll.isClosed": { $ne: true } },
-        { $pull: { "poll.votes": { studentId: new mongoose.Types.ObjectId(studentId) } } }
-      );
-
-      // 2. If options remain selected, push updated vote record
-      if (updatedOptionIds.length > 0) {
-        await Broadcast.updateOne(
-          { _id: broadcastId, "poll.isClosed": { $ne: true } },
+        [
           {
-            $push: {
+            $set: {
               "poll.votes": {
-                studentId: new mongoose.Types.ObjectId(studentId),
-                optionIds: updatedOptionIds,
-                votedAt: new Date(),
+                $concatArrays: [
+                  {
+                    $filter: {
+                      input: "$poll.votes",
+                      as: "v",
+                      cond: { $ne: ["$$v.studentId", studentObjectId] },
+                    },
+                  },
+                  updatedOptionIds.length
+                    ? [{ studentId: studentObjectId, optionIds: updatedOptionIds, votedAt: new Date() }]
+                    : [],
+                ],
               },
             },
-          }
-        );
+          },
+        ]
+      );
+      if (!result.modifiedCount) {
+        return { success: false, error: "This poll has ended and is closed for responses." };
       }
     } finally {
       await releaseMentorLock(voteLockKey, lockToken).catch(() => {});
     }
 
-    // 3. Fetch fresh document to serialize
     const freshDoc = await Broadcast.findById(broadcastId);
     if (!freshDoc) {
       return { success: false, error: "Failed to reload updated poll." };
@@ -532,10 +531,9 @@ export async function votePollAction(
       mentorProfile as Record<string, unknown> | null
     );
 
-    // 4. Dispatch WebSocket event to all participants
     await broadcastToMentorChannel(mentorId, "poll-updated", {
       broadcastId,
-      poll: serialized.poll,
+      poll: sharedBroadcast(serialized).poll,
     });
 
     return {
@@ -548,10 +546,6 @@ export async function votePollAction(
   }
 }
 
-/**
- * Closes an active poll so no further votes can be cast.
- * Only the mentor who authored the broadcast can close it.
- */
 export async function closePollAction(
   broadcastId: string
 ): Promise<{ success: boolean; error?: string }> {
@@ -578,8 +572,13 @@ export async function closePollAction(
       return { success: false, error: "Forbidden: You are not authorized to close this poll." };
     }
 
-    broadcastDoc.poll.isClosed = true;
-    await broadcastDoc.save();
+    const closed = await Broadcast.updateOne(
+      { _id: broadcastId, mentorId: auth.userId, "poll.isClosed": { $ne: true } },
+      { $set: { "poll.isClosed": true } }
+    );
+    if (!closed.modifiedCount) {
+      return { success: false, error: "This poll is already closed." };
+    }
 
     await broadcastToMentorChannel(String(broadcastDoc.mentorId), "poll-closed", {
       broadcastId,
@@ -595,10 +594,6 @@ export async function closePollAction(
   }
 }
 
-/**
- * Deletes a broadcast announcement or poll.
- * Only the mentor who authored it can delete it.
- */
 export async function deleteBroadcastAction(
   broadcastId: string
 ): Promise<{ success: boolean; error?: string }> {

@@ -9,10 +9,6 @@ import {
   EMAIL_LOGO_PATH,
 } from "./constants";
 
-/**
- * Ensures .env.local or .env variables are loaded if executing in standalone scripts or tests
- * before Next.js runtime automatically populates process.env.
- */
 function loadEnvIfUnset() {
   if (!process.env.MONGODB_URI && typeof process !== "undefined" && process.cwd) {
     try {
@@ -43,17 +39,12 @@ function loadEnvIfUnset() {
         }
       }
     } catch {
-      // Ignore file reading errors if executed in an environment without file access
     }
   }
 }
 
 loadEnvIfUnset();
 
-/**
- * Strict threshold validator for integers > 0.
- * Fails if absent from environment or fails type parsing (e.g. non-numeric, negative, float).
- */
 const thresholdValidator = z.preprocess((val) => {
   if (val === undefined || val === null || val === "") {
     return undefined;
@@ -65,9 +56,6 @@ const thresholdValidator = z.preprocess((val) => {
   .int("Threshold must be an integer")
   .positive("Threshold must be a positive integer greater than 0"));
 
-/**
- * Positive integer validator with fallback default for optional cache/rate limit intervals.
- */
 const defaultPositiveIntValidator = (defaultValue: number) =>
   z.preprocess((val) => {
     if (val === undefined || val === null || val === "") {
@@ -83,11 +71,19 @@ export const configSchema = z
     MAX_MENTORS_PER_STUDENT: thresholdValidator,
     MAX_PENDING_REQUESTS_PER_STUDENT: thresholdValidator,
     MONGODB_URI: z.string().min(1, "MONGODB_URI is required").optional().default(process.env.MONGODB_URI || ""),
-    BETTER_AUTH_SECRET: z.string().optional().default(process.env.BETTER_AUTH_SECRET || "default_development_secret_change_me"),
+    BETTER_AUTH_SECRET: z
+      .string()
+      .optional()
+      .default(process.env.BETTER_AUTH_SECRET || "")
+      .refine(
+        (v) =>
+          process.env.NODE_ENV !== "production" ||
+          (v.length >= 32 && v !== "default_development_secret_change_me"),
+        "BETTER_AUTH_SECRET must be set to a non-default value of at least 32 characters in production"
+      ),
     BETTER_AUTH_URL: z.string().optional().default(process.env.BETTER_AUTH_URL || DEFAULT_LOCAL_APP_URL),
     PRODUCTION_APP_URL: z.string().optional().default(process.env.PRODUCTION_APP_URL || ""),
     AUTH_TRUSTED_ORIGINS: z.string().optional().default(process.env.AUTH_TRUSTED_ORIGINS || DEFAULT_LOCAL_APP_URL),
-    // Upstash Redis & Time Intervals
     UPSTASH_REDIS_REST_URL: z.string().optional().default(process.env.UPSTASH_REDIS_REST_URL || ""),
     UPSTASH_REDIS_REST_TOKEN: z.string().optional().default(process.env.UPSTASH_REDIS_REST_TOKEN || ""),
     REDIS_OTP_TTL_SECONDS: defaultPositiveIntValidator(600),
@@ -96,7 +92,6 @@ export const configSchema = z
     REDIS_MENTORS_CACHE_TTL_SECONDS: defaultPositiveIntValidator(600),
     REDIS_OFFICER_DASHBOARD_CACHE_TTL_SECONDS: defaultPositiveIntValidator(180),
     REDIS_STUDENT_ANALYTICS_CACHE_TTL_SECONDS: defaultPositiveIntValidator(900),
-    // Mentor Request Distributed Lock (Redis Concurrency Guard)
     REDIS_MENTOR_LOCK_TTL_SECONDS: defaultPositiveIntValidator(2),
     REDIS_MENTOR_LOCK_RETRY_COUNT: defaultPositiveIntValidator(3),
     REDIS_MENTOR_LOCK_RETRY_DELAY_MS: defaultPositiveIntValidator(150),
@@ -105,10 +100,6 @@ export const configSchema = z
 
 export type AppConfig = z.infer<typeof configSchema>;
 
-/**
- * Validates configuration thresholds and environment parameters.
- * Throws a fatal initialization error if thresholds are missing or invalid.
- */
 export function validateConfig(): AppConfig {
   const rawInput = {
     MAX_MENTEES_PER_MENTOR: process.env.MAX_MENTEES_PER_MENTOR,
@@ -186,9 +177,6 @@ function normalizeHttpUrl(raw?: string): string | null {
   }
 }
 
-/**
- * Returns true when a URL targets localhost or a local loopback host.
- */
 export function isLocalhostUrl(rawUrl: string): boolean {
   try {
     const { hostname } = new URL(rawUrl);
@@ -206,23 +194,6 @@ export function isLocalhostUrl(rawUrl: string): boolean {
   }
 }
 
-/**
- * Resolves the application base URL: uses PRODUCTION_APP_URL in production
- * when configured, otherwise falls back to localhost in local development.
- */
-export function getAppBaseUrl(): string {
-  const prodUrl = normalizeHttpUrl(process.env.PRODUCTION_APP_URL);
-  const authUrl = normalizeHttpUrl(process.env.BETTER_AUTH_URL);
-  if (process.env.NODE_ENV === "production") {
-    return prodUrl || authUrl || DEFAULT_PRODUCTION_APP_URL;
-  }
-  return authUrl || prodUrl || DEFAULT_LOCAL_APP_URL;
-}
-
-/**
- * Resolves the public base URL used inside emails (logo assets, buttons, links).
- * Guarantees email URLs NEVER point to localhost/loopback addresses.
- */
 export function getEmailBaseUrl(): string {
   const candidates = [
     process.env.PRODUCTION_APP_URL,
@@ -239,9 +210,6 @@ export function getEmailBaseUrl(): string {
   return DEFAULT_PRODUCTION_APP_URL;
 }
 
-/**
- * Builds an absolute, non-localhost URL for email links and hosted email images.
- */
 export function buildEmailUrl(pathOrUrl = "/"): string {
   const baseUrl = getEmailBaseUrl();
   const trimmed = pathOrUrl.trim();

@@ -17,7 +17,6 @@ const BUTTON_BACKGROUND_COLORS: Record<EmailButtonVariant, string> = {
   slate: "#475569",
 };
 
-/** Escapes special HTML characters in user- or admin-supplied email copy. */
 export function escapeHtml(raw: string): string {
   return raw
     .replace(/&/g, "&amp;")
@@ -37,11 +36,6 @@ export interface AlmaEmailTemplateOptions {
   previewText?: string;
 }
 
-/**
- * Renders a branded Alma transactional HTML email featuring the official
- * institutional/Alma logo and button/portal links guaranteed to use the
- * non-localhost production URL.
- */
 export function buildAlmaEmailHtml({
   bodyHtml,
   ctaLabel,
@@ -126,9 +120,6 @@ export interface SendAlmaEmailResult {
   error?: unknown;
 }
 
-/**
- * Dispatches a transactional email through Resend when RESEND_API_KEY is configured.
- */
 export async function sendAlmaEmail({
   to,
   subject,
@@ -137,7 +128,13 @@ export async function sendAlmaEmail({
   apiKey = process.env.RESEND_API_KEY,
 }: SendAlmaEmailOptions): Promise<SendAlmaEmailResult> {
   if (!apiKey) {
-    return { sent: false, skipped: true };
+    return {
+      sent: false,
+      skipped: true,
+      ...(process.env.NODE_ENV === "production"
+        ? { error: new Error("RESEND_API_KEY is not configured") }
+        : {}),
+    };
   }
 
   const recipients = Array.isArray(to) ? to : [to];
@@ -171,7 +168,6 @@ export async function sendAlmaEmail({
       });
     }
   } catch {
-    // Telemetry must never block email delivery
   }
 
   return { sent: true, skipped: false };

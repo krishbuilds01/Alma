@@ -28,10 +28,6 @@ export interface Admin2faChallengePayload {
   method: "totp" | "email_otp";
 }
 
-/**
- * Signs a short-lived (5-minute) challenge token used between Admin primary
- * authentication and mandatory second-factor verification.
- */
 export async function signAdmin2faChallengeToken(payload: {
   id: string;
   email: string;
@@ -52,9 +48,6 @@ export async function signAdmin2faChallengeToken(payload: {
     .sign(key());
 }
 
-/**
- * Verifies the short-lived Admin 2FA challenge cookie token.
- */
 export async function verifyAdmin2faChallengeToken(
   token: string | undefined | null
 ): Promise<Admin2faChallengePayload | null> {
@@ -87,21 +80,19 @@ export async function verifyAdmin2faChallengeToken(
 
 const key = () => {
   const secret = process.env.BETTER_AUTH_SECRET;
-  if (!secret) {
-    if (process.env.NODE_ENV === "production") {
-      throw new Error("BETTER_AUTH_SECRET must be configured in production.");
-    }
-    return new TextEncoder().encode("default_development_secret_change_me");
+  if (
+    !secret ||
+    (process.env.NODE_ENV === "production" &&
+      (secret.length < 32 || secret === "default_development_secret_change_me"))
+  ) {
+    throw new Error("BETTER_AUTH_SECRET is missing or invalid.");
   }
   return new TextEncoder().encode(secret);
 };
-const accessSeconds = 7 * 24 * 60 * 60; // 7 days (604,800 seconds)
-const refreshSeconds = 30 * 24 * 60 * 60; // 30 days
+const accessSeconds = 7 * 24 * 60 * 60;
+const refreshSeconds = 30 * 24 * 60 * 60;
 const digest = (token: string) => createHash("sha256").update(token).digest("hex");
 
-/**
- * Sign a 7-day JWT access token for persistent user session.
- */
 export async function signAccessToken(user: {
   id: string;
   email?: string;
@@ -122,9 +113,6 @@ export async function signAccessToken(user: {
     .sign(key());
 }
 
-/**
- * Generate a 30-day refresh token stored in MongoDB under a token family.
- */
 export async function generateRefreshToken(userId: string, family?: string): Promise<string> {
   await connectDB();
   const tokenFamily = family || randomBytes(24).toString("base64url");
@@ -140,15 +128,11 @@ export async function generateRefreshToken(userId: string, family?: string): Pro
   return plainToken;
 }
 
-/**
- * Rotate a refresh token: revokes old token, handles replay detection, and issues new tokens.
- */
 export async function rotateRefreshToken(token: string) {
   await connectDB();
   const tokenHash = digest(token);
   const now = new Date();
 
-  // Atomically claim and revoke the active refresh token (single-use rotation)
   const record = await AuthRefreshToken.findOneAndUpdate(
     { tokenHash, revokedAt: null, expiresAt: { $gt: now } },
     { $set: { revokedAt: now } },
@@ -156,7 +140,6 @@ export async function rotateRefreshToken(token: string) {
   );
 
   if (!record) {
-    // Replay-attack detection: if a revoked token was presented, revoke its entire family
     const existing = await AuthRefreshToken.findOne({ tokenHash }).select("family revokedAt").lean();
     if (existing?.revokedAt) {
       await AuthRefreshToken.updateMany(
@@ -167,7 +150,6 @@ export async function rotateRefreshToken(token: string) {
     return null;
   }
 
-  // Verify user still exists and is active BEFORE issuing a replacement refresh token
   const user = await User.findById(record.userId);
   if (!user || user.isDeleted || user.isSuspended) {
     await AuthRefreshToken.updateMany(
@@ -177,7 +159,6 @@ export async function rotateRefreshToken(token: string) {
     return null;
   }
 
-  // Issue next token in the same family
   const nextPlainToken = randomBytes(48).toString("base64url");
   await AuthRefreshToken.create({
     tokenHash: digest(nextPlainToken),
@@ -214,12 +195,6 @@ export async function issueTokens(user: { id: string; role?: string; institution
   return { access, refresh };
 }
 
-export async function rotateRefresh(token: string) {
-  const result = await rotateRefreshToken(token);
-  if (!result) return null;
-  return { access: result.newAccessToken, refresh: result.newRefreshToken, userId: result.userId };
-}
-
 export async function revokeRefresh(token: string) {
   await connectDB();
   const tokenHash = digest(token);
@@ -241,28 +216,6 @@ export function authCookies(access: string, refresh: string, request?: Request) 
   ];
 }
 
-export function clearAuthCookies(request?: Request) {
-  const secure = shouldUseSecureCookies(request);
-  const secureSuffix = secure ? "; Secure" : "";
-  const list = [
-    `access_token=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT${secureSuffix}`,
-    `refresh_token=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT${secureSuffix}`,
-    `${ADMIN_2FA_COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT${secureSuffix}`,
-    `csrf_token=; Path=/; SameSite=Lax; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT${secureSuffix}`,
-    `better-auth.session_token=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT${secureSuffix}`,
-    `better-auth.session_data=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT${secureSuffix}`,
-    `better-auth.two_factor=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT${secureSuffix}`,
-  ];
-  if (process.env.NODE_ENV === "production" || secure) {
-    list.push(
-      `__Secure-better-auth.session_token=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Secure`,
-      `__Secure-better-auth.session_data=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Secure`,
-      `__Secure-better-auth.two_factor=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Secure`
-    );
-  }
-  return list;
-}
-
 export async function getUserById(id: string) {
   if (!id || typeof id !== "string") return null;
   await connectDB();
@@ -272,10 +225,6 @@ export async function getUserById(id: string) {
   return db.collection("user").findOne({ _id: id, isDeleted: { $ne: true } } as never);
 }
 
-/**
- * Extracts and verifies the authenticated user payload from a Request
- * via Next.js HttpOnly cookies, raw Cookie header, or Bearer token.
- */
 export async function extractAuthenticatedUser(
   request: Request
 ): Promise<VerifiedTokenPayload | null> {
@@ -312,11 +261,6 @@ export interface AuthenticatedDbUser {
   user: Record<string, unknown>;
 }
 
-/**
- * Verifies the incoming request's access_token AND validates the live MongoDB User
- * record (!isDeleted, authoritative role & institutionId).
- * Throws database connectivity errors so routes preserve 503 fault tolerance.
- */
 export async function requireAuthenticatedDbUser(
   request: Request
 ): Promise<AuthenticatedDbUser | null> {

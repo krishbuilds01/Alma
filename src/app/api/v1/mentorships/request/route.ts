@@ -62,14 +62,7 @@ export async function POST(request: Request) {
       );
     }
 
-    // -------------------------------------------------------------------------
-    // REDIS CONCURRENCY GUARD (Ticket-Booking Distributed Mutex):
-    // Acquires an exclusive short-lived lock for this mentor.
-    // If two students request the same mentor simultaneously, Redis serializes
-    // them sequentially. The second request backs off and retries, ensuring
-    // mentor capacity is never exceeded and eliminating race conditions.
-    // -------------------------------------------------------------------------
-    const lockToken = await acquireMentorLock(mentorId, studentId);
+    const lockToken = await acquireMentorLock(mentorId, studentId, { ttlSeconds: 10, retryCount: 10, retryDelayMs: 200 });
     if (!lockToken) {
       return NextResponse.json(
         {
@@ -80,8 +73,12 @@ export async function POST(request: Request) {
       );
     }
 
+    const studentLockToken = await acquireMentorLock(`student:${studentId}`, studentId, { ttlSeconds: 10, retryCount: 10, retryDelayMs: 200 });
+    if (!studentLockToken) {
+      await releaseMentorLock(mentorId, lockToken);
+      return NextResponse.json({ error: "Please try again in a few moments." }, { status: 409 });
+    }
     try {
-      // Verify mentor exists, belongs to same institution, is an alumni, and is verified
       const mentorUser = await User.findById(mentorId);
       if (!mentorUser) {
         return NextResponse.json({ error: "Mentor not found" }, { status: 404 });
@@ -97,6 +94,8 @@ export async function POST(request: Request) {
       }
 
       if (
+        mentorUser.isDeleted ||
+        mentorUser.isSuspended ||
         (mentorUser.role !== "alumni" && mentorUser.role !== "alumni_mentor") ||
         !mentorUser.isVerified ||
         mentorUser.verificationStatus !== "verified"
@@ -107,7 +106,6 @@ export async function POST(request: Request) {
         );
       }
 
-      // Verify mentor is not stopped and not at capacity
       const capacity = await MentorCapacity.findOne({ mentorId });
       const standaloneProfile = await MentorProfile.findOne({ userId: mentorId }).lean();
 
@@ -138,11 +136,10 @@ export async function POST(request: Request) {
         );
       }
 
-      // Enforce student active & pending requests limit + prevent duplicate active mentorship
       const [pendingCount, activeMentorCount, existingActive] = await Promise.all([
         MentorshipRequest.countDocuments({ studentId, status: "pending" }),
-        Mentorship.countDocuments({ studentId, status: "active" }),
-        Mentorship.findOne({ studentId, mentorId, status: "active" }).lean(),
+        Mentorship.countDocuments({ studentId, status: "active", isDeleted: { $ne: true } }),
+        Mentorship.findOne({ studentId, mentorId, status: "active", isDeleted: { $ne: true } }).lean(),
       ]);
 
       if (existingActive) {
@@ -168,7 +165,6 @@ export async function POST(request: Request) {
         );
       }
 
-      // Prevent duplicate pending requests
       const existingRequest = await MentorshipRequest.findOne({
         studentId,
         mentorId,
@@ -197,7 +193,7 @@ export async function POST(request: Request) {
         { status: 201 }
       );
     } finally {
-      // Atomically release the distributed mentor lock
+      await releaseMentorLock(`student:${studentId}`, studentLockToken);
       await releaseMentorLock(mentorId, lockToken);
     }
   } catch (error) {

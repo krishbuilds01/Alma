@@ -15,11 +15,6 @@ import { DEFAULT_INSTITUTION_NAME } from "@/lib/config";
 const ADMIN_2FA_TTL_SECONDS = 300; // 5 minutes
 const ADMIN_2FA_OTP_PURPOSE = "admin-2fa";
 
-/**
- * Initiates mandatory second-factor verification for an Administrator login.
- * Uses enrolled TOTP authenticator verification when enabled, or dispatches a
- * single-use 6-digit security code via Resend as fallback 2FA.
- */
 export async function issueAdmin2faChallengeResponse(
   user: {
     _id: unknown;
@@ -93,7 +88,7 @@ export async function issueAdmin2faChallengeResponse(
         devCodeNotice =
           "Resend email delivery was skipped or sandbox-restricted in local development; check server console for the 6-digit code.";
       }
-    } else if (emailRes.error) {
+    } else if (emailRes.error || emailRes.skipped) {
       await writeSystemLog({
         level: "error",
         category: "integration",
@@ -139,9 +134,6 @@ export async function issueAdmin2faChallengeResponse(
   return response;
 }
 
-/**
- * Verifies either an enrolled TOTP authenticator token or an Email 2FA OTP code.
- */
 export async function verifyAdmin2faCode(input: {
   user: {
     email: string;
@@ -196,7 +188,6 @@ export async function verifyAdmin2faCode(input: {
     return { valid: false, error: "Invalid verification code. Please try again." };
   }
 
-  // MongoDB fallback if Redis is not configured
   const otpRecord = await AuthEmailOtp.findOne({
     email: normalizedEmail,
     purpose: ADMIN_2FA_OTP_PURPOSE,

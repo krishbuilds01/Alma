@@ -26,6 +26,7 @@ import { getOfficerContext } from "@/lib/officer-context";
 import {
   evaluateOperationalAlerts,
   getPlatformOpsSettings,
+  invalidatePlatformOpsSettingsCache,
   raiseSystemAlert,
   resolveAlertByFingerprint,
   type SerializedMaintenanceNotice,
@@ -116,6 +117,14 @@ function serializeMessage(
   };
 }
 
+async function latestTicketMessages(ticketId: string) {
+  const docs = await SupportMessage.find({ ticketId })
+    .sort({ createdAt: -1, _id: -1 })
+    .limit(200)
+    .lean();
+  return docs.reverse().map((m) => serializeMessage(m));
+}
+
 function serializeAlert(doc: Partial<ISystemAlert> & { _id: unknown }): SerializedSystemAlert {
   return {
     id: String(doc._id),
@@ -168,9 +177,7 @@ const updateOpsSettingsSchema = z
   })
   .strict();
 
-// ---------------------------------------------------------------------------
 // Officer-Facing Support Actions
-// ---------------------------------------------------------------------------
 
 export async function getOfficerSupportData(selectedTicketId?: string): Promise<
   | {
@@ -204,11 +211,7 @@ export async function getOfficerSupportData(selectedTicketId?: string): Promise<
 
     let messages: SerializedSupportMessage[] = [];
     if (activeTicket) {
-      const msgDocs = await SupportMessage.find({ ticketId: activeTicket.id })
-        .sort({ createdAt: 1 })
-        .limit(200)
-        .lean();
-      messages = msgDocs.map((m) => serializeMessage(m));
+      messages = await latestTicketMessages(activeTicket.id);
 
       if (activeTicket.unreadByOfficer > 0) {
         await SupportTicket.updateOne(
@@ -263,11 +266,10 @@ export async function getOfficerTicketMessages(ticketId: string): Promise<{
       return { success: false, error: "Support thread not found." };
     }
 
-    const msgDocs = await SupportMessage.find({ ticketId }).sort({ createdAt: 1 }).limit(200).lean();
     return {
       success: true,
       ticket: serializeTicket(ticket),
-      messages: msgDocs.map((m) => serializeMessage(m)),
+      messages: await latestTicketMessages(ticketId),
     };
   } catch (err) {
     return {
@@ -442,9 +444,7 @@ export async function sendOfficerSupportMessage(input: {
   }
 }
 
-// ---------------------------------------------------------------------------
 // Admin-Facing Support & Alerts Actions
-// ---------------------------------------------------------------------------
 
 export async function getAdminSupportData(selectedTicketId?: string): Promise<
   | {
@@ -474,11 +474,7 @@ export async function getAdminSupportData(selectedTicketId?: string): Promise<
 
     let messages: SerializedSupportMessage[] = [];
     if (activeTicket) {
-      const msgDocs = await SupportMessage.find({ ticketId: activeTicket.id })
-        .sort({ createdAt: 1 })
-        .limit(200)
-        .lean();
-      messages = msgDocs.map((m) => serializeMessage(m));
+      messages = await latestTicketMessages(activeTicket.id);
 
       if (activeTicket.unreadByAdmin > 0) {
         await SupportTicket.updateOne(
@@ -530,11 +526,10 @@ export async function getAdminTicketMessages(ticketId: string): Promise<{
       return { success: false, error: "Support ticket not found." };
     }
 
-    const msgDocs = await SupportMessage.find({ ticketId }).sort({ createdAt: 1 }).limit(200).lean();
     return {
       success: true,
       ticket: serializeTicket(ticket),
-      messages: msgDocs.map((m) => serializeMessage(m)),
+      messages: await latestTicketMessages(ticketId),
     };
   } catch (err) {
     return {
@@ -685,9 +680,7 @@ export async function updateSupportTicketStatus(input: {
   }
 }
 
-// ---------------------------------------------------------------------------
 // System Alerts & Global Maintenance Settings
-// ---------------------------------------------------------------------------
 
 export async function getAdminAlertsData(): Promise<
   | {
@@ -885,6 +878,7 @@ export async function updatePlatformOpsSettings(input: {
       actorEmail: admin.adminEmail,
     });
 
+    invalidatePlatformOpsSettingsCache();
     const fresh = await getPlatformOpsSettings();
     await broadcastAdminOpsEvent("ops-settings-updated", fresh);
     return { success: true, settings: fresh };

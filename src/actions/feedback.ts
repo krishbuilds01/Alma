@@ -39,18 +39,6 @@ export interface SubmitSessionRatingResult {
   mentorReviewCount?: number;
 }
 
-/**
- * Post-Session Student Rating Server Action.
- *
- * Enforces:
- * 1. Authenticated student is an active/past mentee of the referenced mentorship.
- * 2. Referenced session (Session or MentorSession) belongs to that mentor and includes the student.
- * 3. Session is NOT cancelled and has ended.
- * 4. Strict 24-hour window: ratings are permitted only within 24h after session end time.
- *    Expired sessions are rejected cleanly with zero writes and never affect mentor ratings.
- * 5. One rating per student per session (duplicate prevention).
- * 6. Mentor overall rating = average of all submitted student session ratings.
- */
 export async function submitSessionRatingAction(input: {
   mentorshipId: string;
   sessionId: string;
@@ -90,7 +78,6 @@ export async function submitSessionRatingAction(input: {
     const mentorshipObjectId = new mongoose.Types.ObjectId(mentorshipId);
     const sessionObjectId = new mongoose.Types.ObjectId(sessionId);
 
-    // 1. Verify mentorship belongs to this student
     const mentorship = await Mentorship.findById(mentorshipObjectId).lean();
     if (!mentorship || String(mentorship.studentId) !== studentId) {
       return {
@@ -102,7 +89,6 @@ export async function submitSessionRatingAction(input: {
     const mentorId = String(mentorship.mentorId);
     const mentorObjectId = new mongoose.Types.ObjectId(mentorId);
 
-    // 2. Look up session in Session or MentorSession collections
     const [legacySession, mentorSession] = await Promise.all([
       Session.findById(sessionObjectId).lean(),
       MentorSession.findById(sessionObjectId).lean(),
@@ -122,9 +108,9 @@ export async function submitSessionRatingAction(input: {
       }
       sessionStatus = mentorSession.status;
       sessionEndMs = new Date(mentorSession.endTime).getTime();
-      isStudentParticipant =
-        mentorSession.menteeIds.some((id) => String(id) === studentId) ||
-        mentorSession.menteeIds.length === 0;
+      isStudentParticipant = mentorSession.menteeIds.some(
+        (id) => String(id) === studentId
+      );
     } else {
       const ls = legacySession!;
       if (String(ls.mentorId) !== mentorId) {
@@ -137,10 +123,7 @@ export async function submitSessionRatingAction(input: {
         ls.durationMinutes || 45
       ).end.getTime();
       isStudentParticipant =
-        Boolean(ls.isAllMentees) ||
-        ls.menteeId === null ||
-        ls.menteeId === undefined ||
-        String(ls.menteeId) === studentId;
+        Boolean(ls.isAllMentees) || String(ls.menteeId) === studentId;
     }
 
     if (!isStudentParticipant) {
@@ -150,9 +133,43 @@ export async function submitSessionRatingAction(input: {
       };
     }
 
-    // 3. Duplicate guard
+    let canonicalSessionId = sessionObjectId;
+    const pairIds = [sessionObjectId];
+    if (mentorSession) {
+      const mirror = await Session.findOne({
+        mentorId: mentorObjectId,
+        location: mentorSession.meetingLink,
+        date: {
+          $gte: new Date(new Date(mentorSession.startTime).getTime() - 86400000),
+          $lte: new Date(new Date(mentorSession.startTime).getTime() + 86400000),
+        },
+      })
+        .select("_id")
+        .lean();
+      if (mirror) {
+        canonicalSessionId = mirror._id;
+        pairIds.push(mirror._id);
+      }
+    } else if (legacySession) {
+      const interval = calculateSessionInterval(
+        legacySession.date,
+        legacySession.time,
+        legacySession.durationMinutes || 45
+      );
+      const mirror = await MentorSession.findOne({
+        mentorId: mentorObjectId,
+        meetingLink: legacySession.location,
+        startTime: {
+          $gte: new Date(interval.start.getTime() - 60000),
+          $lte: new Date(interval.start.getTime() + 60000),
+        },
+      })
+        .select("_id")
+        .lean();
+      if (mirror) pairIds.push(mirror._id);
+    }
     const existingRating = await Feedback.findOne({
-      sessionId: sessionObjectId,
+      sessionId: { $in: pairIds },
       submittedBy: studentObjectId,
     }).lean();
 
@@ -163,7 +180,6 @@ export async function submitSessionRatingAction(input: {
       };
     }
 
-    // 4. Enforce 24-hour post-session window authoritatively
     const windowCheck = evaluateSessionRatingWindow({
       sessionStatus,
       endTimeMs: sessionEndMs,
@@ -191,12 +207,11 @@ export async function submitSessionRatingAction(input: {
     const institutionId = session.institutionId || "INST-001";
     const submittedAt = new Date();
 
-    // 5. Persist Feedback document
     await Feedback.create({
       institutionId,
       mentorId: mentorObjectId,
       mentorshipId: mentorshipObjectId,
-      sessionId: sessionObjectId,
+      sessionId: canonicalSessionId,
       submittedBy: studentObjectId,
       submittedByRole: "student",
       rating,
@@ -204,7 +219,6 @@ export async function submitSessionRatingAction(input: {
       submittedAt,
     });
 
-    // 6. Recompute mentor's exact average from all student session ratings
     const summary = await getMentorRatingSummary(mentorId);
 
     const updateFields: Record<string, unknown> = {
@@ -240,7 +254,6 @@ export async function submitSessionRatingAction(input: {
       }),
     ]);
 
-    // 7. Invalidate distributed caches and revalidate affected pages (non-fatal post-commit)
     await Promise.all([
       invalidateMentorDirectoryCache(institutionId),
       invalidateCache(`officer:dashboard:${institutionId}`, "officer:dashboard:INST-001"),

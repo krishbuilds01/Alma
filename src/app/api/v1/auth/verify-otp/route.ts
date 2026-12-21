@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { connectDB, isDatabaseUnavailableError } from "@/lib/db";
 import { AuthEmailOtp } from "@/lib/models";
-import { checkOriginIfPresent, rateLimit } from "@/lib/auth-security";
+import { checkOriginIfPresent, checkRateLimit, rateLimit } from "@/lib/auth-security";
 import { setCached, verifyRedisOtp } from "@/lib/redis";
 import { getSafeRequestId, logApiException } from "@/lib/api-error-logging";
 
@@ -12,7 +12,7 @@ const verifyOtpSchema = z
   .object({
     email: z.string().trim().email("Invalid email address"),
     otp: z.string().trim().regex(/^\d{6}$/, "Code must be 6 digits"),
-    purpose: z.enum(["register", "login", "reset-password"]).optional().default("register"),
+    purpose: z.literal("register").optional().default("register"),
   })
   .strict();
 
@@ -37,8 +37,10 @@ export async function POST(request: Request) {
 
     const { email, otp, purpose } = parsed.data;
     const normalizedEmail = email.toLowerCase().trim();
+    if (!(await checkRateLimit(`verify-otp:${normalizedEmail}`, 10, 60))) {
+      return NextResponse.json({ error: "Too many verification attempts. Please wait a moment." }, { status: 429 });
+    }
 
-    // 1. First attempt to verify against Upstash Redis
     const redisResult = await verifyRedisOtp(normalizedEmail, otp, purpose);
 
     if (redisResult.valid) {
@@ -59,22 +61,18 @@ export async function POST(request: Request) {
     }
 
     if (redisResult.reason === "invalid") {
-      const remainingText = redisResult.attemptsRemaining !== undefined
-        ? ` (${redisResult.attemptsRemaining} attempts remaining)`
-        : "";
       return NextResponse.json(
-        { error: `Incorrect verification code. Please check your email and try again.${remainingText}` },
+        { error: "Incorrect or expired verification code. Please try again or request a new code." },
         { status: 400 }
       );
     }
 
-    // 2. If not found or expired in Redis, check MongoDB fallback scoped to purpose
     await connectDB();
     const record = await AuthEmailOtp.findOne({ email: normalizedEmail, purpose });
 
     if (!record || record.expiresAt <= new Date()) {
       return NextResponse.json(
-        { error: "Verification code has expired or was not requested. Please click 'Send a new code'." },
+        { error: "Incorrect or expired verification code. Please try again or request a new code." },
         { status: 400 }
       );
     }
@@ -90,12 +88,11 @@ export async function POST(request: Request) {
       }
       await record.save();
       return NextResponse.json(
-        { error: "Incorrect verification code. Please check your email and try again." },
+        { error: "Incorrect or expired verification code. Please try again or request a new code." },
         { status: 400 }
       );
     }
 
-    // OTP is valid in MongoDB! Delete record so it cannot be reused
     await AuthEmailOtp.deleteOne({ _id: record._id });
     if (purpose === "register") {
       await setCached(`auth:email-verified:${normalizedEmail}`, true, 900);

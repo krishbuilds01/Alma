@@ -13,6 +13,7 @@ import {
 import { isMentorRole, isStudentRole } from "@/lib/token-verify";
 import { broadcastMessage } from "@/lib/pusher-server";
 import { uploadChatAttachmentToCloudinary } from "@/lib/cloudinary";
+import { isChatAttachmentUrl } from "@/lib/chat-attachments";
 import {
   CHAT_MESSAGE_EDIT_WINDOW_MINUTES,
   isMessageWithinEditWindow,
@@ -69,10 +70,6 @@ async function getAuthenticatedUser(): Promise<string | null> {
   return session.userId;
 }
 
-/**
- * Uploads a file attachment to Cloudinary for a verified mentorship conversation.
- * Max file size: 10MB.
- */
 export async function uploadChatAttachmentAction(
   mentorshipId: string,
   formData: FormData
@@ -95,7 +92,6 @@ export async function uploadChatAttachmentAction(
       return { success: false, error: "Invalid mentorship ID." };
     }
 
-    // Verify caller is active student or mentor
     const mentorship = await Mentorship.findById(mentorshipId).lean();
     if (!mentorship || mentorship.status !== "active" || mentorship.isDeleted) {
       return { success: false, error: "Active mentorship relationship required." };
@@ -112,7 +108,6 @@ export async function uploadChatAttachmentAction(
       return { success: false, error: "No file provided." };
     }
 
-    // Size limit: 10MB
     const MAX_SIZE = 10 * 1024 * 1024;
     if (file.size > MAX_SIZE) {
       return { success: false, error: "File exceeds 10MB size limit." };
@@ -141,10 +136,6 @@ export async function uploadChatAttachmentAction(
   }
 }
 
-/**
- * Sends a real-time message inside a verified bilateral mentorship.
- * Enforces database persistence + real-time Pusher broadcasting.
- */
 export async function sendMessageAction(
   mentorshipId: string,
   content: string,
@@ -162,7 +153,20 @@ export async function sendMessageAction(
     }
 
     const trimmedContent = content?.trim() || "";
-    const hasFile = Boolean(options?.fileAttachment?.fileUrl);
+    const attachment = options?.fileAttachment;
+    if (attachment) {
+      const size = attachment.fileSize;
+      if (
+        !isChatAttachmentUrl(attachment.fileUrl || "") ||
+        !attachment.fileName?.trim() ||
+        attachment.fileName.length > 255 ||
+        (attachment.fileType || "").length > 128 ||
+        (size !== undefined && (!Number.isFinite(size) || size < 0 || size > 10 * 1024 * 1024))
+      ) {
+        return { success: false, error: "Invalid attachment. Upload the file through chat first." };
+      }
+    }
+    const hasFile = Boolean(attachment?.fileUrl);
 
     if (!trimmedContent && !hasFile) {
       return { success: false, error: "Message must contain text or an attachment." };
@@ -172,7 +176,6 @@ export async function sendMessageAction(
       return { success: false, error: "Invalid mentorship ID." };
     }
 
-    // Verify caller is active student or mentor
     const mentorship = await Mentorship.findById(mentorshipId).lean();
     if (!mentorship || mentorship.status !== "active" || mentorship.isDeleted) {
       return { success: false, error: "Active mentorship relationship required." };
@@ -187,7 +190,6 @@ export async function sendMessageAction(
 
     const senderRole: "student" | "mentor" = isMentor ? "mentor" : "student";
 
-    // 1. Persist to MongoDB
     const createPayload: Partial<IMessage> = {
       mentorshipId: new mongoose.Types.ObjectId(mentorshipId),
       senderId: new mongoose.Types.ObjectId(userId),
@@ -214,7 +216,6 @@ export async function sendMessageAction(
       createdAt: newMessageDoc.createdAt.toISOString(),
     };
 
-    // 2. Broadcast via Pusher WebSocket to the bilateral private channel
     await broadcastMessage(mentorshipId, "new-message", serializedMessage);
 
     return {
@@ -230,15 +231,15 @@ export async function sendMessageAction(
   }
 }
 
-/**
- * Fetches message history using the compound index { mentorshipId: 1, createdAt: -1 }.
- */
 export async function fetchMessagesAction(
   mentorshipId: string,
-  limit = 50
+  limit = 50,
+  before?: string
 ): Promise<{
   success: boolean;
   messages?: ChatMessageItem[];
+  hasMore?: boolean;
+  nextCursor?: string;
   error?: string;
 }> {
   try {
@@ -263,14 +264,35 @@ export async function fetchMessagesAction(
       return { success: false, error: "Forbidden." };
     }
 
-    // High performance index-backed query (bounded limit)
     const safeLimit = Math.max(1, Math.min(200, Math.floor(Number(limit) || 100)));
-    const rawMessages = await Message.find({ mentorshipId: new mongoose.Types.ObjectId(mentorshipId) })
-      .sort({ createdAt: -1 })
-      .limit(safeLimit)
+    const mentorshipObjectId = new mongoose.Types.ObjectId(mentorshipId);
+    const filter: {
+      mentorshipId: mongoose.Types.ObjectId;
+      $or?: Array<Record<string, unknown>>;
+    } = { mentorshipId: mentorshipObjectId };
+    if (before) {
+      if (!mongoose.Types.ObjectId.isValid(before)) {
+        return { success: false, error: "Invalid message cursor." };
+      }
+      const cursor = await Message.findOne({
+        _id: before,
+        mentorshipId: mentorshipObjectId,
+      })
+        .select("createdAt")
+        .lean();
+      if (!cursor) return { success: false, error: "Invalid message cursor." };
+      filter.$or = [
+        { createdAt: { $lt: cursor.createdAt } },
+        { createdAt: cursor.createdAt, _id: { $lt: cursor._id } },
+      ];
+    }
+    const fetched = await Message.find(filter)
+      .sort({ createdAt: -1, _id: -1 })
+      .limit(safeLimit + 1)
       .lean();
+    const hasMore = fetched.length > safeLimit;
+    const rawMessages = fetched.slice(0, safeLimit);
 
-    // Reverse to chronological order for client UI display
     const chronological: ChatMessageItem[] = rawMessages.reverse().map((m) => ({
       id: String(m._id),
       mentorshipId: String(m.mentorshipId),
@@ -291,6 +313,8 @@ export async function fetchMessagesAction(
     return {
       success: true,
       messages: chronological,
+      hasMore,
+      nextCursor: hasMore && chronological.length ? chronological[0].id : undefined,
     };
   } catch (error) {
     console.error("fetchMessagesAction error:", error);
@@ -298,12 +322,6 @@ export async function fetchMessagesAction(
   }
 }
 
-/**
- * Edit Message Action:
- * - Text messages only (media attachments cannot be edited).
- * - Only author can edit within a 15-minute window from send time.
- * - Broadcasts real-time "message-edited" Pusher event.
- */
 export async function editMessageAction(
   messageId: string,
   newContent: string
@@ -324,17 +342,14 @@ export async function editMessageAction(
       return { success: false, error: "Message not found." };
     }
 
-    // Only the original author can edit
     if (String(message.senderId) !== userId) {
       return { success: false, error: "Forbidden: You can only edit your own messages." };
     }
 
-    // Deleted messages cannot be edited
     if (message.isDeleted) {
       return { success: false, error: "Cannot edit a deleted message." };
     }
 
-    // Files/photos cannot be edited (WebSite rule)
     if (message.fileUrl) {
       return {
         success: false,
@@ -342,7 +357,6 @@ export async function editMessageAction(
       };
     }
 
-    // Configurable Edit Window Ceiling
     if (!isMessageWithinEditWindow(message.createdAt)) {
       return {
         success: false,
@@ -375,7 +389,6 @@ export async function editMessageAction(
       isDeleted: false,
     };
 
-    // Broadcast in-place update via Pusher
     await broadcastMessage(String(message.mentorshipId), "message-edited", {
       messageId: String(message._id),
       mentorshipId: String(message.mentorshipId),
@@ -391,12 +404,6 @@ export async function editMessageAction(
   }
 }
 
-/**
- * Delete Message Action ("Delete for Everyone"):
- * - Author wipes content and marks message as deleted.
- * - Preserves sequence and timestamp with "You deleted this message" tombstone.
- * - Broadcasts real-time "message-deleted" Pusher event.
- */
 export async function deleteMessageAction(
   messageId: string
 ): Promise<{ success: boolean; error?: string }> {
@@ -416,7 +423,6 @@ export async function deleteMessageAction(
       return { success: false, error: "Message not found." };
     }
 
-    // Only the original author can delete
     if (String(message.senderId) !== userId) {
       return { success: false, error: "Forbidden: You can only delete your own messages." };
     }
@@ -425,7 +431,6 @@ export async function deleteMessageAction(
       return { success: false, error: "Message is already deleted." };
     }
 
-    // Wipe sensitive payload data
     message.isDeleted = true;
     message.deletedAt = new Date();
     message.content = "";
@@ -435,7 +440,6 @@ export async function deleteMessageAction(
     message.fileSize = null;
     await message.save();
 
-    // Broadcast in-place tombstone update via Pusher
     await broadcastMessage(String(message.mentorshipId), "message-deleted", {
       messageId: String(message._id),
       mentorshipId: String(message.mentorshipId),
@@ -450,10 +454,6 @@ export async function deleteMessageAction(
   }
 }
 
-/**
- * Uploads a file attachment for a session note or shared workspace note to Cloudinary.
- * Supported files: PDF, DOC, PPT, XLS, images, code/text files, ZIP (up to 10MB).
- */
 export async function uploadSessionAttachmentAction(
   formData: FormData
 ): Promise<{
@@ -508,12 +508,6 @@ export async function uploadSessionAttachmentAction(
   }
 }
 
-/**
- * Step 3: Shared Notes Feed with strict Mentorship.startDate filter and recipient scoping.
- * Strictly excludes any notes created prior to the student's mentorship pairing date.
- * If a note was created for a specific mentee (1-on-1), only that mentee can view it.
- * If a note was created for all mentees (cohort), all mentees of this mentor can view it.
- */
 export async function fetchSharedNotesAction(
   mentorId: string,
   mentorshipStartDate: string
@@ -538,7 +532,6 @@ export async function fetchSharedNotesAction(
       return { success: false, error: "Invalid mentorship start date." };
     }
 
-    // Verify caller is the mentor OR has a legitimate mentorship with this mentor, and anchor to DB startDate
     let effectiveStartDate = startDate;
     if (userId !== mentorId) {
       const mentorship = await Mentorship.findOne({
@@ -557,17 +550,17 @@ export async function fetchSharedNotesAction(
       }
     }
 
-    // Validation Check: Strictly filter out any notes created before Mentorship.startDate
-    // and isolate 1-on-1 notes vs cohort notes
     const rawNotes = await SharedNote.find({
       mentorId: new mongoose.Types.ObjectId(mentorId),
       createdAt: { $gte: effectiveStartDate },
-      $or: [
-        { menteeId: new mongoose.Types.ObjectId(userId) },
-        { isAllMentees: true },
-        { menteeId: null, isAllMentees: { $ne: false } },
-        { menteeId: { $exists: false } },
-      ],
+      ...(userId === mentorId
+        ? {}
+        : {
+            $or: [
+              { menteeId: new mongoose.Types.ObjectId(userId) },
+              { isAllMentees: true },
+            ],
+          }),
     })
       .sort({ createdAt: -1 })
       .lean();
@@ -597,9 +590,6 @@ export async function fetchSharedNotesAction(
   }
 }
 
-/**
- * Creates a shared guidance note authored by the mentor.
- */
 export async function createSharedNoteAction(
   title: string,
   content: string,
@@ -628,7 +618,22 @@ export async function createSharedNoteAction(
     }
     const userId = session.userId;
 
-    if (options?.menteeId && mongoose.Types.ObjectId.isValid(options.menteeId)) {
+    if (options?.fileUrl && !isChatAttachmentUrl(options.fileUrl)) {
+      return { success: false, error: "Invalid attachment. Upload the file first." };
+    }
+    if (options?.menteeId && options?.isAllMentees) {
+      return { success: false, error: "Pick one mentee or all mentees, not both." };
+    }
+    if (!options?.menteeId && !options?.isAllMentees) {
+      return { success: false, error: "Pick who this note is for." };
+    }
+    if (options?.menteeId && !mongoose.Types.ObjectId.isValid(options.menteeId)) {
+      return { success: false, error: "Invalid mentee identifier." };
+    }
+    if (options?.sessionId && !mongoose.Types.ObjectId.isValid(options.sessionId)) {
+      return { success: false, error: "Invalid session identifier." };
+    }
+    if (options?.menteeId) {
       const activeMentorship = await Mentorship.findOne({
         mentorId: new mongoose.Types.ObjectId(userId),
         studentId: new mongoose.Types.ObjectId(options.menteeId),
@@ -648,15 +653,9 @@ export async function createSharedNoteAction(
 
     const newNote = await SharedNote.create({
       mentorId: new mongoose.Types.ObjectId(userId),
-      menteeId:
-        options?.menteeId && mongoose.Types.ObjectId.isValid(options.menteeId)
-          ? new mongoose.Types.ObjectId(options.menteeId)
-          : null,
+      menteeId: options?.menteeId ? new mongoose.Types.ObjectId(options.menteeId) : null,
       isAllMentees: Boolean(options?.isAllMentees),
-      sessionId:
-        options?.sessionId && mongoose.Types.ObjectId.isValid(options.sessionId)
-          ? new mongoose.Types.ObjectId(options.sessionId)
-          : null,
+      sessionId: options?.sessionId ? new mongoose.Types.ObjectId(options.sessionId) : null,
       title: noteTitle,
       content: noteContent,
       fileUrl: options?.fileUrl || null,
@@ -730,10 +729,6 @@ export type ChatDrawerDataResponse =
       error: string;
     };
 
-/**
- * Loads live conversations & officer announcements for the right-side half-screen Chat Drawer.
- * Enforces Invariant 2: student payloads strictly omit alumni email/phone/address.
- */
 export async function loadChatDrawerDataAction(options?: {
   mentorId?: string;
   mentorshipId?: string;
@@ -779,7 +774,7 @@ export async function loadChatDrawerDataAction(options?: {
           const studentUserId = studentUser._id ? String(studentUser._id) : "";
 
           let avatarUrl: string | undefined;
-          let major = "Undergraduate Student";
+          let major = "";
 
           if (studentUserId) {
             const sp = profileMap.get(studentUserId);
@@ -868,10 +863,12 @@ export async function loadChatDrawerDataAction(options?: {
 
           let initialMessages: ChatMessageItem[] = [];
           if (isInitialTarget) {
-            const rawMsgs = await Message.find({ mentorshipId: m._id })
-              .sort({ createdAt: 1 })
-              .limit(100)
-              .lean();
+            const rawMsgs = (
+              await Message.find({ mentorshipId: m._id })
+                .sort({ createdAt: -1, _id: -1 })
+                .limit(100)
+                .lean()
+            ).reverse();
 
             initialMessages = rawMsgs.map((msg) => ({
               id: String(msg._id),
@@ -898,14 +895,8 @@ export async function loadChatDrawerDataAction(options?: {
             mentor: {
               id: mentorIdStr,
               name: (mentorUser.name as string) || "Alumni Mentor",
-              company:
-                standalone?.company ||
-                (embedded.company as string) ||
-                "Partner Organization",
-              role:
-                standalone?.jobTitle ||
-                (embedded.jobTitle as string) ||
-                "Alumni Mentor",
+              company: standalone?.company || (embedded.company as string) || "",
+              role: standalone?.jobTitle || (embedded.jobTitle as string) || "",
               avatarUrl:
                 standalone?.avatarUrl ||
                 (embedded.avatarUrl as string | undefined),

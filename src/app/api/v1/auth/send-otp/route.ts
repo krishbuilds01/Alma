@@ -4,7 +4,7 @@ import { z } from "zod";
 import { connectDB, isDatabaseUnavailableError } from "@/lib/db";
 import { AuthEmailOtp, User } from "@/lib/models";
 import { checkOriginIfPresent, checkRateLimit, rateLimit } from "@/lib/auth-security";
-import { storeRedisOtp } from "@/lib/redis";
+import { deleteRedisOtp, storeRedisOtp } from "@/lib/redis";
 import { DEFAULT_INSTITUTION_NAME, REDIS_OTP_TTL_SECONDS } from "@/lib/config";
 import { buildAlmaEmailHtml, buildEmailUrl, escapeHtml, sendAlmaEmail } from "@/lib/email";
 import { getSafeRequestId, logApiException } from "@/lib/api-error-logging";
@@ -42,8 +42,11 @@ export async function POST(request: Request) {
 
     const { email, purpose } = parsed.data;
     const normalizedEmail = email.toLowerCase().trim();
+    const genericMessage = "If an account can use this email, a verification code has been sent.";
+    if (process.env.NODE_ENV === "production" && !process.env.RESEND_API_KEY) {
+      return NextResponse.json({ error: "Email delivery is unavailable. Please try again later." }, { status: 503 });
+    }
 
-    // Rate limit OTP requests per email
     const allowed = await checkRateLimit(`otp:${normalizedEmail}`);
     if (!allowed) {
       return NextResponse.json(
@@ -54,20 +57,16 @@ export async function POST(request: Request) {
 
     await connectDB();
 
-    // For login or reset-password, avoid sending emails to unregistered addresses without leaking account existence
-    if (purpose === "login" || purpose === "reset-password") {
-      const existingUser = await User.findOne({ email: normalizedEmail }).select("_id").lean();
-      if (!existingUser) {
-        return NextResponse.json({
-          message: "If an account exists for this email, a verification code has been sent.",
-        });
-      }
+    const existingUser = await User.findOne({ email: normalizedEmail }).select("_id isSuspended").lean();
+    if (
+      (purpose === "register" && existingUser) ||
+      (purpose !== "register" && (!existingUser || existingUser.isSuspended))
+    ) {
+      return NextResponse.json({ message: genericMessage });
     }
 
-    // Generate cryptographically secure 6-digit OTP code
     const otp = randomInt(100000, 1000000).toString();
 
-    // 1. Store in Upstash Redis with configured TTL
     const storedInRedis = await storeRedisOtp(
       normalizedEmail,
       otp,
@@ -75,7 +74,6 @@ export async function POST(request: Request) {
       REDIS_OTP_TTL_SECONDS
     );
 
-    // 2. Fall back to MongoDB AuthEmailOtp if Redis unavailable
     if (!storedInRedis) {
       const expiresAt = new Date(Date.now() + REDIS_OTP_TTL_SECONDS * 1000);
       await AuthEmailOtp.deleteMany({ email: normalizedEmail, purpose });
@@ -88,7 +86,6 @@ export async function POST(request: Request) {
       });
     }
 
-    // Determine email messaging based on purpose
     const expiryMinutes = Math.round(REDIS_OTP_TTL_SECONDS / 60);
     let subject = "Your Alma verification code";
     let heading = "Verify your email address";
@@ -133,7 +130,6 @@ export async function POST(request: Request) {
       `,
     });
 
-    // Send email using Resend
     const sendResult = await sendAlmaEmail({
       to: normalizedEmail,
       subject,
@@ -141,9 +137,9 @@ export async function POST(request: Request) {
       html: bodyHtml,
     });
 
-    if (sendResult.skipped) {
-      console.warn("RESEND_API_KEY is not defined. Email dispatch skipped.");
-    } else if (sendResult.error) {
+    if (sendResult.error || (sendResult.skipped && process.env.NODE_ENV === "production")) {
+      await deleteRedisOtp(normalizedEmail, purpose);
+      await AuthEmailOtp.deleteMany({ email: normalizedEmail, purpose });
       await logApiException(
         new Error("Email provider rejected verification delivery."),
         { route: "/api/v1/auth/send-otp", method: "POST", requestId }
@@ -158,9 +154,7 @@ export async function POST(request: Request) {
       console.log(`[ALMA AUTH] ${purpose.toUpperCase()} OTP dispatched in dev mode for ${normalizedEmail}: ${otp}`);
     }
 
-    return NextResponse.json({
-      message: "Verification code sent to your email",
-    });
+    return NextResponse.json({ message: genericMessage });
   } catch (error) {
     await logApiException(error, { route: "/api/v1/auth/send-otp", method: "POST", requestId, statusCode: isDatabaseUnavailableError(error) ? 503 : 500 });
     if (isDatabaseUnavailableError(error)) {

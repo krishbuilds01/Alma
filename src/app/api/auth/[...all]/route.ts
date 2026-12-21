@@ -17,7 +17,19 @@ function getBetterAuthActor(value: unknown): { userId: string; role?: string; in
 }
 
 export const runtime = "nodejs";
+
+const ALLOWED_GET = new Set(["/api/auth/get-session", "/api/auth/ok"]);
+const ALLOWED_POST = new Set([
+  "/api/auth/sign-in/email",
+  "/api/auth/sign-out",
+  "/api/auth/two-factor/verify-totp",
+  "/api/auth/email-otp/verify-email",
+]);
+
 export async function GET(request: Request) {
+  if (!ALLOWED_GET.has(new URL(request.url).pathname)) {
+    return Response.json({ error: "Not found" }, { status: 404 });
+  }
   try {
     return await toNextJsHandler(getAuth()).GET(request);
   } catch (err) {
@@ -32,11 +44,8 @@ export async function POST(request: Request) {
   const pathname = new URL(request.url).pathname;
   const requestId = getSafeRequestId(request.headers);
   try {
-    if (pathname.startsWith("/api/auth/sign-up")) {
-      return Response.json(
-        { error: "Direct sign-up via this route is disabled. Use /api/v1/auth/register." },
-        { status: 404 }
-      );
+    if (!ALLOWED_POST.has(pathname)) {
+      return Response.json({ error: "Not found" }, { status: 404 });
     }
     const response = await toNextJsHandler(getAuth()).POST(request);
     if (pathname.includes("/sign-in/") && response.ok) {

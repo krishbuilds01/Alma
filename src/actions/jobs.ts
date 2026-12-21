@@ -20,6 +20,7 @@ import {
 } from "@/lib/models/JobPost";
 import { User, AlumniProfile, StudentProfile } from "@/lib/models/User";
 import { buildAlmaEmailHtml, escapeHtml, sendAlmaEmail } from "@/lib/email";
+import { acquireMentorLock, releaseMentorLock } from "@/lib/redis";
 
 const LEGACY_JOB_LIFETIME_MS = 30 * 24 * 60 * 60 * 1000;
 let jobExpiryIndexPromise: Promise<string> | undefined;
@@ -274,37 +275,79 @@ export async function updateJobPost(jobId: string, rawInput: CreateJobInput) {
   await connectDB();
   await backfillLegacyJobExpiry();
 
-  const updated = await JobPost.findOneAndUpdate(
-    {
+  const lockToken = await acquireMentorLock(`job:${jobId}`, session.userId);
+  if (!lockToken) return { error: "This job is being updated. Please try again." };
+  try {
+    const existing = await JobPost.findOne({
       _id: new mongoose.Types.ObjectId(jobId),
       postedById: new mongoose.Types.ObjectId(session.userId),
       institutionId,
-    },
-    {
-      $set: {
-        title: data.title,
-        company: data.company,
-        domain: data.domain,
-        jobType: data.jobType,
-        workMode: data.workMode,
-        location: data.location,
-        experienceLevel: data.experienceLevel,
-        techStack: normalizeTechStack(data.techStack),
-        salaryRange: data.salaryRange || undefined,
-        description: data.description,
-        requirements: data.requirements || undefined,
-        applyUrl: data.applyUrl || undefined,
-        offersReferral: data.offersReferral,
-        referralNote: data.offersReferral && data.referralNote ? data.referralNote : undefined,
-        referralLimit: data.offersReferral && data.referralLimit ? data.referralLimit : undefined,
-        expiresAt: new Date(data.expiresAt),
+    }).lean();
+    if (!existing) {
+      return { error: "Job post not found or you do not have permission to edit it." };
+    }
+    const requestCount = await JobReferralRequest.countDocuments({ jobPostId: existing._id });
+    if (requestCount > 0) {
+      const identityChanged =
+        existing.title !== data.title ||
+        existing.company !== data.company ||
+        existing.domain !== data.domain ||
+        existing.jobType !== data.jobType ||
+        existing.workMode !== data.workMode ||
+        existing.location !== data.location ||
+        existing.experienceLevel !== data.experienceLevel ||
+        (existing.applyUrl || "") !== (data.applyUrl || "") ||
+        Boolean(existing.offersReferral) !== data.offersReferral;
+      if (identityChanged) {
+        return {
+          error:
+            "Title, company, role details and referral offer are locked once students have requested referrals.",
+        };
+      }
+      if (data.offersReferral && data.referralLimit) {
+        const used = await JobReferralRequest.countDocuments({
+          jobPostId: existing._id,
+          status: { $in: ["pending", "referred"] },
+        });
+        if (data.referralLimit < used) {
+          return { error: "Referral limit cannot be below requests already received." };
+        }
+      }
+    }
+    const updated = await JobPost.findOneAndUpdate(
+      {
+        _id: new mongoose.Types.ObjectId(jobId),
+        postedById: new mongoose.Types.ObjectId(session.userId),
+        institutionId,
       },
-    },
-    { new: true }
-  );
+      {
+        $set: {
+          title: data.title,
+          company: data.company,
+          domain: data.domain,
+          jobType: data.jobType,
+          workMode: data.workMode,
+          location: data.location,
+          experienceLevel: data.experienceLevel,
+          techStack: normalizeTechStack(data.techStack),
+          salaryRange: data.salaryRange || undefined,
+          description: data.description,
+          requirements: data.requirements || undefined,
+          applyUrl: data.applyUrl || undefined,
+          offersReferral: data.offersReferral,
+          referralNote: data.offersReferral && data.referralNote ? data.referralNote : undefined,
+          referralLimit: data.offersReferral && data.referralLimit ? data.referralLimit : undefined,
+          expiresAt: new Date(data.expiresAt),
+        },
+      },
+      { new: true }
+    );
 
-  if (!updated) {
-    return { error: "Job post not found or you do not have permission to edit it." };
+    if (!updated) {
+      return { error: "Job post not found or you do not have permission to edit it." };
+    }
+  } finally {
+    await releaseMentorLock(`job:${jobId}`, lockToken).catch(() => {});
   }
 
   revalidatePath("/mentor/jobs");
@@ -320,6 +363,9 @@ export async function toggleJobPostStatus(jobId: string, status: "active" | "clo
   if (!mongoose.isValidObjectId(jobId)) {
     return { error: "Invalid job post ID." };
   }
+  if (status !== "active" && status !== "closed") {
+    return { error: "Invalid job status." };
+  }
 
   await connectDB();
 
@@ -328,6 +374,7 @@ export async function toggleJobPostStatus(jobId: string, status: "active" | "clo
       _id: new mongoose.Types.ObjectId(jobId),
       postedById: new mongoose.Types.ObjectId(session.userId),
       institutionId: session.institutionId || "INST-001",
+      ...(status === "active" ? { expiresAt: { $gt: new Date() } } : {}),
     },
     { $set: { status } },
     { new: true }
@@ -395,50 +442,56 @@ export async function requestJobReferral(rawInput: {
   await connectDB();
   await backfillLegacyJobExpiry();
 
-  const job = await JobPost.findOne({
-    _id: new mongoose.Types.ObjectId(jobPostId),
-    institutionId,
-    status: "active",
-    expiresAt: { $gt: new Date() },
-  }).lean();
-
-  if (!job) {
-    return { error: "This job post is no longer active." };
-  }
-  if (!job.offersReferral) {
-    return { error: "The alumni poster is not offering referrals for this position." };
-  }
-
-  if (job.referralLimit && job.referralLimit > 0) {
-    const usedSlots = await JobReferralRequest.countDocuments({
-      jobPostId: job._id,
+  const lockToken = await acquireMentorLock(`job:${jobPostId}`, session.userId);
+  if (!lockToken) return { error: "Referral requests are busy. Please try again." };
+  try {
+    const job = await JobPost.findOne({
+      _id: new mongoose.Types.ObjectId(jobPostId),
       institutionId,
-      status: { $in: ["pending", "referred"] },
-    });
-    if (usedSlots >= job.referralLimit) {
-      return { error: "All referral slots for this role have been filled." };
+      status: "active",
+      expiresAt: { $gt: new Date() },
+    }).lean();
+    if (!job) return { error: "This job post is no longer active." };
+    if (!job.offersReferral) {
+      return { error: "The alumni poster is not offering referrals for this position." };
     }
+    const existing = await JobReferralRequest.findOne({
+      jobPostId: job._id,
+      studentId: new mongoose.Types.ObjectId(session.userId),
+    }).lean();
+    if (existing) {
+      return { error: "You have already submitted a referral request for this job." };
+    }
+    if (job.referralLimit && job.referralLimit > 0) {
+      const usedSlots = await JobReferralRequest.countDocuments({
+        jobPostId: job._id,
+        institutionId,
+        status: { $in: ["pending", "referred"] },
+      });
+      if (usedSlots >= job.referralLimit) {
+        return { error: "All referral slots for this role have been filled." };
+      }
+    }
+    try {
+      await JobReferralRequest.create({
+        institutionId,
+        jobPostId: job._id,
+        mentorId: job.postedById,
+        studentId: new mongoose.Types.ObjectId(session.userId),
+        note,
+        resumeUrl: resumeUrl || undefined,
+        portfolioUrl: portfolioUrl || undefined,
+        status: "pending",
+      });
+    } catch (err: unknown) {
+      if (typeof err === "object" && err !== null && (err as { code?: number }).code === 11000) {
+        return { error: "You have already submitted a referral request for this job." };
+      }
+      throw err;
+    }
+  } finally {
+    await releaseMentorLock(`job:${jobPostId}`, lockToken).catch(() => {});
   }
-
-  const existing = await JobReferralRequest.findOne({
-    jobPostId: job._id,
-    studentId: new mongoose.Types.ObjectId(session.userId),
-  }).lean();
-
-  if (existing) {
-    return { error: "You have already submitted a referral request for this job." };
-  }
-
-  await JobReferralRequest.create({
-    institutionId,
-    jobPostId: job._id,
-    mentorId: job.postedById,
-    studentId: new mongoose.Types.ObjectId(session.userId),
-    note,
-    resumeUrl: resumeUrl || undefined,
-    portfolioUrl: portfolioUrl || undefined,
-    status: "pending",
-  });
 
   revalidatePath("/student/jobs");
   revalidatePath("/mentor/jobs");
@@ -488,7 +541,6 @@ export async function respondToReferralRequest(rawInput: {
     return { error: "Referral request not found." };
   }
 
-  // Email failures are non-fatal: the in-app status update remains authoritative.
   try {
     const [student, mentor, job] = await Promise.all([
       User.findById(updated.studentId).select("name email").lean(),
@@ -593,7 +645,6 @@ export async function getStudentJobFeedData(
         ])
       : [[], []];
 
-  // Never include email, phone, or physical address in student-facing poster payloads
   const userMap = new Map(posterUsers.map((u) => [String(u._id), u]));
   const profileMap = new Map(posterProfiles.map((p) => [String(p.userId), p]));
   const myRequestMap = new Map(myRequests.map((r) => [String(r.jobPostId), r]));
@@ -637,7 +688,7 @@ export async function getStudentJobFeedData(
       myReferralNote: myReq?.mentorResponseNote,
       postedBy: {
         id: posterId,
-        name: u?.name || "Alma Alumnus",
+        name: u?.name || "",
         designation:
           p?.jobTitle ||
           embedded?.jobTitle ||
