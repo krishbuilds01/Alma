@@ -21,7 +21,7 @@ import {
   getAttachmentViewUrl,
   getAttachmentDownloadUrl,
 } from "@/lib/chat-attachments";
-import { isSessionUpcoming } from "@/lib/utils/session-time";
+import { isSessionUpcoming, parseSessionInterval } from "@/lib/utils/session-time";
 import { ModalPortal } from "@/components/shared/modal-portal";
 
 export interface MentorMenteeOption {
@@ -365,6 +365,9 @@ export function MentorSessionsView({
             const isCancelled = session.status === "cancelled";
             const sessionIsUpcoming = isSessionUpcoming(session);
             const needsWrapUp = !sessionIsUpcoming && session.status === "scheduled";
+            const hasStarted =
+              parseSessionInterval(session.date, session.time, session.durationMinutes)
+                .start.getTime() <= Date.now();
 
             const dayName = sessionDate.toLocaleDateString("en-US", { weekday: "short" });
             const dayNumber = sessionDate.toLocaleDateString("en-US", { day: "numeric" });
@@ -516,13 +519,28 @@ export function MentorSessionsView({
                         Join video room
                       </a>
 
+                      {hasStarted && (
+                        <button
+                          type="button"
+                          disabled={updatingSessionId === session.id}
+                          onClick={() => handleUpdateStatus(session.id, "completed")}
+                          className="min-h-[44px] px-4 py-2 rounded-full border border-[#E6DDD0] bg-white hover:bg-[#FAF6F0] disabled:opacity-50 text-xs font-medium text-deep transition-colors cursor-pointer"
+                        >
+                          {updatingSessionId === session.id ? "Saving..." : "Mark completed"}
+                        </button>
+                      )}
+
                       <button
                         type="button"
                         disabled={updatingSessionId === session.id}
-                        onClick={() => handleUpdateStatus(session.id, "completed")}
-                        className="min-h-[44px] px-4 py-2 rounded-full border border-[#E6DDD0] bg-white hover:bg-[#FAF6F0] disabled:opacity-50 text-xs font-medium text-deep transition-colors cursor-pointer"
+                        onClick={() => {
+                          if (window.confirm(`Cancel "${session.title}"?`)) {
+                            handleUpdateStatus(session.id, "cancelled");
+                          }
+                        }}
+                        className="min-h-[44px] px-4 py-2 rounded-full border border-rose-200 bg-white hover:bg-rose-50 disabled:opacity-50 text-xs font-medium text-rose-700 transition-colors cursor-pointer"
                       >
-                        {updatingSessionId === session.id ? "Saving..." : "Mark completed"}
+                        {updatingSessionId === session.id ? "Saving..." : "Cancel session"}
                       </button>
                     </>
                   )}

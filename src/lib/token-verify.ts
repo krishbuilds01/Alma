@@ -23,7 +23,7 @@ function getConfiguredTrustedHosts(): Set<string> {
       hosts.add(trimmed.toLowerCase());
     }
   }
-  for (const envUrl of [process.env.BETTER_AUTH_URL, process.env.PRODUCTION_APP_URL]) {
+  for (const envUrl of [process.env.APP_URL || process.env.BETTER_AUTH_URL, process.env.PRODUCTION_APP_URL]) {
     if (!envUrl) continue;
     try {
       hosts.add(new URL(envUrl).host.toLowerCase());
@@ -119,7 +119,7 @@ export function getEffectiveRequestOrigin(request: Request): string {
 
 export function isSecureRequest(request?: Request): boolean {
   if (!request) {
-    return process.env.BETTER_AUTH_URL?.startsWith("https://") ?? true;
+    return (process.env.APP_URL || process.env.BETTER_AUTH_URL)?.startsWith("https://") ?? true;
   }
 
   let parsedUrl: URL | null = null;
@@ -130,19 +130,19 @@ export function isSecureRequest(request?: Request): boolean {
     // Ignore malformed request.url
   }
 
-  const betterAuthUrl = process.env.BETTER_AUTH_URL;
+  const appUrl = process.env.APP_URL || process.env.BETTER_AUTH_URL;
   const incomingHost =
     request.headers.get("x-forwarded-host")?.split(",")[0]?.trim() ||
     request.headers.get("host")?.split(",")[0]?.trim();
 
-  if (betterAuthUrl?.startsWith("https://")) {
+  if (appUrl?.startsWith("https://")) {
     try {
-      const configuredHost = new URL(betterAuthUrl).host;
+      const configuredHost = new URL(appUrl).host;
       if (incomingHost && incomingHost.toLowerCase() === configuredHost.toLowerCase()) {
         return true;
       }
     } catch {
-      // Ignore malformed BETTER_AUTH_URL
+      // Ignore malformed APP_URL
     }
   }
 
@@ -167,10 +167,10 @@ export function shouldUseSecureCookies(request?: Request): boolean {
 }
 
 function getSecretKey(): Uint8Array {
-  const secret = process.env.BETTER_AUTH_SECRET;
+  const secret = process.env.AUTH_SECRET || process.env.BETTER_AUTH_SECRET;
   if (!secret) {
     if (process.env.NODE_ENV === "production") {
-      throw new Error("BETTER_AUTH_SECRET must be configured in production.");
+      throw new Error("AUTH_SECRET must be configured in production.");
     }
     return new TextEncoder().encode(DEFAULT_SECRET);
   }
@@ -229,7 +229,7 @@ export async function verifyAccessToken(token: string | undefined | null): Promi
   }
 
   const key = getSecretKey();
-  const configuredIssuer = process.env.BETTER_AUTH_URL || "alma-network";
+  const configuredIssuer = process.env.APP_URL || process.env.BETTER_AUTH_URL || "alma-network";
 
   try {
     // Attempt standard verification with configured issuer and audience

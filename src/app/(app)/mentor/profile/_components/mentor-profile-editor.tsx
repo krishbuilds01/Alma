@@ -127,10 +127,11 @@ export function MentorProfileEditor({
   // Editing capacity max limit
   const currentActiveMentees = data.activeMentees ?? 0;
   const minAllowedMentees = Math.max(1, currentActiveMentees);
-  const maxAllowedLimit = maxAllowedMentees ?? 50;
+  const maxAllowedLimit = maxAllowedMentees ?? 5;
+  const displayedMaxMentees = Math.min(data.maxMentees ?? 5, maxAllowedLimit);
   const [editingCapacity, setEditingCapacity] = useState(false);
   const [maxMenteesInput, setMaxMenteesInput] = useState<string>(
-    String(data.maxMentees ?? 5)
+    String(displayedMaxMentees)
   );
 
   // Modal states
@@ -758,7 +759,7 @@ export function MentorProfileEditor({
                   <p className="text-2xl font-serif font-semibold text-deep tabular-nums">
                     {data.activeMentees ?? 0}{" "}
                     <span className="text-sm font-sans font-normal text-muted">
-                      / {data.maxMentees ?? 5} max
+                      / {displayedMaxMentees} max
                     </span>
                   </p>
                   <p className="text-[11px] text-muted mt-0.5">
@@ -766,15 +767,15 @@ export function MentorProfileEditor({
                       ? data.intakeStoppedByOfficer
                         ? "Status: Stopped by Officer (locked)"
                         : "Status: Stopped (hidden from search)"
-                      : (data.activeMentees ?? 0) >= (data.maxMentees ?? 5)
+                      : (data.activeMentees ?? 0) >= displayedMaxMentees
                       ? "At full capacity (no new requests allowed)"
-                      : `${(data.maxMentees ?? 5) - (data.activeMentees ?? 0)} mentee seat${((data.maxMentees ?? 5) - (data.activeMentees ?? 0)) > 1 ? "s" : ""} available`}
+                      : `${displayedMaxMentees - (data.activeMentees ?? 0)} mentee seat${displayedMaxMentees - (data.activeMentees ?? 0) > 1 ? "s" : ""} available`}
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={() => {
-                    setMaxMenteesInput(String(data.maxMentees ?? 5));
+                    setMaxMenteesInput(String(displayedMaxMentees));
                     setEditingCapacity(true);
                   }}
                   className="inline-flex items-center gap-1.5 px-3 py-1 text-xs font-medium text-deep bg-[#FAF6F0] hover:bg-white rounded-full border border-[#E6DDD0] transition-colors cursor-pointer"

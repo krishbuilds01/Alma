@@ -19,6 +19,7 @@ import {
 import { collectAdminHealthSnapshot, type AdminHealthSnapshot } from "@/lib/admin-health";
 import {
   getPlatformOpsSettings,
+  invalidatePlatformOpsSettingsCache,
   raiseSystemAlert,
   resolveAlertByFingerprint,
 } from "@/lib/admin-alerts";
@@ -595,6 +596,7 @@ export async function updateAdminCostSettings(
       { $set: { quotaConfig: parsed.data } },
       { upsert: true, new: true }
     );
+    invalidatePlatformOpsSettingsCache();
 
     const totalMonthlyUsd =
       parsed.data.mongoPlanCostUsd +

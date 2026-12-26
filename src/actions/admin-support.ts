@@ -26,6 +26,7 @@ import { getOfficerContext } from "@/lib/officer-context";
 import {
   evaluateOperationalAlerts,
   getPlatformOpsSettings,
+  invalidatePlatformOpsSettingsCache,
   raiseSystemAlert,
   resolveAlertByFingerprint,
   type SerializedMaintenanceNotice,
@@ -874,6 +875,7 @@ export async function updatePlatformOpsSettings(input: {
       },
       { upsert: true, new: true }
     );
+    invalidatePlatformOpsSettingsCache();
 
     await writeSystemLog({
       level: parsed.data.maintenanceEnabled ? "warn" : "info",

@@ -59,114 +59,6 @@ export async function toggleActionCompletion(
     }
     const userId = callerSession.userId;
 
-    if (actionId.startsWith("demo-")) {
-      if (!isStudentRole(callerSession.role)) {
-        return { success: false, error: "Student authentication required to update demo tasks." };
-      }
-      let currentTotal = 0;
-      let pointsAwarded = 0;
-
-      if (userId) {
-        const title =
-          actionId === "demo-task-1"
-            ? "Complete Distributed Systems Architecture Document"
-            : actionId === "demo-task-2"
-            ? "Benchmark write-through vs read-through caching latency"
-            : "Review Raft leader election failure scenarios";
-        const isMentorAssigned = actionId !== "demo-task-3";
-
-        let dbAction = await Action.findOne({
-          studentId: userId,
-          title,
-        });
-
-        if (!dbAction) {
-          dbAction = await Action.create({
-            studentId: userId,
-            title,
-            dueDate: new Date(Date.now() + 86400000 * 2),
-            completed: isComplete,
-            completedAt: isComplete ? new Date() : undefined,
-            addedBy: isMentorAssigned ? "mentor" : "student",
-            pointsAwarded: isComplete && isMentorAssigned,
-            status: "active",
-          });
-          if (isComplete && isMentorAssigned) {
-            pointsAwarded = 20;
-            await Promise.all([
-              User.findByIdAndUpdate(userId, { $inc: { "studentProfile.totalPoints": 20 } }),
-              StudentProfile.findOneAndUpdate({ userId }, { $inc: { totalPoints: 20 } }),
-            ]);
-          }
-        } else {
-          dbAction.completed = isComplete;
-          dbAction.completedAt = isComplete ? new Date() : undefined;
-          if (isComplete && dbAction.addedBy === "mentor" && !dbAction.pointsAwarded) {
-            const claimedDemo = await Action.findOneAndUpdate(
-              { _id: dbAction._id, addedBy: "mentor", pointsAwarded: { $ne: true } },
-              { $set: { completed: true, completedAt: new Date(), pointsAwarded: true } },
-              { new: true }
-            );
-            if (claimedDemo) {
-              dbAction = claimedDemo;
-              pointsAwarded = 20;
-              await Promise.all([
-                User.findByIdAndUpdate(userId, { $inc: { "studentProfile.totalPoints": 20 } }),
-                StudentProfile.findOneAndUpdate({ userId }, { $inc: { totalPoints: 20 } }, { upsert: true }),
-              ]);
-            }
-          } else if (!isComplete && dbAction.pointsAwarded) {
-            const releasedDemo = await Action.findOneAndUpdate(
-              { _id: dbAction._id, pointsAwarded: true },
-              { $set: { completed: false, pointsAwarded: false }, $unset: { completedAt: 1 } },
-              { new: true }
-            );
-            if (releasedDemo) {
-              dbAction = releasedDemo;
-              pointsAwarded = -20;
-              await Promise.all([
-                User.updateOne(
-                  { _id: userId, "studentProfile.totalPoints": { $gte: 20 } },
-                  { $inc: { "studentProfile.totalPoints": -20 } }
-                ),
-                StudentProfile.updateOne(
-                  { userId, totalPoints: { $gte: 20 } },
-                  { $inc: { totalPoints: -20 } }
-                ),
-              ]);
-            }
-          } else {
-            await dbAction.save();
-          }
-        }
-
-        const [u, sp] = await Promise.all([
-          User.findById(userId).lean(),
-          StudentProfile.findOne({ userId }).lean(),
-        ]);
-        currentTotal = sp?.totalPoints ?? u?.studentProfile?.totalPoints ?? 0;
-      } else {
-        return { success: false, error: "Authentication required to update tasks." };
-      }
-
-      await invalidateStudentAnalyticsCache(userId).catch(() => {});
-      revalidatePath("/student/dashboard");
-      revalidatePath("/dashboard");
-      revalidatePath("/analytics");
-      revalidatePath("/student/analytics");
-
-      return {
-        success: true,
-        message: isComplete
-          ? pointsAwarded > 0
-            ? `Task completed! +${pointsAwarded} points awarded.`
-            : "Task marked as completed."
-          : "Task marked as incomplete.",
-        pointsAwardedThisToggle: pointsAwarded,
-        totalPoints: currentTotal,
-      };
-    }
-
     if (!userId) {
       return { success: false, error: "Authentication required to update tasks." };
     }
@@ -192,6 +84,12 @@ export async function toggleActionCompletion(
       return { success: false, error: "Forbidden: You are not authorized to update this task." };
     }
 
+    // Only the student can complete a student task (points); mentors keep control of their own tasks
+    if (isComplete && action.studentId && !isStudentOwner) {
+      if (session) { await session.abortTransaction(); session.endSession(); }
+      return { success: false, error: "Forbidden: Only the student can complete this task." };
+    }
+
     let pointsAwardedThisToggle = 0;
     let updatedCompleted = isComplete;
     let updatedCompletedAt: Date | undefined = isComplete ? new Date() : undefined;
@@ -201,7 +99,7 @@ export async function toggleActionCompletion(
       // Only mentor-assigned tasks with a studentId award +20 points (idempotent via pointsAwarded)
       const claimedForPoints = action.studentId && action.addedBy === "mentor"
         ? await Action.findOneAndUpdate(
-            { _id: actionId, addedBy: "mentor", pointsAwarded: { $ne: true } },
+            { _id: actionId, addedBy: "mentor", isDeleted: { $ne: true }, status: { $ne: "archived" }, pointsAwarded: { $ne: true } },
             { $set: { completed: true, completedAt: updatedCompletedAt, pointsAwarded: true } },
             { new: true, ...(session ? { session } : {}) }
           )

@@ -51,21 +51,6 @@ function loadEnvIfUnset() {
 loadEnvIfUnset();
 
 /**
- * Strict threshold validator for integers > 0.
- * Fails if absent from environment or fails type parsing (e.g. non-numeric, negative, float).
- */
-const thresholdValidator = z.preprocess((val) => {
-  if (val === undefined || val === null || val === "") {
-    return undefined;
-  }
-  const num = Number(val);
-  return Number.isNaN(num) || !Number.isInteger(num) || num <= 0 ? "INVALID_NUMBER" : num;
-}, z
-  .number()
-  .int("Threshold must be an integer")
-  .positive("Threshold must be a positive integer greater than 0"));
-
-/**
  * Positive integer validator with fallback default for optional cache/rate limit intervals.
  */
 const defaultPositiveIntValidator = (defaultValue: number) =>
@@ -79,12 +64,22 @@ const defaultPositiveIntValidator = (defaultValue: number) =>
 
 export const configSchema = z
   .object({
-    MAX_MENTEES_PER_MENTOR: thresholdValidator,
-    MAX_MENTORS_PER_STUDENT: thresholdValidator,
-    MAX_PENDING_REQUESTS_PER_STUDENT: thresholdValidator,
+    MAX_MENTEES_PER_MENTOR: defaultPositiveIntValidator(5),
+    MAX_MENTORS_PER_STUDENT: defaultPositiveIntValidator(5),
+    MAX_PENDING_REQUESTS_PER_STUDENT: defaultPositiveIntValidator(5),
     MONGODB_URI: z.string().min(1, "MONGODB_URI is required").optional().default(process.env.MONGODB_URI || ""),
-    BETTER_AUTH_SECRET: z.string().optional().default(process.env.BETTER_AUTH_SECRET || "default_development_secret_change_me"),
-    BETTER_AUTH_URL: z.string().optional().default(process.env.BETTER_AUTH_URL || DEFAULT_LOCAL_APP_URL),
+    AUTH_SECRET: z
+      .string()
+      .optional()
+      .default(process.env.AUTH_SECRET || process.env.BETTER_AUTH_SECRET || "default_development_secret_change_me")
+      .refine(
+        (v) =>
+          process.env.NODE_ENV !== "production" ||
+          process.env.NEXT_PHASE === "phase-production-build" ||
+          (v.length >= 32 && v !== "default_development_secret_change_me"),
+        "AUTH_SECRET must be set to a non-default value of at least 32 characters in production"
+      ),
+    APP_URL: z.string().optional().default(process.env.APP_URL || process.env.BETTER_AUTH_URL || DEFAULT_LOCAL_APP_URL),
     PRODUCTION_APP_URL: z.string().optional().default(process.env.PRODUCTION_APP_URL || ""),
     AUTH_TRUSTED_ORIGINS: z.string().optional().default(process.env.AUTH_TRUSTED_ORIGINS || DEFAULT_LOCAL_APP_URL),
     // Upstash Redis & Time Intervals
@@ -115,8 +110,8 @@ export function validateConfig(): AppConfig {
     MAX_MENTORS_PER_STUDENT: process.env.MAX_MENTORS_PER_STUDENT,
     MAX_PENDING_REQUESTS_PER_STUDENT: process.env.MAX_PENDING_REQUESTS_PER_STUDENT,
     MONGODB_URI: process.env.MONGODB_URI,
-    BETTER_AUTH_SECRET: process.env.BETTER_AUTH_SECRET,
-    BETTER_AUTH_URL: process.env.BETTER_AUTH_URL,
+    AUTH_SECRET: process.env.AUTH_SECRET || process.env.BETTER_AUTH_SECRET,
+    APP_URL: process.env.APP_URL || process.env.BETTER_AUTH_URL,
     PRODUCTION_APP_URL: process.env.PRODUCTION_APP_URL,
     AUTH_TRUSTED_ORIGINS: process.env.AUTH_TRUSTED_ORIGINS,
     UPSTASH_REDIS_REST_URL: process.env.UPSTASH_REDIS_REST_URL,
@@ -212,7 +207,7 @@ export function isLocalhostUrl(rawUrl: string): boolean {
  */
 export function getAppBaseUrl(): string {
   const prodUrl = normalizeHttpUrl(process.env.PRODUCTION_APP_URL);
-  const authUrl = normalizeHttpUrl(process.env.BETTER_AUTH_URL);
+  const authUrl = normalizeHttpUrl(process.env.APP_URL || process.env.BETTER_AUTH_URL);
   if (process.env.NODE_ENV === "production") {
     return prodUrl || authUrl || DEFAULT_PRODUCTION_APP_URL;
   }

@@ -71,6 +71,9 @@ export function OfficerSupportView({
   const [loadingThread, setLoadingThread] = useState(false);
   const [feedback, setFeedback] = useState<{ type: "ok" | "err"; text: string } | null>(null);
   const endRef = useRef<HTMLDivElement | null>(null);
+  // Guards against async completions for a ticket that is no longer open.
+  const activeTicketIdRef = useRef<string | null>(initialActiveTicketId);
+  const threadSeqRef = useRef(0);
 
   const activeTicket = useMemo(
     () => tickets.find((t) => t.id === activeTicketId) || null,
@@ -83,17 +86,18 @@ export function OfficerSupportView({
 
   useEffect(() => {
     if (!activeTicketId) return;
+    const ticketId = activeTicketId;
 
     const pusher = getPusherClient();
     if (pusher) {
-      const channelName = `private-support-${activeTicketId}`;
+      const channelName = `private-support-${ticketId}`;
       const channel = pusher.subscribe(channelName);
 
       const onNewMessage = (payload: {
         message?: SerializedSupportMessage;
         ticket?: SerializedSupportTicket;
       }) => {
-        if (payload.message) {
+        if (payload.message && activeTicketIdRef.current === ticketId) {
           setMessages((prev) =>
             prev.some((m) => m.id === payload.message!.id) ? prev : [...prev, payload.message!]
           );
@@ -126,7 +130,8 @@ export function OfficerSupportView({
     }
 
     const timer = window.setInterval(async () => {
-      const res = await getOfficerTicketMessages(activeTicketId);
+      const res = await getOfficerTicketMessages(ticketId);
+      if (activeTicketIdRef.current !== ticketId) return;
       if (res.success && res.messages) {
         setMessages(res.messages);
         if (res.ticket) {
@@ -140,13 +145,17 @@ export function OfficerSupportView({
 
   async function selectTicket(id: string) {
     if (id === activeTicketId) return;
+    const seq = ++threadSeqRef.current;
+    activeTicketIdRef.current = id;
     setActiveTicketId(id);
+    setReplyText("");
     setShowNewForm(false);
     setLoadingThread(true);
     setFeedback(null);
 
     try {
       const res = await getOfficerTicketMessages(id);
+      if (threadSeqRef.current !== seq || activeTicketIdRef.current !== id) return;
       if (res.success && res.messages) {
         setMessages(res.messages);
         if (res.ticket) {
@@ -156,7 +165,7 @@ export function OfficerSupportView({
         setFeedback({ type: "err", text: res.error || "Unable to load messages." });
       }
     } finally {
-      setLoadingThread(false);
+      if (threadSeqRef.current === seq) setLoadingThread(false);
     }
   }
 
@@ -180,7 +189,10 @@ export function OfficerSupportView({
       }
 
       setTickets((prev) => [res.ticket!, ...prev]);
+      threadSeqRef.current += 1;
+      activeTicketIdRef.current = res.ticket.id;
       setActiveTicketId(res.ticket.id);
+      setReplyText("");
       setMessages([res.message]);
       setSubject("");
       setInitialMessage("");
@@ -201,11 +213,14 @@ export function OfficerSupportView({
 
     setSending(true);
     setFeedback(null);
+    const ticketId = activeTicketId;
+    const seq = threadSeqRef.current;
     try {
       const res = await sendOfficerSupportMessage({
-        ticketId: activeTicketId,
+        ticketId,
         body: replyText.trim(),
       });
+      if (threadSeqRef.current !== seq || activeTicketIdRef.current !== ticketId) return;
       if (!res.success || !res.message) {
         setFeedback({ type: "err", text: res.error || "Failed to send message." });
         return;

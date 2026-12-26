@@ -23,6 +23,7 @@ import {
   AuditLog,
 } from "@/lib/models/Analytics";
 import { Feedback } from "@/lib/models/Feedback";
+import { AuthRefreshToken } from "@/lib/models/Auth";
 import { Institution } from "@/lib/models/Institution";
 import { isMentorRole, isStudentRole } from "@/lib/token-verify";
 import {
@@ -32,10 +33,7 @@ import {
   getTenantUserFilter,
   type OfficerActionErrorCode,
 } from "@/lib/officer-context";
-import {
-  generateStrongTemporaryPassword,
-  validatePasswordStrength,
-} from "@/lib/admin-context";
+import { validatePasswordStrength } from "@/lib/admin-context";
 import { writeSystemLog } from "@/lib/models/SystemLog";
 import { getMentorImpactStats } from "@/lib/utils/mentor-stats";
 import {
@@ -583,11 +581,25 @@ export async function decideVerification(
       updateFields.rejectionReason = rejectionReason?.trim();
     }
 
+    if (decision === "verified") {
+      const pendingReq = await VerificationRequest.findOne({
+        _id: requestId,
+        institutionId: { $in: getTenantInstitutionIds(institutionId) },
+        status: "pending",
+      })
+        .select("documents")
+        .lean();
+      if (pendingReq && (!Array.isArray(pendingReq.documents) || pendingReq.documents.length === 0)) {
+        return { success: false, error: "Cannot approve: no documents were submitted with this request." };
+      }
+    }
+
     const verificationReq = await VerificationRequest.findOneAndUpdate(
       {
         _id: requestId,
         institutionId: { $in: getTenantInstitutionIds(institutionId) },
         status: "pending",
+        ...(decision === "verified" ? { documents: { $exists: true, $not: { $size: 0 } } } : {}),
       },
       { $set: updateFields },
       { new: true }
@@ -652,6 +664,23 @@ export async function decideVerification(
           isVerified: false,
         },
       });
+      await Promise.all([
+        MentorProfile.findOneAndUpdate(
+          { userId: verificationReq.userId },
+          { $set: { isVerified: false } },
+          { upsert: false }
+        ),
+        AlumniProfile.findOneAndUpdate(
+          { userId: verificationReq.userId },
+          { $set: { isVerified: false } },
+          { upsert: false }
+        ),
+        MentorCapacity.findOneAndUpdate(
+          { mentorId: verificationReq.userId },
+          { $set: { acceptingRequests: false } },
+          { upsert: false }
+        ),
+      ]);
     }
 
     // Sync verification status and persistent embedding state
@@ -1511,18 +1540,33 @@ export async function getAuditReportsData() {
 // ----------------------------------------------------------------------------
 // 6. OFFICER PROFILE & PASSWORD MANAGEMENT
 // ----------------------------------------------------------------------------
-export async function updateOfficerPassword(newPassword: string) {
+export async function updateOfficerPassword(currentPassword: string, newPassword: string) {
   try {
     const { officerId, institutionId, role } = await getOfficerContext();
 
+    if (!currentPassword) {
+      return { success: false, error: "Please enter your current password." };
+    }
     if (!newPassword || newPassword.length < 8) {
       return { success: false, error: "Password must be at least 8 characters long." };
+    }
+
+    const officer = await User.findById(officerId).select("+password");
+    if (!officer || !officer.password) {
+      return { success: false, error: "Officer account unavailable." };
+    }
+    if (!(await bcrypt.compare(currentPassword, officer.password))) {
+      return { success: false, error: "Current password is incorrect." };
     }
 
     const hashedPassword = await bcrypt.hash(newPassword, 10);
     await User.findByIdAndUpdate(officerId, {
       $set: { password: hashedPassword },
     });
+    await AuthRefreshToken.updateMany(
+      { userId: new mongoose.Types.ObjectId(officerId), revokedAt: null },
+      { $set: { revokedAt: new Date() } }
+    );
 
     await AuditLog.create({
       institutionId,
@@ -1614,54 +1658,6 @@ export async function completeForcedOfficerPasswordChange(input: {
     };
   }
 }
-
-// Legacy admin-assisted officer provisioning helper (kept aligned with strong password & mustChangePassword)
-export async function createOfficerAccount(input: {
-  email: string;
-  name: string;
-  password?: string;
-  institutionId?: string;
-}) {
-  try {
-    const { role, institutionId: currentInstId } = await getOfficerContext();
-
-    // Legacy fallback guard: officer provisioning now lives strictly in System Admin (/admin/officers)
-    const normalizedRole = role.toLowerCase();
-    if (normalizedRole !== "administrator" && normalizedRole !== "admin") {
-      return { success: false, error: "Only platform administrators can create new officer accounts." };
-    }
-
-    const email = input.email.trim().toLowerCase();
-    const rawPassword = input.password || generateStrongTemporaryPassword(14);
-    const targetInst = input.institutionId || currentInstId;
-
-    const existing = await User.findOne({ email });
-    if (existing) {
-      return { success: false, error: "An account with this email address already exists." };
-    }
-
-    const hashedPassword = await bcrypt.hash(rawPassword, 12);
-    const newOfficer = await User.create({
-      email,
-      name: input.name.trim(),
-      password: hashedPassword,
-      role: "alumni_relations_officer",
-      institutionId: targetInst,
-      mustChangePassword: true,
-      twoFactorEnabled: false,
-    });
-
-    return {
-      success: true,
-      message: `Officer account created for ${email}.`,
-      officerId: String(newOfficer._id),
-    };
-  } catch (error) {
-    console.error("Failed to create officer account:", error);
-    return { success: false, error: error instanceof Error ? error.message : "Error creating officer account." };
-  }
-}
-
 
 // ----------------------------------------------------------------------------
 // 7. OFFICER PROFILE & INSTITUTION SETTINGS

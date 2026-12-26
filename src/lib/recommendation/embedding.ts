@@ -12,9 +12,8 @@ export const EMBEDDING_DIMENSION = 384;
 export const BGE_MODEL_NAME = "BAAI/bge-small-en-v1.5";
 export const BGE_QUERY_INSTRUCTION = "Represent this sentence for searching relevant passages: ";
 
-export const RENDER_ML_SERVICE_NAME = "alumini-mentorship-and-career-network-ml";
-const RENDER_ML_SERVICE_URL = `https://${RENDER_ML_SERVICE_NAME}.onrender.com`;
 const LOCAL_ML_SERVICE_URL = "http://127.0.0.1:8000";
+const MAX_ML_ID_LIST = 20_000;
 const ML_SEARCH_TIMEOUT_MS = Number(process.env.ALMA_ML_SEARCH_TIMEOUT_MS) || 2500;
 const ML_SYNC_TIMEOUT_MS = Number(process.env.ALMA_ML_SYNC_TIMEOUT_MS) || 5000;
 const ML_CIRCUIT_BREAKER_RESET_MS = Number(process.env.ALMA_ML_CIRCUIT_RESET_MS) || 20_000;
@@ -86,23 +85,38 @@ export function formatMlError(err: unknown): string {
   return err.message;
 }
 
-export function getMlServiceUrl(): string {
-  return (getConfiguredMlServiceUrl() || LOCAL_ML_SERVICE_URL).replace(/\/+$/, "");
+const isLoopbackHost = (host: string) => ["localhost", "127.0.0.1", "::1"].includes(host);
+
+/** Null in production when unconfigured: callers fall back to heuristic scoring. */
+export function getMlServiceUrl(): string | null {
+  const configured = getConfiguredMlServiceUrl();
+  if (configured) return configured;
+  if (process.env.VERCEL === "1" || process.env.NODE_ENV === "production") return null;
+  return LOCAL_ML_SERVICE_URL;
 }
 
 /**
- * Resolves the service URL for every server-side ML call. Explicit overrides take
- * precedence; production automatically targets the Render service defined by its name.
+ * Explicit env config only — no hardcoded production ML URL. Returns null for
+ * an invalid URL, or a non-loopback http URL while a secret is set (the secret
+ * must never travel in cleartext).
  */
 export function getConfiguredMlServiceUrl(): string | null {
   const configuredUrl = process.env.ALMA_ML_SERVICE_URL?.trim() || process.env.ML_SERVICE_URL?.trim();
-  if (configuredUrl) return configuredUrl.replace(/\/+$/, "");
-
-  if (process.env.VERCEL === "1" || process.env.NODE_ENV === "production") {
-    return RENDER_ML_SERVICE_URL;
+  if (!configuredUrl) return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(configuredUrl);
+  } catch {
+    return null;
   }
-
-  return null;
+  if (
+    process.env.ALMA_ML_INTERNAL_SECRET?.trim() &&
+    parsed.protocol !== "https:" &&
+    !isLoopbackHost(parsed.hostname)
+  ) {
+    return null;
+  }
+  return configuredUrl.replace(/\/+$/, "");
 }
 
 /**
@@ -157,6 +171,10 @@ async function postMlJson<TResponse>(
   payload: unknown,
   timeoutMs: number = ML_SEARCH_TIMEOUT_MS
 ): Promise<TResponse> {
+  const baseUrl = getMlServiceUrl();
+  if (!baseUrl) {
+    throw new Error("ML service URL not configured (set ALMA_ML_SERVICE_URL).");
+  }
   if (isMlCircuitOpen()) {
     throw new Error("ML service circuit breaker open (cooldown active).");
   }
@@ -170,7 +188,7 @@ async function postMlJson<TResponse>(
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const internalSecret = process.env.ALMA_ML_INTERNAL_SECRET?.trim();
-    const res = await fetch(`${getMlServiceUrl()}${path}`, {
+    const res = await fetch(`${baseUrl}${path}`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -261,6 +279,8 @@ export function serializeMentorsForSync(mentors: MentorCandidate[]) {
   };
   const clipStr = (val: unknown, maxLen: number, fallback = ""): string =>
     typeof val === "string" ? val.trim().slice(0, maxLen) : fallback;
+  const clipList = (val: unknown): string[] =>
+    Array.isArray(val) ? val.slice(0, 200).map((v) => clipStr(v, 200)).filter(Boolean) : [];
 
   return mentors.map((m) => {
     const declaredZeroCap = m.maxMentees === 0;
@@ -281,18 +301,12 @@ export function serializeMentorsForSync(mentors: MentorCandidate[]) {
         : null;
 
     return {
-      external_id: m.mentorId,
+      external_id: clipStr(m.mentorId, 128),
       institution_id: clipStr(m.institutionId, 100) || "INST-001",
       name: safeName,
-      skills: Array.isArray(m.skills) ? m.skills : [],
-      skills_can_teach: Array.isArray(m.skillsCanTeach) ? m.skillsCanTeach : [],
-      interests: Array.isArray(m.interests)
-        ? m.interests
-        : Array.isArray(m.topicsCanMentor)
-        ? m.topicsCanMentor
-        : Array.isArray(m.expertiseTags)
-        ? m.expertiseTags
-        : [],
+      skills: clipList(m.skills),
+      skills_can_teach: clipList(m.skillsCanTeach),
+      interests: clipList(m.interests ?? m.topicsCanMentor ?? m.expertiseTags),
       career_goals: clipStr(m.careerGoals, 1000),
       company: clipStr(m.company, 200),
       job_title: clipStr(m.jobTitle, 200),
@@ -300,7 +314,12 @@ export function serializeMentorsForSync(mentors: MentorCandidate[]) {
       headline: clipStr(m.headline, 500),
       bio: clipStr(m.bio, 4000),
       department: clipStr(m.department, 200),
-      graduation_year: m.graduationYear ?? null,
+      graduation_year:
+        typeof m.graduationYear === "number" &&
+        m.graduationYear >= 1950 &&
+        m.graduationYear <= 2100
+          ? Math.round(m.graduationYear)
+          : null,
       years_of_experience: clampNum(m.yearsOfExperience ?? 0, 0, 80, 0),
       mentee_slots: menteeSlots,
       max_mentees: maxMentees,
@@ -312,7 +331,9 @@ export function serializeMentorsForSync(mentors: MentorCandidate[]) {
       availability,
       preferred_mentoring_style: clipStr(m.preferredMentoringStyle, 80) || "any",
       meeting_preference: clipStr(m.meetingPreference, 40) || "remote",
-      availability_schedule: Array.isArray(m.availabilitySchedule) ? m.availabilitySchedule : [],
+      availability_schedule: Array.isArray(m.availabilitySchedule)
+        ? m.availabilitySchedule.slice(0, 50)
+        : [],
       reliability_stats: m.reliabilityStats || {},
       average_rating: safeRating,
       review_count: Math.max(0, Math.round(clampNum(m.reviewCount ?? 0, 0, 100000, 0))),
@@ -396,19 +417,21 @@ export async function searchMentorsViaMlService(params: {
     query: (params.query || "mentorship").slice(0, 4000),
     top_k: Math.max(1, Math.min(500, params.topK)),
     filters: {
-      institution_id: params.institutionId || null,
-      department: params.department || null,
-      industry: params.industry || null,
+      institution_id: params.institutionId?.slice(0, 128) || null,
+      department: params.department?.slice(0, 200) || null,
+      industry: params.industry?.slice(0, 200) || null,
     },
-    student_id: params.studentId || null,
-    exclude_mentor_ids: params.excludeMentorIds || [],
-    candidate_external_ids: params.candidateExternalIds || null,
-    current_skills: params.currentSkills || [],
-    desired_skills: params.desiredSkills || [],
-    career_goals: params.careerGoals || null,
-    interests: params.interests || [],
-    target_role: params.targetRole || null,
-    target_industry: params.targetIndustry || null,
+    student_id: params.studentId?.slice(0, 128) || null,
+    exclude_mentor_ids: (params.excludeMentorIds || []).slice(0, MAX_ML_ID_LIST),
+    candidate_external_ids: params.candidateExternalIds
+      ? params.candidateExternalIds.slice(0, MAX_ML_ID_LIST)
+      : null,
+    current_skills: (params.currentSkills || []).slice(0, 200),
+    desired_skills: (params.desiredSkills || []).slice(0, 200),
+    career_goals: params.careerGoals?.slice(0, 4000) || null,
+    interests: (params.interests || []).slice(0, 200),
+    target_role: params.targetRole?.slice(0, 200) || null,
+    target_industry: params.targetIndustry?.slice(0, 200) || null,
   });
 }
 
@@ -418,10 +441,14 @@ export interface MlServiceHealthResult {
 }
 
 export async function probeMlServiceHealth(): Promise<MlServiceHealthResult> {
+  const baseUrl = getMlServiceUrl();
+  if (!baseUrl) {
+    return { healthy: false, detail: "ML service URL not configured (set ALMA_ML_SERVICE_URL)." };
+  }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 1000);
   try {
-    const res = await fetch(`${getMlServiceUrl()}/api/health`, {
+    const res = await fetch(`${baseUrl}/api/health`, {
       method: "GET",
       signal: controller.signal,
       cache: "no-store",

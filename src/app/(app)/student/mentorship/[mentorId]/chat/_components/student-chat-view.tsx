@@ -435,6 +435,11 @@ export function StudentChatView({
       return;
     }
     const attachment = pendingAttachment;
+    const rawInput = inputValue;
+    const restoreFailedSend = () => {
+      setInputValue(rawInput);
+      if (attachment) setPendingAttachment(attachment);
+    };
 
     if (!content && !attachment) return;
 
@@ -507,11 +512,13 @@ export function StudentChatView({
       } else {
         // Rollback on server rejection
         setMessages((prev) => prev.filter((m) => m.id !== tempId));
+        restoreFailedSend();
         showToast({ variant: "error", message: res.error || "Failed to send message." });
       }
     } catch (err: unknown) {
       // Rollback on network failure
       setMessages((prev) => prev.filter((m) => m.id !== tempId));
+      restoreFailedSend();
       let msg = err instanceof Error ? err.message : "Network exception. Please check your connection.";
       if (msg.includes("441") || msg.includes("Server Components") || msg.includes("body")) {
         msg = "The image could not be uploaded (exceeded server payload limit or timed out). Please try selecting a smaller image.";

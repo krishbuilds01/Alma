@@ -63,7 +63,6 @@ function isAuthPath(pathname: string): boolean {
 function isPublicApiPath(pathname: string): boolean {
   // Public auth API endpoints
   if (pathname.startsWith("/api/v1/auth/")) return true;
-  if (pathname.startsWith("/api/auth/")) return true;
   return false;
 }
 

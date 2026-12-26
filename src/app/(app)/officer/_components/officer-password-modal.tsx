@@ -11,6 +11,7 @@ interface OfficerPasswordModalProps {
 }
 
 export function OfficerPasswordModal({ isOpen, onClose }: OfficerPasswordModalProps) {
+  const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -37,9 +38,10 @@ export function OfficerPasswordModal({ isOpen, onClose }: OfficerPasswordModalPr
 
     setIsLoading(true);
     try {
-      const res = await updateOfficerPassword(newPassword);
+      const res = await updateOfficerPassword(currentPassword, newPassword);
       if (res.success) {
         setSuccess(true);
+        setCurrentPassword("");
         setNewPassword("");
         setConfirmPassword("");
         setTimeout(() => {
@@ -100,6 +102,18 @@ export function OfficerPasswordModal({ isOpen, onClose }: OfficerPasswordModalPr
           )}
 
           <div>
+            <label className="block text-xs font-medium text-stone-700 mb-1.5">Current Password</label>
+            <input
+              type={showPassword ? "text" : "password"}
+              value={currentPassword}
+              onChange={(e) => setCurrentPassword(e.target.value)}
+              placeholder="Enter current password"
+              required
+              className="w-full bg-white border border-stone-200 rounded-xl px-3.5 py-2.5 text-sm text-stone-900 placeholder:text-stone-400 focus:outline-none focus:ring-2 focus:ring-primary-600/15 focus:border-stone-400"
+            />
+          </div>
+
+          <div>
             <label className="block text-xs font-medium text-stone-700 mb-1.5">New Password</label>
             <div className="relative flex items-center">
               <input
@@ -143,7 +157,7 @@ export function OfficerPasswordModal({ isOpen, onClose }: OfficerPasswordModalPr
             </button>
             <button
               type="submit"
-              disabled={isLoading || !newPassword}
+              disabled={isLoading || !currentPassword || !newPassword}
               className="px-5 py-2 rounded-full bg-primary-600 hover:bg-primary-700 text-white text-xs font-medium transition-all flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
             >
               {isLoading && <Loader2 className="w-3.5 h-3.5 animate-spin" />}

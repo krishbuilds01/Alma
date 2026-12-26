@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { X, AlertTriangle, Loader2 } from "lucide-react";
 import { terminateMentorshipAction } from "@/actions/mentorship";
 import { ModalPortal } from "./modal-portal";
@@ -26,6 +26,18 @@ export function TerminateMentorshipModal({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
+  // Reset the form only when the modal transitions closed -> open, so
+  // isSubmitting/onClose identity changes don't wipe a typed reason.
+  const wasOpenRef = useRef(false);
+  useEffect(() => {
+    if (isOpen && !wasOpenRef.current) {
+      setReason("");
+      setErrorMessage(null);
+      setIsSubmitting(false);
+    }
+    wasOpenRef.current = isOpen;
+  }, [isOpen]);
+
   // Focus lock and Escape key listener
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -37,9 +49,6 @@ export function TerminateMentorshipModal({
     if (isOpen) {
       document.body.style.overflow = "hidden";
       window.addEventListener("keydown", handleKeyDown);
-      setReason("");
-      setErrorMessage(null);
-      setIsSubmitting(false);
     }
 
     return () => {

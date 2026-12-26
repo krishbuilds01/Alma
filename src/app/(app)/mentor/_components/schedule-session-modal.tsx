@@ -1,12 +1,13 @@
 "use client";
 
-import React, { useState, useMemo, useRef, useEffect } from "react";
+import React, { useState, useRef, useEffect } from "react";
 import { Paperclip, Trash2, Upload } from "lucide-react";
 import { scheduleMentorshipSession } from "@/actions/mentorship";
 import { uploadSessionAttachmentAction } from "@/actions/chat";
 import { formatAttachmentBytes } from "@/lib/chat-attachments";
 import { MultiStepModal } from "@/components/shared/multi-step-modal";
 import { CircularClockPicker } from "@/components/shared/circular-clock-picker";
+import { localDateString } from "@/lib/utils/local-date";
 
 export interface ActiveMenteeOption {
   id: string;
@@ -42,11 +43,12 @@ const SESSION_STEPS = [
 function getRelativeDateIso(daysOffset: number): string {
   const d = new Date();
   d.setDate(d.getDate() + daysOffset);
-  return d.toISOString().split("T")[0];
+  return localDateString(d);
 }
 
-function generateRoomLink(): string {
-  return `https://meet.alma.edu/session/${Math.random().toString(36).substring(2, 9)}`;
+function isPastDateTime(date: string, time: string): boolean {
+  const start = new Date(`${date}T${time || "00:00"}`);
+  return Number.isNaN(start.getTime()) || start.getTime() <= Date.now();
 }
 
 function formatTime12Label(hhmm: string): string {
@@ -66,26 +68,22 @@ export function ScheduleSessionModal({
   initialMenteeId,
   onSuccess,
 }: ScheduleSessionModalProps) {
-  const tomorrow = useMemo(() => getRelativeDateIso(1), []);
-  const datePresets = useMemo(
-    () => [
-      { label: "Tomorrow", value: getRelativeDateIso(1) },
-      { label: "In 3 days", value: getRelativeDateIso(3) },
-      { label: "Next week", value: getRelativeDateIso(7) },
-    ],
-    []
-  );
+  const datePresets = [
+    { label: "Tomorrow", value: getRelativeDateIso(1) },
+    { label: "In 3 days", value: getRelativeDateIso(3) },
+    { label: "Next week", value: getRelativeDateIso(7) },
+  ];
 
   const [step, setStep] = useState(0);
   const [selectedMenteeId, setSelectedMenteeId] = useState<string>(
     activeMentees[0]?.id || "all"
   );
   const [title, setTitle] = useState("");
-  const [date, setDate] = useState(tomorrow);
+  const [date, setDate] = useState(() => getRelativeDateIso(1));
   const [time, setTime] = useState("15:00");
   const [durationMinutes, setDurationMinutes] = useState<number>(45);
   const [isDurationValid, setIsDurationValid] = useState(true);
-  const [location, setLocation] = useState(generateRoomLink);
+  const [location, setLocation] = useState("");
 
   const [showNotesSection, setShowNotesSection] = useState(false);
   const [noteTitle, setNoteTitle] = useState("");
@@ -96,9 +94,23 @@ export function ScheduleSessionModal({
   const [formError, setFormError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+  const wasOpenRef = useRef(false);
   useEffect(() => {
-    if (isOpen) {
+    const justOpened = isOpen && !wasOpenRef.current;
+    wasOpenRef.current = isOpen;
+    if (justOpened) {
       setStep(0);
+      setTitle("");
+      setDate(getRelativeDateIso(1));
+      setTime("15:00");
+      setDurationMinutes(45);
+      setLocation("");
+      setShowNotesSection(false);
+      setNoteTitle("");
+      setNoteContent("");
+      setNoteFile(null);
+      if (fileInputRef.current) fileInputRef.current.value = "";
+      setIsSubmitting(false);
       setFormError(null);
       setIsDurationValid(true);
       const matched =
@@ -133,6 +145,10 @@ export function ScheduleSessionModal({
           setFormError("Choose a session date to continue.");
           return;
         }
+        if (isPastDateTime(date, time)) {
+          setFormError("Choose a future date and time for the session.");
+          return;
+        }
         if (
           !isDurationValid ||
           !Number.isInteger(durationMinutes) ||
@@ -155,6 +171,10 @@ export function ScheduleSessionModal({
     }
     if (!title.trim() || !date || !time.trim() || !location.trim()) {
       setFormError("Please complete the topic, date, time, and room URL.");
+      return;
+    }
+    if (isPastDateTime(date, time.trim())) {
+      setFormError("Choose a future date and time for the session.");
       return;
     }
     if (
@@ -406,7 +426,7 @@ export function ScheduleSessionModal({
             <input
               type="date"
               required
-              min={new Date().toISOString().split("T")[0]}
+              min={localDateString()}
               value={date}
               onChange={(e) => setDate(e.target.value)}
               className="px-3 py-1.5 rounded-xl bg-[#FAF6F0] border border-[#E6DDD0] text-xs font-mono text-deep focus:outline-none focus:bg-white focus:border-deep"
@@ -427,21 +447,13 @@ export function ScheduleSessionModal({
       {step === 2 && (
         <div className="space-y-5">
           <div className="space-y-1.5">
-            <div className="flex items-center justify-between">
-              <label className="text-xs font-medium text-deep">
-                Video consultation room URL *
-              </label>
-              <button
-                type="button"
-                onClick={() => setLocation(generateRoomLink())}
-                className="text-xs font-medium text-primary-700 hover:text-deep cursor-pointer"
-              >
-                New link
-              </button>
-            </div>
+            <label className="block text-xs font-medium text-deep">
+              Video consultation room URL *
+            </label>
             <input
               type="url"
               required
+              placeholder="Paste your Google Meet or Zoom link"
               value={location}
               onChange={(e) => setLocation(e.target.value)}
               className="w-full px-3.5 py-2.5 rounded-xl bg-[#FAF6F0] border border-[#E6DDD0] text-xs font-mono text-deep focus:outline-none focus:bg-white focus:border-deep"

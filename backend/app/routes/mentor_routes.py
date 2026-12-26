@@ -25,12 +25,28 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api", tags=["mentors", "embeddings"])
 
 
+def _is_production() -> bool:
+    env = next(
+        (os.getenv(k, "").strip().lower() for k in ("ENVIRONMENT", "APP_ENV", "NODE_ENV", "ENV") if os.getenv(k, "").strip()),
+        "",
+    )
+    return (
+        env in ("production", "prod", "staging")
+        or os.getenv("RENDER", "").strip().lower() in ("true", "1", "yes")
+        or os.getenv("ALMA_ML_REQUIRE_AUTH", "").strip().lower() in ("true", "1", "yes")
+    )
+
+
+def _is_authenticated(request: Request) -> bool:
+    expected = os.getenv("ALMA_ML_INTERNAL_SECRET", "").strip()
+    return bool(expected) and hmac.compare_digest(
+        request.headers.get("x-alma-internal-secret", ""), expected
+    )
+
+
 def _verify_internal_secret(request: Request) -> None:
     expected = os.getenv("ALMA_ML_INTERNAL_SECRET", "").strip()
-    require_auth = (
-        os.getenv("RENDER", "").strip().lower() == "true"
-        or os.getenv("ALMA_ML_REQUIRE_AUTH", "").strip().lower() == "true"
-    )
+    require_auth = _is_production()
     if not expected:
         if require_auth:
             raise HTTPException(
@@ -38,8 +54,7 @@ def _verify_internal_secret(request: Request) -> None:
                 detail="Internal service authentication is required but ALMA_ML_INTERNAL_SECRET is not configured.",
             )
         return
-    provided = request.headers.get("x-alma-internal-secret", "")
-    if not hmac.compare_digest(provided, expected):
+    if not _is_authenticated(request):
         raise HTTPException(status_code=403, detail="Forbidden: Invalid internal service secret.")
 
 
@@ -66,13 +81,15 @@ def health_check(request: Request) -> JSONResponse:
         logger.exception("Health check database query failed")
         db_ok = False
         db_counts = {"total_mentors": 0, "embedded_mentors": 0}
-    payload = {
+    payload: dict[str, Any] = {
         "status": "ok" if (emb is not None and emb.is_loaded and db_ok) else "degraded",
         "model_loaded": bool(emb and emb.is_loaded),
         "database_ok": db_ok,
-        "model_info": emb.get_model_info() if emb else None,
-        "database": db_counts,
     }
+    # Model/DB detail only for callers holding the internal secret.
+    if _is_authenticated(request):
+        payload["model_info"] = emb.get_model_info() if emb else None
+        payload["database"] = db_counts
     return JSONResponse(
         content=payload,
         status_code=200 if payload["status"] == "ok" else 503,
