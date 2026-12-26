@@ -3,6 +3,7 @@
 import React, { useState, useEffect } from "react";
 import { createTaskAction } from "@/actions/tasks";
 import { MultiStepModal } from "@/components/shared/multi-step-modal";
+import { localDateString } from "@/lib/utils/local-date";
 
 interface AddMenteeTaskModalProps {
   isOpen: boolean;
@@ -23,7 +24,7 @@ const TASK_STEPS = [
 function offsetDateIso(days: number): string {
   const d = new Date();
   d.setDate(d.getDate() + days);
-  return d.toISOString().split("T")[0];
+  return localDateString(d);
 }
 
 export function AddMenteeTaskModal({
@@ -182,7 +183,7 @@ export function AddMenteeTaskModal({
               type="date"
               required
               disabled={isSubmitting}
-              min={new Date().toISOString().split("T")[0]}
+              min={localDateString()}
               value={dueDate}
               onChange={(e) => setDueDate(e.target.value)}
               className="w-full px-3.5 py-2.5 bg-[#FAF6F0] border border-[#E6DDD0] rounded-xl text-xs font-mono text-deep focus:bg-white focus:outline-none focus:border-deep"

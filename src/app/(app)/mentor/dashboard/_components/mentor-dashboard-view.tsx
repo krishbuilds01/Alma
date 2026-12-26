@@ -58,6 +58,7 @@ import { SessionPrepChecklist } from "@/components/shared/session-prep-checklist
 import { ModalPortal } from "@/components/shared/modal-portal";
 import { WorkspaceBookmarks } from "@/components/shared/workspace-bookmarks";
 import { useToast } from "@/components/shared/toast-provider";
+import { localDateString } from "@/lib/utils/local-date";
 
 const ACTION_LINK_CLASS =
   "min-h-[44px] inline-flex items-center px-1 text-xs font-medium text-primary-700 hover:text-deep underline underline-offset-4 decoration-primary-700/35 hover:decoration-deep focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-700 rounded-md transition-colors cursor-pointer shrink-0";
@@ -70,7 +71,7 @@ const PLANNER_TASK_STEPS = [
 function getOffsetIso(days: number): string {
   const d = new Date();
   d.setDate(d.getDate() + days);
-  return d.toISOString().split("T")[0];
+  return localDateString(d);
 }
 
 function formatSessionShortDateTime(
