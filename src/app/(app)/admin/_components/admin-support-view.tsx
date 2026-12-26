@@ -72,6 +72,9 @@ export function AdminSupportView({
   const [updatingStatus, setUpdatingStatus] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const endOfMessagesRef = useRef<HTMLDivElement | null>(null);
+  // Guards against async completions for a ticket that is no longer open.
+  const activeTicketIdRef = useRef<string | null>(initialActiveTicketId);
+  const threadSeqRef = useRef(0);
 
   const filteredTickets = useMemo(() => {
     const q = ticketSearch.trim().toLowerCase();
@@ -130,17 +133,18 @@ export function AdminSupportView({
   // Subscribe to currently open support ticket room + fallback poll if Pusher unavailable
   useEffect(() => {
     if (!activeTicketId) return;
+    const ticketId = activeTicketId;
 
     const pusher = getPusherClient();
     if (pusher) {
-      const channelName = `private-support-${activeTicketId}`;
+      const channelName = `private-support-${ticketId}`;
       const channel = pusher.subscribe(channelName);
 
       const handleNewMessage = (payload: {
         message?: SerializedSupportMessage;
         ticket?: SerializedSupportTicket;
       }) => {
-        if (payload.message) {
+        if (payload.message && activeTicketIdRef.current === ticketId) {
           setMessages((prev) =>
             prev.some((m) => m.id === payload.message!.id) ? prev : [...prev, payload.message!]
           );
@@ -173,7 +177,8 @@ export function AdminSupportView({
     }
 
     const timer = window.setInterval(async () => {
-      const res = await getAdminTicketMessages(activeTicketId);
+      const res = await getAdminTicketMessages(ticketId);
+      if (activeTicketIdRef.current !== ticketId) return;
       if (res.success && res.messages) {
         setMessages(res.messages);
         if (res.ticket) {
@@ -187,12 +192,16 @@ export function AdminSupportView({
 
   async function selectTicket(ticketId: string) {
     if (ticketId === activeTicketId) return;
+    const seq = ++threadSeqRef.current;
+    activeTicketIdRef.current = ticketId;
     setActiveTicketId(ticketId);
+    setReplyText("");
     setLoadingThread(true);
     setErrorMsg(null);
 
     try {
       const res = await getAdminTicketMessages(ticketId);
+      if (threadSeqRef.current !== seq || activeTicketIdRef.current !== ticketId) return;
       if (res.success && res.messages) {
         setMessages(res.messages);
         if (res.ticket) {
@@ -202,7 +211,7 @@ export function AdminSupportView({
         setErrorMsg(res.error || "Unable to open conversation.");
       }
     } finally {
-      setLoadingThread(false);
+      if (threadSeqRef.current === seq) setLoadingThread(false);
     }
   }
 
@@ -213,9 +222,12 @@ export function AdminSupportView({
     setSending(true);
     setErrorMsg(null);
     const draft = replyText.trim();
+    const ticketId = activeTicketId;
+    const seq = threadSeqRef.current;
 
     try {
-      const res = await sendAdminSupportMessage({ ticketId: activeTicketId, body: draft });
+      const res = await sendAdminSupportMessage({ ticketId, body: draft });
+      if (threadSeqRef.current !== seq || activeTicketIdRef.current !== ticketId) return;
       if (!res.success || !res.message) {
         setErrorMsg(res.error || "Unable to send reply.");
         return;
@@ -256,15 +268,18 @@ export function AdminSupportView({
 
   async function refreshActiveThread() {
     if (!activeTicketId) return;
+    const ticketId = activeTicketId;
+    const seq = threadSeqRef.current;
     setLoadingThread(true);
     try {
-      const res = await getAdminTicketMessages(activeTicketId);
+      const res = await getAdminTicketMessages(ticketId);
+      if (activeTicketIdRef.current !== ticketId) return;
       if (res.success && res.messages) {
         setMessages(res.messages);
       }
       router.refresh();
     } finally {
-      setLoadingThread(false);
+      if (threadSeqRef.current === seq) setLoadingThread(false);
     }
   }
 
