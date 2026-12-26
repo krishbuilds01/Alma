@@ -22,7 +22,7 @@ const ALLOWED_INLINE_MIMES = new Set([
 function isAllowedStorageUrl(rawUrl: string): boolean {
   try {
     const parsed = new URL(rawUrl);
-    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return false;
+    if (parsed.protocol !== "https:") return false;
     const host = parsed.hostname.toLowerCase();
     return host === "res.cloudinary.com" || host.endsWith(".cloudinary.com");
   } catch {
@@ -145,7 +145,7 @@ export async function GET(request: NextRequest) {
 
     const [matchingMessage, matchingNote] = await Promise.all([
       mentorshipIds.length > 0
-        ? Message.findOne({ mentorshipId: { $in: mentorshipIds }, fileUrl }).select("_id").lean()
+        ? Message.findOne({ mentorshipId: { $in: mentorshipIds }, fileUrl, isDeleted: { $ne: true } }).select("_id").lean()
         : null,
       SharedNote.findOne({
         fileUrl,
@@ -173,7 +173,7 @@ export async function GET(request: NextRequest) {
     const publicId = extractCloudinaryPublicId(fileUrl);
     let fetchTargetUrl = fileUrl;
 
-    if (publicId) {
+    if (publicId && publicId.startsWith("alma_chat_attachments/")) {
       const resourceTypeMatch = fileUrl.match(
         /cloudinary\.com\/(?:[^/]+\/)?(image|raw|video)\/upload/
       );

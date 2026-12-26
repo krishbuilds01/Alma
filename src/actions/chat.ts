@@ -75,6 +75,27 @@ export interface SendMessageOptions {
   };
 }
 
+// Client-supplied attachment URLs must point at our own Cloudinary cloud's chat folder
+// (uploads return secure_url under alma_chat_attachments/). No cloud configured = no check.
+function isOwnChatAttachmentUrl(fileUrl: string): boolean {
+  const cloudName =
+    process.env.CLOUDINARY_CLOUD_NAME ||
+    process.env.NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME ||
+    process.env.CLOUDINARY_URL?.split("@").pop();
+  if (!cloudName) return true;
+  try {
+    const parsed = new URL(fileUrl);
+    return (
+      parsed.protocol === "https:" &&
+      parsed.hostname === "res.cloudinary.com" &&
+      parsed.pathname.startsWith(`/${cloudName}/`) &&
+      /\/upload\/(?:v\d+\/)?alma_chat_attachments\//.test(parsed.pathname)
+    );
+  } catch {
+    return false;
+  }
+}
+
 async function getAuthenticatedUser(): Promise<string | null> {
   const session = await verifySessionUser();
   if (!session) return null;
@@ -181,6 +202,9 @@ export async function sendMessageAction(
 
     if (!trimmedContent && !hasFile) {
       return { success: false, error: "Message must contain text or an attachment." };
+    }
+    if (hasFile && !isOwnChatAttachmentUrl(options!.fileAttachment!.fileUrl)) {
+      return { success: false, error: "Invalid attachment URL." };
     }
 
     if (!mongoose.Types.ObjectId.isValid(mentorshipId)) {
@@ -668,6 +692,9 @@ export async function createSharedNoteAction(
 
     if (!title?.trim() && !options?.fileName) {
       return { success: false, error: "Title or attached file is required." };
+    }
+    if (options?.fileUrl && !isOwnChatAttachmentUrl(options.fileUrl)) {
+      return { success: false, error: "Invalid attachment URL." };
     }
 
     const noteTitle = title?.trim() || options?.fileName || "Shared Resource";
