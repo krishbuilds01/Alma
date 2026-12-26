@@ -65,8 +65,23 @@ export function mergePolledMessages(
   prev: ChatMessageItem[],
   incoming: ChatMessageItem[]
 ): ChatMessageItem[] {
-  const pendingOptimistic = prev.filter((m) => m.id.startsWith("temp-"));
   const committedPrev = prev.filter((m) => !m.id.startsWith("temp-"));
+  // Drop a pending temp- message once its real copy arrives in this poll
+  // (matched against newly arrived messages only, one temp per real message).
+  const committedIds = new Set(committedPrev.map((m) => m.id));
+  const arrived = incoming.filter((m) => !committedIds.has(m.id));
+  const pendingOptimistic = prev.filter((m) => {
+    if (!m.id.startsWith("temp-")) return false;
+    const match = arrived.findIndex(
+      (r) =>
+        r.senderId === m.senderId &&
+        (r.content || "") === (m.content || "") &&
+        (r.fileName || "") === (m.fileName || "")
+    );
+    if (match === -1) return true;
+    arrived.splice(match, 1);
+    return false;
+  });
 
   let committedChanged = committedPrev.length !== incoming.length;
   if (!committedChanged) {
