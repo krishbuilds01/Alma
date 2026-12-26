@@ -19,3 +19,8 @@ services:
         value: 3.11.11
       - key: ALMA_ALLOW_MODEL_DOWNLOAD
         value: "true"
+      - key: ENVIRONMENT
+        value: production
+      # Set the same value here and on Vercel, or ML calls fail closed in prod.
+      - key: ALMA_ML_INTERNAL_SECRET
+        sync: false
