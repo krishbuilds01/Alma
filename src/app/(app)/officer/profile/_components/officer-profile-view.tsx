@@ -140,6 +140,7 @@ export function OfficerProfileView({
   const [isInstitutionModalOpen, setIsInstitutionModalOpen] = useState(false);
 
   // Password Modal form state
+  const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [passwordLoading, setPasswordLoading] = useState(false);
@@ -405,10 +406,11 @@ export function OfficerProfileView({
 
     setPasswordLoading(true);
     try {
-      const res = await updateOfficerPassword(newPassword);
+      const res = await updateOfficerPassword(currentPassword, newPassword);
       if (res.success) {
         setFeedback({ type: "success", text: "Your administrative password has been updated." });
         setIsPasswordModalOpen(false);
+        setCurrentPassword("");
         setNewPassword("");
         setConfirmPassword("");
       } else {
@@ -1024,6 +1026,20 @@ export function OfficerProfileView({
             <form onSubmit={handlePasswordSubmit} className="space-y-4 pt-2">
               <div>
                 <label className="block text-xs font-medium text-stone-700 mb-1.5">
+                  Current Password
+                </label>
+                <input
+                  type="password"
+                  value={currentPassword}
+                  onChange={(e) => setCurrentPassword(e.target.value)}
+                  placeholder="Enter current password"
+                  required
+                  className="w-full bg-white border border-stone-200 rounded-xl px-3.5 py-2.5 text-xs text-stone-900 placeholder:text-stone-400 focus:outline-none focus:ring-2 focus:ring-primary-600/15 focus:border-stone-400"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-stone-700 mb-1.5">
                   New Password
                 </label>
                 <input
@@ -1060,7 +1076,7 @@ export function OfficerProfileView({
                 </button>
                 <button
                   type="submit"
-                  disabled={passwordLoading || !newPassword}
+                  disabled={passwordLoading || !currentPassword || !newPassword}
                   className="px-5 py-2 rounded-xl bg-stone-900 hover:bg-stone-800 text-white text-xs font-semibold shadow-xs transition-all flex items-center gap-1.5 disabled:opacity-50"
                 >
                   {passwordLoading && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
