@@ -56,12 +56,24 @@ test("ALMA_ML_SERVICE_URL takes precedence and missing configuration is explicit
     assert.equal(getConfiguredMlServiceUrl(), null);
     assert.equal(getMlServiceUrl(), "http://127.0.0.1:8000");
 
+    // No implicit production default: unconfigured stays null (heuristic fallback).
     process.env.VERCEL = "1";
-    assert.equal(
-      getConfiguredMlServiceUrl(),
-      "https://alumini-mentorship-and-career-network-ml.onrender.com"
-    );
-    assert.equal(getMlServiceUrl(), "https://alumini-mentorship-and-career-network-ml.onrender.com");
+    Reflect.set(process.env, "NODE_ENV", "production");
+    assert.equal(getConfiguredMlServiceUrl(), null);
+    assert.equal(getMlServiceUrl(), null);
+
+    // With a secret set, non-loopback http is refused; https is accepted.
+    const previousSecret = process.env.ALMA_ML_INTERNAL_SECRET;
+    try {
+      process.env.ALMA_ML_INTERNAL_SECRET = "test-secret";
+      process.env.ALMA_ML_SERVICE_URL = "http://ml.example.test";
+      assert.equal(getConfiguredMlServiceUrl(), null);
+      process.env.ALMA_ML_SERVICE_URL = "https://ml.example.test";
+      assert.equal(getConfiguredMlServiceUrl(), "https://ml.example.test");
+    } finally {
+      if (previousSecret === undefined) delete process.env.ALMA_ML_INTERNAL_SECRET;
+      else process.env.ALMA_ML_INTERNAL_SECRET = previousSecret;
+    }
   } finally {
     if (previousAlmaUrl === undefined) delete process.env.ALMA_ML_SERVICE_URL;
     else process.env.ALMA_ML_SERVICE_URL = previousAlmaUrl;

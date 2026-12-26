@@ -4,7 +4,24 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+
+def _clamp(value: Any, lo: float, hi: float) -> float:
+    try:
+        return max(lo, min(hi, type(lo)(value)))
+    except (TypeError, ValueError):
+        return lo
+
+
+def _clean_list(value: Any, cap: int = 200) -> list[str]:
+    if not isinstance(value, list):
+        return []
+    return [str(v)[:200] for v in value[:cap] if v is not None]
+
+
+def _clean_str(value: Any, cap: int) -> str:
+    return str(value)[:cap] if value is not None else ""
 
 
 class AvailabilitySlot(BaseModel):
@@ -53,6 +70,50 @@ class MentorProfileInput(BaseModel):
     average_rating: float | None = Field(default=None, ge=0.0, le=5.0)
     review_count: int = Field(default=0, ge=0)
 
+    @model_validator(mode="before")
+    @classmethod
+    def clamp(cls, data: Any) -> Any:
+        # One poison-pill profile must not 422 the whole sync batch: truncate/clamp.
+        if not isinstance(data, dict):
+            return data
+        d = dict(data)
+        for f in ("skills", "skills_can_teach", "interests"):
+            d[f] = _clean_list(d.get(f))
+        for f, cap in (
+            ("external_id", 128), ("institution_id", 128), ("name", 160),
+            ("career_goals", 4000), ("company", 200), ("job_title", 200),
+            ("industry", 200), ("headline", 500), ("bio", 4000),
+            ("department", 200), ("preferred_mentoring_style", 80),
+            ("meeting_preference", 40),
+        ):
+            if d.get(f) is not None:
+                d[f] = _clean_str(d[f], cap)
+        if not d.get("name"):
+            d["name"] = "Alumni Mentor"
+        if not d.get("institution_id"):
+            d["institution_id"] = "INST-001"
+        try:
+            year = int(d["graduation_year"]) if d.get("graduation_year") is not None else None
+        except (TypeError, ValueError):
+            year = None
+        d["graduation_year"] = year if year is not None and 1950 <= year <= 2100 else None
+        d["years_of_experience"] = _clamp(d.get("years_of_experience") or 0, 0.0, 80.0)
+        d["max_mentees"] = int(_clamp(d.get("max_mentees") or 5, 1, 100))
+        d["active_mentees"] = int(_clamp(d.get("active_mentees") or 0, 0, 100))
+        d["pending_reservations"] = int(_clamp(d.get("pending_reservations") or 0, 0, 100))
+        if d.get("mentee_slots") is not None:
+            d["mentee_slots"] = int(_clamp(d["mentee_slots"], 0, 100))
+        rating = d.get("average_rating")
+        d["average_rating"] = _clamp(rating, 0.0, 5.0) if rating is not None else None
+        d["review_count"] = int(_clamp(d.get("review_count") or 0, 0, 10**9))
+        if d.get("availability") not in ("open", "waitlist", "stopped"):
+            d["availability"] = "open"
+        schedule = d.get("availability_schedule")
+        d["availability_schedule"] = schedule[:50] if isinstance(schedule, list) else []
+        if not isinstance(d.get("reliability_stats"), dict):
+            d["reliability_stats"] = {}
+        return d
+
 
 class MentorSyncRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -90,8 +151,8 @@ class MentorSearchRequest(BaseModel):
     top_k: int = Field(default=10, ge=1, le=500)
     filters: SearchFilters = Field(default_factory=SearchFilters)
     student_id: str | None = Field(default=None, max_length=128)
-    exclude_mentor_ids: list[str] = Field(default_factory=list, max_length=500)
-    candidate_external_ids: list[str] | None = Field(default=None, max_length=2000)
+    exclude_mentor_ids: list[str] = Field(default_factory=list, max_length=20000)
+    candidate_external_ids: list[str] | None = Field(default=None, max_length=20000)
     current_skills: list[str] = Field(default_factory=list, max_length=200)
     desired_skills: list[str] = Field(default_factory=list, max_length=200)
     career_goals: str | list[str] | None = None
