@@ -80,11 +80,20 @@ function serializeSettings(doc: Partial<IPlatformSetting> | null): SerializedPla
   };
 }
 
+const SETTINGS_CACHE_TTL_MS = 60_000;
+let settingsCache: { value: SerializedPlatformOpsSettings; expiresAt: number } | null = null;
+
+export function invalidatePlatformOpsSettingsCache(): void {
+  settingsCache = null;
+}
+
 /**
  * Loads global platform ops config (maintenance banner, email alerts toggle, quota budgets),
  * lazily initializing defaults if the document does not yet exist.
+ * Cached in-process for 60s; writers call invalidatePlatformOpsSettingsCache().
  */
 export async function getPlatformOpsSettings(): Promise<SerializedPlatformOpsSettings> {
+  if (settingsCache && Date.now() < settingsCache.expiresAt) return settingsCache.value;
   await connectDB();
   let doc = await PlatformSetting.findOne({ key: "global_ops" }).lean();
   if (!doc) {
@@ -94,7 +103,9 @@ export async function getPlatformOpsSettings(): Promise<SerializedPlatformOpsSet
       { upsert: true, new: true }
     ).lean();
   }
-  return serializeSettings(doc);
+  const value = serializeSettings(doc);
+  settingsCache = { value, expiresAt: Date.now() + SETTINGS_CACHE_TTL_MS };
+  return value;
 }
 
 /**
