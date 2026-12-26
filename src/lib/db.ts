@@ -1,4 +1,5 @@
 import mongoose from "mongoose";
+import { MongoClient } from "mongodb";
 
 /**
  * Shape of the global mongoose connection cache.
@@ -223,3 +224,35 @@ export async function startSafeTransaction(): Promise<mongoose.ClientSession | n
 }
 
 export default connectDB;
+
+const globalForMongo = globalThis as typeof globalThis & {
+  __almaMongoClient?: MongoClient;
+};
+
+function getMongoDb(): ReturnType<MongoClient["db"]> {
+  if (!globalForMongo.__almaMongoClient) {
+    const uri = process.env.MONGODB_URI;
+    if (!uri) throw new Error("Missing environment variable: MONGODB_URI");
+    const parsedTimeout = Number(process.env.MONGODB_SERVER_SELECTION_TIMEOUT_MS);
+    const serverSelectionTimeoutMS =
+      Number.isFinite(parsedTimeout) && parsedTimeout >= 1000 ? parsedTimeout : 12000;
+    globalForMongo.__almaMongoClient = new MongoClient(uri, {
+      maxPoolSize: 10,
+      minPoolSize: 0,
+      serverSelectionTimeoutMS,
+      connectTimeoutMS: 10000,
+      socketTimeoutMS: 30000,
+      maxIdleTimeMS: 60000,
+      ...(uri.startsWith("mongodb+srv://") ? { family: 4 } : {}),
+    });
+  }
+  return globalForMongo.__almaMongoClient.db(process.env.MONGODB_DB || "alumni_network");
+}
+
+export const db = new Proxy({} as ReturnType<MongoClient["db"]>, {
+  get(_target, prop) {
+    const targetDb = getMongoDb();
+    const value = Reflect.get(targetDb, prop, targetDb);
+    return typeof value === "function" ? value.bind(targetDb) : value;
+  },
+});

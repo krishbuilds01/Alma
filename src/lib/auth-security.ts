@@ -23,7 +23,7 @@ export function checkRequest(request: Request) {
   return checkOrigin(request) && checkCsrf(request);
 }
 
-/** Validates the request origin against AUTH_TRUSTED_ORIGINS, BETTER_AUTH_URL, and effective request host origins. */
+/** Validates the request origin against AUTH_TRUSTED_ORIGINS, APP_URL, and effective request host origins. */
 export function checkOrigin(request: Request) {
   const rawOrigins = process.env.AUTH_TRUSTED_ORIGINS ?? (process.env.NODE_ENV === "production" ? "" : "http://localhost:3000");
   const allowed = new Set(
@@ -40,7 +40,7 @@ export function checkOrigin(request: Request) {
       })
   );
 
-  for (const envUrl of [process.env.BETTER_AUTH_URL, process.env.PRODUCTION_APP_URL]) {
+  for (const envUrl of [process.env.APP_URL || process.env.BETTER_AUTH_URL, process.env.PRODUCTION_APP_URL]) {
     if (!envUrl) continue;
     try {
       allowed.add(new URL(envUrl).origin);
